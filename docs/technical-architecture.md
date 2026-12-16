@@ -60,6 +60,8 @@ flowchart LR
 
 ```text
 case-yjk/
+├── .github/workflows/
+│   └── deploy-pages.yml            # GitHub Pages 静态试玩版自动构建与发布
 ├── docs/
 │   ├── game-design-document.md     # 完整游戏策划案
 │   ├── technical-architecture.md   # 本技术架构文档
@@ -70,24 +72,22 @@ case-yjk/
 │       │   ├── types/              # RoomState, PlayerPublic, PlayerPrivate, Action 协议
 │       │   ├── data/               # roles.ts, cards.ts, boardMap.ts, hiddenAttacks.ts, dares.ts
 │       │   ├── rules/              # 纯函数校验（合法出牌、D20映射、克制判定）
-│       │   └── taboo/              # “为什么”禁词与变体检测规则
+│       │   ├── taboo/              # “为什么”禁词与变体检测规则
+│       │   └── runtime/            # 跨端单一真源核心引擎、ViewProjector、3 款终局小游戏与 BrowserHostCoordinator
 ├── apps/
 │   ├── server/
 │   │   ├── src/
-│   │   │   ├── gateway/            # Socket.IO 事件路由与鉴权
-│   │   │   ├── room/               # GameRoom, ReconnectManager, TurnTimer
-│   │   │   ├── engine/             # 主 FSM、昼夜结算器、防御二选一栈、贿赂拍场
-│   │   │   ├── minigames/          # 插件化终局小游戏（showdown / unoBomb / bacardiGuess）
-│   │   │   ├── projector/          # 视野裁剪（防作弊核心模块）
-│   │   │   └── ai/                 # AI展博主持台词机 + 补位玩家 Utility AI
+│   │   │   ├── gateway/            # Socket.IO 事件路由、限流与静态托管
+│   │   │   ├── engine/             # 复用 shared/runtime 并注入服务端业务/JSONL 审计日志
+│   │   │   └── ops/                # 运维流水与单局 JSONL 滚动审计日志器
 └── apps/
     └── web/
         ├── src/
-        │   ├── canvas/             # PixiJS 2.5D 等距棋盘、乐高地形、棋子缓动、粒子
-        │   ├── components/         # HandFan, PlayerHUD, AlarmLamp, NightModal, BribeDrawer
-        │   ├── minigames/          # 3套跨界小游戏前端视图
-        │   ├── stores/             # Zustand 状态镜像 + 动画事件播放队列
-        │   └── pages/              # Lobby(创建/加入房间) / Room(对局) / Replay(结算)
+        │   ├── canvas/             # ThreeLegoBoard (Three.js 3D 沙盘) + LiteBoard25D (SVG 2.5D)
+        │   ├── net/                # P2PClientTransport (浏览器本地单人 + PeerJS WebRTC P2P)
+        │   ├── components/         # LobbyView, GameTable, TablePanels, NightModal, BribeDrawer 等
+        │   ├── minigames/          # 3 套跨界小游戏前端视图
+        │   └── stores/             # Zustand 状态镜像（支持 server / p2p 双模无缝切换）
 ```
 
 ---
@@ -174,6 +174,13 @@ export interface FinaleMinigamePlugin<TState = unknown> {
 - **统一无重叠螺旋网格坐标**：`themes.ts` 中的 `tileGridCoord(index)` 将 42 格精确映射到 `7×7` 无重叠螺旋坐标（外环 24 格 ➔ 中环 16 格 ➔ 第 41 格桥 ➔ 第 42 格山巅）及逐级爬升海拔，中心三主题山体峰顶严格控高确保默认 48° 俯视角下零遮挡后排格位。
 - **高性能 PBR 与高清文字分层**：42 格乐高顶板采用 `MeshPhysicalMaterial` 清漆反光材质，168 颗凸粒使用单个 `InstancedMesh` 批渲染；`CSS2DRenderer` 叠层负责格号、微标、玩家铭牌与 3D 指向飞线技能标签，像素比上限 `1.75` 并带完整 `dispose()` 资源回收。
 - **零 WebGL 兜底**：`LiteBoard25D.tsx` 使用纯 React + SVG 完整复刻棋子、障碍、落点高亮与指向飞线，支持右上角一键切换或无 WebGL 环境自动降级。
+
+### 6.5 双模通信与 GitHub Pages 零后端 P2P 架构
+- **单一真源跨端引擎（`packages/shared/src/runtime/`）**：主状态机 `CataclysmGameEngine`、3 款终局小游戏插件及 `projectRoomForViewer` 视野裁剪器完全剥离 Node 专属依赖（随机数统一改用 `globalThis.crypto.getRandomValues`，日志通过可选 `EngineLogger` 接口注入），由 `apps/server` 与浏览器端共享同一份规则实现，彻底消除双份维护漂移。
+- **双模客户端传输（`transportMode: 'server' | 'p2p'`）**：
+  - **`server` 模式**（本地开发与云主机默认）：通过 `Socket.IO` 连接 Fastify 权威服务端，支持服务端审计日志与独立房主断线容灾。
+  - **`p2p` 模式**（`github.io` 域名或 `VITE_DEPLOY_TARGET=gh-pages` 构建下自动激活，也可在大厅一键切换）：单人教学/沙盒直接在本地零网络延迟运行 `BrowserHostCoordinator`；多人联机通过动态按需加载的 `peerjs`（独立 Vite chunk，不增大首屏）建立 WebRTC DataChannel，由房主浏览器统一运行 Zod 协议校验、引擎结算与 **Per-Peer `projectRoomForViewer` 防作弊裁剪**，嘉宾通过 6 位房间码或 `?room=XXXXXX` 邀请链接直连入座。
+- **双目标构建隔离**：`vite.config.ts` 仅在 `VITE_DEPLOY_TARGET=gh-pages` 时输出 `/cataclysm-of-earth/` 静态前缀，常规本地与自建云主机部署保持根路径 `/`。
 
 ---
 

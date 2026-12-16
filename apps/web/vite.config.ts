@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  base: process.env.VITE_DEPLOY_TARGET === 'gh-pages' ? '/cataclysm-of-earth/' : '/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -15,6 +16,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           three: ['three'],
+          peerjs: ['peerjs'],
         },
       },
     },

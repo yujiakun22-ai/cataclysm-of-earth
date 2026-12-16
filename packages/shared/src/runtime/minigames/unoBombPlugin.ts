@@ -1,12 +1,6 @@
-import {
-  FINALE_META,
-  shuffleArray,
-  type ClientFinaleView,
-  type GhostCardInstance,
-  type UnoBombCard,
-  type UnoBombColor,
-} from '@cataclysm/shared';
-import type { ServerPlayerState } from '../engine/types.js';
+import { shuffleArray } from '../../data/cards.js';
+import { FINALE_META, type ClientFinaleView, type GhostCardInstance, type UnoBombCard, type UnoBombColor } from '../../types/minigame.js';
+import type { ServerPlayerState } from '../types.js';
 import {
   dealGhostCards,
   type FinaleActionInput,

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, Bot, CheckCircle2, Copy, Crown, GraduationCap, Play, RefreshCw, ShieldAlert, Sparkles, UserPlus, Users, Wrench } from 'lucide-react';
+import { BookOpen, Bot, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, ShieldAlert, Sparkles, UserPlus, Users, Wrench } from 'lucide-react';
 import type { SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 
@@ -52,6 +52,9 @@ const SOLO_LESSONS: Array<{
 
 export function LobbyView() {
   const {
+    transportMode,
+    p2pRole,
+    switchTransportMode,
     connected,
     view,
     savedSession,
@@ -71,7 +74,15 @@ export function LobbyView() {
   } = useGameStore();
 
   const [playerName, setPlayerName] = useState(savedSession?.playerName ?? '陆展博的徒弟');
-  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [roomCodeInput, setRoomCodeInput] = useState(() => {
+    try {
+      const fromUrl = new URLSearchParams(window.location.search).get('room');
+      return fromUrl ? fromUrl.trim().toUpperCase().slice(0, 8) : '';
+    } catch {
+      return '';
+    }
+  });
+  const [busyAction, setBusyAction] = useState(false);
   const completedLessons = loadCompletedLessons();
   const nextRecommended: SoloLessonId = !completedLessons.includes(1)
     ? 1
@@ -191,12 +202,16 @@ export function LobbyView() {
             />
 
             <button
-              disabled={!connected || !playerName.trim()}
-              onClick={() => createRoom(playerName.trim())}
+              disabled={!connected || busyAction || !playerName.trim()}
+              onClick={async () => {
+                setBusyAction(true);
+                await createRoom(playerName.trim());
+                setBusyAction(false);
+              }}
               className="btn-tactile btn-tactile-amber mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black disabled:opacity-45"
             >
               <Play className="h-4 w-4" />
-              创建房间（我是房主）
+              {busyAction ? '正在建立房间通道…' : '创建房间（我是房主）'}
             </button>
 
             {savedSession && (
@@ -232,15 +247,23 @@ export function LobbyView() {
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <button
-                disabled={!connected || !playerName.trim() || roomCodeInput.trim().length < 4}
-                onClick={() => joinRoom(roomCodeInput.trim(), playerName.trim(), false)}
+                disabled={!connected || busyAction || !playerName.trim() || roomCodeInput.trim().length < 4}
+                onClick={async () => {
+                  setBusyAction(true);
+                  await joinRoom(roomCodeInput.trim(), playerName.trim(), false);
+                  setBusyAction(false);
+                }}
                 className="btn-tactile btn-tactile-emerald rounded-xl px-3 py-2.5 text-sm font-black disabled:opacity-45"
               >
-                上桌参战
+                {busyAction ? '连接中…' : '上桌参战'}
               </button>
               <button
-                disabled={!connected || !playerName.trim() || roomCodeInput.trim().length < 4}
-                onClick={() => joinRoom(roomCodeInput.trim(), playerName.trim(), true)}
+                disabled={!connected || busyAction || !playerName.trim() || roomCodeInput.trim().length < 4}
+                onClick={async () => {
+                  setBusyAction(true);
+                  await joinRoom(roomCodeInput.trim(), playerName.trim(), true);
+                  setBusyAction(false);
+                }}
                 className="rounded-xl border border-amber-400/30 bg-white/5 px-3 py-2.5 text-sm font-semibold text-amber-200 transition hover:bg-white/10 disabled:opacity-45"
               >
                 观战围观
@@ -259,11 +282,28 @@ export function LobbyView() {
           </div>
         </div>
 
-        <div className="mt-6 text-xs text-amber-100/50">
-          服务器连接状态：
-          <span className={connected ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
-            {connected ? '● 已连接权威游戏服' : '○ 正在连接服务器...'}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs text-amber-100/60">
+          <span>
+            运行模式：
+            {transportMode === 'p2p' ? (
+              <span className="font-bold text-cyan-300">
+                ● 🌐 GitHub 在线试玩引擎已就绪（单人零延迟秒开 · 6位房号 WebRTC 跨网直连）
+              </span>
+            ) : (
+              <span className={connected ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
+                {connected ? '● 已连接权威游戏服' : '○ 正在连接权威游戏服...'}
+              </span>
+            )}
           </span>
+          {transportMode === 'server' && !connected && (
+            <button
+              type="button"
+              onClick={() => switchTransportMode('p2p')}
+              className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25"
+            >
+              <Globe className="h-3 w-3" /> 切换至纯浏览器 P2P 试玩模式
+            </button>
+          )}
         </div>
       </div>
     );
@@ -276,6 +316,12 @@ export function LobbyView() {
   const copyCode = () => {
     navigator.clipboard?.writeText(view.roomCode);
     showToast(`房间码 ${view.roomCode} 已复制到剪贴板！`, 'info');
+  };
+
+  const copyInviteLink = () => {
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${view.roomCode}`;
+    navigator.clipboard?.writeText(inviteUrl);
+    showToast('一键邀请链接已复制，发给好友点开即可直接填入房号！', 'info');
   };
 
   return (
@@ -291,13 +337,20 @@ export function LobbyView() {
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={copyCode}
-              className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2 font-mono text-lg font-black tracking-widest text-amber-300 transition hover:bg-amber-500/25"
+              title="点击复制 6 位房间码"
+              className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 font-mono text-lg font-black tracking-widest text-amber-300 transition hover:bg-amber-500/25"
             >
               <span>{view.roomCode}</span>
               <Copy className="h-4 w-4" />
+            </button>
+            <button
+              onClick={copyInviteLink}
+              className="btn-tactile btn-tactile-cyan flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black"
+            >
+              <Link2 className="h-3.5 w-3.5" /> 复制邀请链接
             </button>
             <button
               onClick={leaveRoom}
@@ -307,6 +360,12 @@ export function LobbyView() {
             </button>
           </div>
         </div>
+
+        {transportMode === 'p2p' && p2pRole === 'host' && (
+          <div className="mt-4 rounded-xl border border-cyan-400/35 bg-cyan-950/40 px-3.5 py-2 text-xs text-cyan-100">
+            🌐 <strong>GitHub P2P 联机模式：</strong>当前由你的浏览器充当权威主机，请保持本标签页开启直至对局结束；把上方邀请链接发给 3–7 位好友即可跨网直连开黑！
+          </div>
+        )}
 
         <div className="mt-6 grid gap-6 lg:grid-cols-3">
           {/* Player Roster */}

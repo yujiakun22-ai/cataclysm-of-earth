@@ -7,3 +7,4 @@ export * from './data/cards.js';
 export * from './data/hiddenAttacks.js';
 export * from './data/dares.js';
 export * from './rules/engineRules.js';
+export * from './runtime/index.js';

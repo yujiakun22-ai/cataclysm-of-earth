@@ -220,19 +220,19 @@ export function Roster({ view, pick, prompt }: ViewProps & {
 type HistoryData = Pick<ClientGameView, 'logs' | 'chat'>;
 
 function Archive({ view, close, initial }: ViewProps & { close: () => void; initial: keyof HistoryData }) {
-  const socket = useGameStore(s => s.socket);
+  const fetchHistory = useGameStore(s => s.fetchHistory);
   const [tab, setTab] = useState(initial);
   const [history, setHistory] = useState<HistoryData | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
-    socket?.timeout(5000).emit('room:history', {}, (err: Error | null, data: HistoryData | null) => {
+    void fetchHistory().then((data) => {
       if (!active) return;
-      if (err || !data) setError(true);
+      if (!data) setError(true);
       else setHistory(data);
     });
     return () => { active = false; };
-  }, [socket]);
+  }, [fetchHistory]);
   const entries = new Map([...(history?.[tab] ?? []), ...view[tab]].map(item => [item.id, item]));
   return (
     <Drawer title="本局历史" close={close}>

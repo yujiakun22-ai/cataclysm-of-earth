@@ -2,11 +2,19 @@
 
 > 致敬《爱情公寓3》（第 21–22 集《飞跃创界山》）中陆展博闭关一周设计的终极桌面游戏——一款融合 **昼夜隐藏身份推理 + 42 格真 3D 乐高创界山跑图 + 96 张混装牌库（三国锦囊 / UNO / 扑克 / 乐高整活） + 禁说“为什么”红警报 + 暗拍贿赂 / 神鬼契约 + 创界山 3 款跨界决胜小游戏** 的 4–8 人在线策略派对桌游。
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages%20%2B%20WebRTC%20P2P-22c55e?style=flat-square)](https://yujiakun22-ai.github.io/cataclysm-of-earth/)
 [![TypeScript](https://img.shields.io/badge/Stack-TypeScript%20Monorepo-3178c6?style=flat-square)](#技术架构与目录结构)
 [![Frontend](https://img.shields.io/badge/Client-React%2019%20%2B%20Three.js%203D%20%2B%202.5D%20HUD-38bdf8?style=flat-square)](#真-3d-乐高创界山沙盘与-25d-实体桌游体验)
-[![Backend](https://img.shields.io/badge/Server-Fastify%20%2B%20Socket.IO%20Authoritative-34d399?style=flat-square)](#防作弊联机鲁棒性与可观测架构)
-[![Tests](https://img.shields.io/badge/Tests-28%20Unit%20%26%20WS%20Integration%20Passing-f59e0b?style=flat-square)](#本地开发与测试)
-[![Milestone](https://img.shields.io/badge/Progress-M1%20%E2%9C%94%20M2%20%E2%9C%94%20M3%20%E2%9C%94%203D%20%E2%9C%94-a78bfa?style=flat-square)](#项目里程碑进展)
+[![Backend](https://img.shields.io/badge/Server-Fastify%20%2B%20Socket.IO%20%2F%20PeerJS%20P2P-34d399?style=flat-square)](#防作弊联机鲁棒性与可观测架构)
+[![Tests](https://img.shields.io/badge/Tests-30%20Unit%20%26%20WS%20%2F%20P2P%20Tests%20Passing-f59e0b?style=flat-square)](#本地开发与测试)
+[![Milestone](https://img.shields.io/badge/Progress-M1%20%E2%9C%94%20M2%20%E2%9C%94%20M3%20%E2%9C%94%203D%20%E2%9C%94%20Pages%20%E2%9C%94-a78bfa?style=flat-square)](#项目里程碑进展)
+
+### 🎮 在线免费试玩（GitHub Pages · 零后端即开即玩）
+
+- **在线试玩地址**：[https://yujiakun22-ai.github.io/cataclysm-of-earth/](https://yujiakun22-ai.github.io/cataclysm-of-earth/)
+- **单人 0 延迟秒开**：在 GitHub Pages 静态托管下自动启用**浏览器内置权威引擎**，无需任何后端服务器即可流畅通关《展博速成三部曲（第 1–3 课）》与自由沙盒练习。
+- **4–8 人在线联机（WebRTC P2P）**：建房后由房主浏览器充当临时裁判机（通过 `PeerJS` 建立点对点加密通道，并同样执行按人视野裁剪防作弊），点击 **「🔗 复制邀请链接」**（自动附带 `?room=XXXXXX`）发给好友即可免装包开黑；开黑期间房主请勿关闭当前标签页。
+- **自建权威服务器双模兼容**：在本地或自有云主机运行时仍默认走 **Fastify + Socket.IO** 权威后端模式，也支持在大厅一键回退到浏览器 P2P 模式。
 
 ![概念参考：2.5D 等距客厅杂货铺拼贴风](docs/assets/style1_isometric_concept.jpg)
 
@@ -95,15 +103,18 @@
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── deploy-pages.yml        # GitHub Actions 自动构建并发布 GitHub Pages 在线试玩版
 ├── docs/
 │   ├── game-design-document.md     # 游戏策划案（GDD）与最新规则同步说明
-│   ├── technical-architecture.md   # 多人在线全栈技术架构文档
+│   ├── technical-architecture.md   # 多人在线全栈与双模传输技术架构文档
 │   └── assets/                     # 风格概念图与棋盘预览图
 ├── packages/
-│   └── shared/                     # 前后端共享 TS 类型、Zod 校验、7 职业与二元系别、42 格地图、96 牌库、12 隐藏攻击、纯函数规则与单测
+│   └── shared/                     # 前后端共享 TS 类型、Zod 校验、静态配置、纯函数规则，以及 browser/Node 通用的 runtime 引擎与 BrowserHostCoordinator
 ├── apps/
-│   ├── server/                     # Fastify + Socket.IO 权威状态机、ViewProjector、单局 JSONL 审计日志、3 款终局小游戏、速成三部曲与联机测试
-│   └── web/                        # React 19 + Tailwind CSS v4 + Zustand + Three.js 3D 乐高沙盘 / 纯 SVG 2.5D 轻享切换 + Web Audio 音效引擎
+│   ├── server/                     # Fastify + Socket.IO 权威网关、单局 JSONL 审计日志与联机集成测试（复用 shared/runtime 单一真源引擎）
+│   └── web/                        # React 19 + Tailwind CSS v4 + Zustand + Socket.IO / PeerJS WebRTC 双模传输 + Three.js 3D 沙盘 / 2.5D 轻享切换 + Web Audio 音效
 ├── deploy/
 │   ├── setup_aliyun.sh             # Ubuntu + systemd 非 root 沙箱 + Nginx 反代一键部署脚本
 │   └── enable_basic_auth.sh        # Nginx HTTP Basic Auth 门禁配置脚本
@@ -128,7 +139,7 @@ npm run dev
 npm run build
 npm run typecheck
 
-# 4. 运行全部 28 项单元测试与 Socket.IO 联机/断线重连集成测试
+# 4. 运行全部 30 项单元测试与 Socket.IO / P2P 协调器集成测试
 npm test
 ```
 
@@ -143,4 +154,5 @@ npm test
 - [x] **Milestone 3**：创界山 3 款插件化跨界决胜小游戏（极速梭哈 / UNO 炸弹 / 百加得冰锐盲猜）、场外幽灵捣乱系统、Web Audio 合成音效、主动身份指认与三套主题配色
 - [x] **低门槛上手与 8 人联机优化**：《展博速成三部曲》单人渐进闯关、默认渐进解锁节奏、起手 4 牌三色直觉标签、自动推理排雷、6–8 人局动态提速、幽灵恶作剧格、刷新自动重连、房主移交、赛后黑幕揭秘与单局 JSONL 审计日志
 - [x] **3D 沙盘与 2.5D 实体桌游 UI 重构**：Three.js 真 3D PBR 乐高创界山沙盘（含动态昼夜打光、3D 翻滚水晶 D20、3D 旋转红警报灯与 2.5D 轻享切换）、顶部昼夜轮转表盘、CSS 3D 弧形扇面流光手牌与全界面立体厚按键
+- [x] **GitHub Pages 零后端在线试玩 + WebRTC P2P 联机**：将核心游戏引擎、3 款终局小游戏与 `ViewProjector` 抽离至跨端单一真源 `packages/shared/src/runtime/`，内置 `BrowserHostCoordinator` + `PeerJS` WebRTC P2P 联机、`?room=` 邀请链接与 GitHub Actions 自动部署流水线
 - [ ] **Milestone 4（规划中）**：好友 8 人实测数值与胜率调优、终局搞笑称号颁奖、跨局战绩持久化与 Docker Compose 一键编排
