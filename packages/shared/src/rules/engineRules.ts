@@ -1,5 +1,5 @@
-import { RACE_DEFINITIONS, ROLE_DEFINITIONS } from '../data/roles.js';
-import type { CardInstance, RaceId, RoleId, TimeOfDay, TruthDisclosure } from '../types/game.js';
+import { ROLE_ARCHETYPE_LABELS, ROLE_DEFINITIONS } from '../data/roles.js';
+import type { CardInstance, RaceId, RoleArchetype, RoleId, TimeOfDay, TruthDisclosure } from '../types/game.js';
 
 export interface D20Outcome {
   rawRoll: number;
@@ -65,8 +65,9 @@ export function determineNextTimeOfDay(
   consecutiveDays: number,
   consecutiveNights: number,
   rng: () => number = Math.random,
+  warmupDayRounds = 2,
 ): TimeOfDay {
-  if (round <= 1) return 'DAY';
+  if (round <= warmupDayRounds) return 'DAY';
   if (consecutiveDays >= 2) return 'NIGHT';
   if (consecutiveNights >= 2) return 'DAY';
   return rng() < 0.45 ? 'NIGHT' : 'DAY';
@@ -113,13 +114,18 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
   const id = `truth_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
 
   if (count === 0) {
-    const raceName = RACE_DEFINITIONS[ctx.raceId].name;
+    const uniqueActive = [...new Set(ctx.allActiveRoleIds)];
+    const myArch: RoleArchetype = ROLE_DEFINITIONS[ctx.roleId].archetype;
+    const sameRoles = uniqueActive.filter((r) => ROLE_DEFINITIONS[r].archetype === myArch);
+    const excluded = uniqueActive.filter((r) => ROLE_DEFINITIONS[r].archetype !== myArch);
+    const sameNames = sameRoles.map((r) => ROLE_DEFINITIONS[r].name).join('/');
     return {
       disclosure: {
         id,
         tier: 1,
         round: ctx.round,
-        summary: `【真心话①】种族为「${raceName}」，当前精确持有 ${ctx.gold} 个金元宝`,
+        summary: `【真心话①】身份属于「${ROLE_ARCHETYPE_LABELS[myArch]}」（可能是 ${sameNames}），当前精确持有 ${ctx.gold} 个金元宝`,
+        claimedExcludedRoles: excluded,
       },
       revealedCardUids: [],
     };
@@ -140,7 +146,7 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
   }
 
   if (count <= 2) {
-    const otherRoles = ctx.allActiveRoleIds.filter((r) => r !== ctx.roleId);
+    const otherRoles = [...new Set(ctx.allActiveRoleIds)].filter((r) => r !== ctx.roleId);
     const shuffled = [...otherRoles].sort(() => rng() - 0.5);
     const excluded = shuffled.slice(0, Math.min(3, shuffled.length));
     const names = excluded.map((r) => ROLE_DEFINITIONS[r].name).join(' / ');
@@ -150,6 +156,7 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
         tier: 3,
         round: ctx.round,
         summary: `【真心话③】身份排雷：绝不是「${names}」`,
+        claimedExcludedRoles: excluded,
       },
       revealedCardUids: [],
     };
@@ -174,33 +181,49 @@ export function buildFakeTruthDisclosure(ctx: TruthContext): TruthDisclosure {
   const rng = ctx.rng ?? Math.random;
   const count = ctx.existingDisclosures.length;
   const id = `truth_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
-
-  const otherRaces = (Object.keys(RACE_DEFINITIONS) as RaceId[]).filter((r) => r !== ctx.raceId);
-  const fakeRace = RACE_DEFINITIONS[otherRaces[Math.floor(rng() * otherRaces.length)]].name;
+  const uniqueActive = [...new Set(ctx.allActiveRoleIds)];
 
   if (count === 0) {
+    const myArch: RoleArchetype = ROLE_DEFINITIONS[ctx.roleId].archetype;
+    const fakeArch: RoleArchetype = myArch === 'shadow_raid' ? 'control_rush' : 'shadow_raid';
+    const fakeRoles = uniqueActive.filter((r) => ROLE_DEFINITIONS[r].archetype === fakeArch);
+    const fakeExcluded = uniqueActive.filter((r) => ROLE_DEFINITIONS[r].archetype !== fakeArch);
+    const fakeNames =
+      fakeRoles.length > 0
+        ? fakeRoles.map((r) => ROLE_DEFINITIONS[r].name).join('/')
+        : ROLE_ARCHETYPE_LABELS[fakeArch];
     return {
       id,
       tier: 1,
       round: ctx.round,
-      summary: `【真心话①】种族为「${fakeRace}」，当前精确持有 ${ctx.gold} 个金元宝`,
+      summary: `【真心话①】身份属于「${ROLE_ARCHETYPE_LABELS[fakeArch]}」（可能是 ${fakeNames}），当前精确持有 ${ctx.gold} 个金元宝`,
+      claimedExcludedRoles: fakeExcluded,
+      isFake: true,
+    };
+  }
+
+  if (count === 1) {
+    return {
+      id,
+      tier: 2,
+      round: ctx.round,
+      summary: '【真心话②】亮出底牌：「顺手牵羊」、「扑克突袭 ♥10」',
       isFake: true,
     };
   }
 
   // Pretend to exclude their ACTUAL role to throw detectives off the scent!
-  const otherRoles = ctx.allActiveRoleIds.filter((r) => r !== ctx.roleId);
+  const otherRoles = uniqueActive.filter((r) => r !== ctx.roleId);
   const decoys = otherRoles.slice(0, 2);
-  const fakeExcluded = [ctx.roleId, ...decoys]
-    .sort(() => rng() - 0.5)
-    .map((r) => ROLE_DEFINITIONS[r].name)
-    .join(' / ');
+  const fakeExcludedIds = [ctx.roleId, ...decoys].sort(() => rng() - 0.5);
+  const fakeExcluded = fakeExcludedIds.map((r) => ROLE_DEFINITIONS[r].name).join(' / ');
 
   return {
     id,
     tier: 3,
     round: ctx.round,
     summary: `【真心话③】身份排雷：绝不是「${fakeExcluded}」`,
+    claimedExcludedRoles: fakeExcludedIds,
     isFake: true,
   };
 }

@@ -10,6 +10,15 @@ export default defineConfig({
       '@cataclysm/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          pixi: ['pixi.js'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

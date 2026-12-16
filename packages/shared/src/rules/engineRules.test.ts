@@ -65,7 +65,9 @@ describe('engineRules (M2 full deck & mechanics)', () => {
       allActiveRoleIds: [...allRoles],
     });
     expect(t1.disclosure.tier).toBe(1);
-    expect(t1.disclosure.summary).toContain('魔族');
+    expect(t1.disclosure.summary).toContain('暗夜奇袭系');
+    expect(t1.disclosure.claimedExcludedRoles).toContain('mage');
+    expect(t1.disclosure.claimedExcludedRoles).not.toContain('assassin');
 
     const fake1 = buildFakeTruthDisclosure({
       roleId: 'assassin',
@@ -77,7 +79,21 @@ describe('engineRules (M2 full deck & mechanics)', () => {
       allActiveRoleIds: [...allRoles],
     });
     expect(fake1.isFake).toBe(true);
-    expect(fake1.summary).not.toContain('魔族');
+    expect(fake1.summary).toContain('控场破局系');
+    expect(fake1.claimedExcludedRoles).toContain('assassin');
+
+    const fake2 = buildFakeTruthDisclosure({
+      roleId: 'assassin',
+      raceId: 'fiend',
+      gold: 3,
+      hand,
+      round: 3,
+      existingDisclosures: [t1.disclosure],
+      allActiveRoleIds: [...allRoles],
+    });
+    expect(fake2.isFake).toBe(true);
+    expect(fake2.tier).toBe(2);
+    expect(fake2.summary).toContain('【真心话②】');
 
     const t2 = buildNextTruthDisclosure({
       roleId: 'assassin',

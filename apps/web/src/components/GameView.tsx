@@ -3,6 +3,7 @@ import {
   BellRing,
   Dice5,
   Flame,
+  Ghost,
   Lightbulb,
   LogOut,
   Moon,
@@ -16,8 +17,8 @@ import {
 import {
   DARE_CONTRACTS,
   HIDDEN_ATTACK_POOL,
-  RACE_DEFINITIONS,
   ROLE_DEFINITIONS,
+  type CardActionTag,
   type CardInstance,
   type ClientGameView,
   type HiddenAttackId,
@@ -51,17 +52,16 @@ function cardStyleByFamily(card: CardInstance): string {
   }
 }
 
-function familyBadge(card: CardInstance): string {
-  switch (card.family) {
-    case 'stratagem':
-      return '三国锦囊';
-    case 'uno':
-      return 'UNO';
-    case 'poker':
-      return '扑克攻防';
-    case 'chaos':
-      return '乐高整活';
+function actionTagMeta(card: CardInstance): { label: string; cls: string } {
+  const tag: CardActionTag =
+    card.actionTag ?? (card.isAttack ? 'attack' : card.requiresTarget ? 'position' : 'utility');
+  if (tag === 'attack') {
+    return { label: '⚔️ 攻击逼话', cls: 'bg-rose-500/85 text-white' };
   }
+  if (tag === 'position') {
+    return { label: '🏃 抢位控场', cls: 'bg-sky-500/85 text-slate-950' };
+  }
+  return { label: '🛡️ 发育解控', cls: 'bg-emerald-400/90 text-slate-950' };
 }
 
 export function GameView({ view }: GameViewProps) {
@@ -144,13 +144,21 @@ export function GameView({ view }: GameViewProps) {
   const me = view.me;
   const myPublic = view.players.find((p) => p.id === me?.playerId);
   const myRole = me ? ROLE_DEFINITIONS[me.roleId] : null;
-  const myRace = me ? RACE_DEFINITIONS[me.raceId] : null;
   const isMyDayTurn = Boolean(me?.canPlayDayAction);
   const isAlarmFlashing = view.alarmFlashUntilMs > now;
   const selectedCard = me?.hand.find((c) => c.uid === selectedCardUid) ?? null;
   const selectedHiddenDef = selectedHiddenAttack ? HIDDEN_ATTACK_POOL[selectedHiddenAttack] : null;
   const dareCost = me?.roleId === 'thief' ? 4 : 5;
   const canAffordDare = Boolean(isMyDayTurn && myPublic && myPublic.gold >= dareCost);
+  const aliveOpponents = view.players.filter((p) => p.isAlive && p.id !== me?.playerId);
+  const activePickLabel = selectedDareId
+    ? `大冒险·${DARE_CONTRACTS[selectedDareId].name}`
+    : selectedHiddenDef?.name ?? selectedCard?.name ?? null;
+  const shouldHighlightEndTurn = Boolean(
+    isMyDayTurn &&
+      me?.dayHasActedPrimary &&
+      (me.cardsPlayedThisTurn >= 2 || me.hand.length === 0 || myPublic?.isSilencedCards),
+  );
 
   const needsPlayerPick = Boolean(
     isMyDayTurn &&
@@ -383,7 +391,12 @@ export function GameView({ view }: GameViewProps) {
             isDamageFlashing ? 'ring-2 ring-inset ring-rose-500/80' : ''
           }`}
         >
-          <IsometricBoard view={view} theme={theme} />
+          <IsometricBoard
+            view={view}
+            theme={theme}
+            canPickPlayer={needsPlayerPick}
+            onPickPlayer={handlePlayerCardClick}
+          />
 
           {view.phase === 'NIGHT_ACTION' && me && !me.canActNight && (
             <div className="absolute inset-x-0 bottom-5 mx-auto w-fit rounded-full border border-indigo-400/50 bg-indigo-950/90 px-4 py-1.5 text-xs font-bold text-indigo-200 shadow-lg">
@@ -550,9 +563,65 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
+            {/* Cross-screen Floating Target Quick-Bar (Mobile + 8-Player Friendly!) */}
+            {needsPlayerPick && activePickLabel && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border-2 border-rose-400 bg-rose-950/85 px-3 py-2 text-xs shadow-lg">
+                <span className="font-black text-rose-100">
+                  🎯 选择目标释放【{activePickLabel}】（也可直接点棋盘棋子）：
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {aliveOpponents.map((opp) => (
+                    <button
+                      key={opp.id}
+                      onClick={() => handlePlayerCardClick(opp)}
+                      className="flex items-center gap-1.5 rounded-lg border border-rose-300/60 bg-black/45 px-2.5 py-1 font-bold text-amber-100 transition hover:bg-rose-600 hover:text-white"
+                    >
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: opp.colorHex }}
+                      />
+                      <span>{opp.name}</span>
+                      <span className="text-[10px] opacity-80">
+                        {opp.position + 1}格 · {opp.health}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => {
+                    setSelectedCardUid(null);
+                    setSelectedHiddenAttack(null);
+                    setSelectingGoldDare(false);
+                  }}
+                  className="ml-auto rounded-lg border border-stone-500 px-2 py-1 text-[11px] text-stone-200 hover:bg-stone-800"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+
+            {/* Regular-Phase Ghost Prank Bar for Eliminated Players */}
+            {myPublic && !myPublic.isAlive && me && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-400/45 bg-purple-950/55 px-3 py-2 text-xs text-purple-100">
+                <div className="flex items-center gap-2">
+                  <Ghost className="h-4 w-4 text-purple-300" />
+                  <span>
+                    <strong>场外幽灵互动：</strong>拒绝挂机！每轮可在领跑者前方投放 1 团【恶作剧鬼火】搅局，进入终局后还将解锁 2 张专属捣乱卡！
+                  </span>
+                </div>
+                <button
+                  disabled={!me.canPlaceGhostPrank}
+                  onClick={() => sendAction({ type: 'GHOST_PLACE_PRANK' })}
+                  className="rounded-lg bg-gradient-to-r from-purple-500 to-fuchsia-500 px-3 py-1.5 font-black text-white shadow hover:brightness-110 disabled:opacity-40"
+                >
+                  {me.canPlaceGhostPrank ? '👻 投放幽灵恶作剧格（本轮1次）' : '本轮已投放，等待下轮'}
+                </button>
+              </div>
+            )}
+
             <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              {/* Secret Identity Mini Card */}
-              {me && myRole && myRace && (
+              {/* Secret Identity Mini Card (Simplified: Role + Archetype only, no Race clutter) */}
+              {me && myRole && (
                 <div className="w-full shrink-0 rounded-2xl border border-amber-400/35 bg-black/45 p-3 lg:w-56 xl:w-72">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -562,8 +631,8 @@ export function GameView({ view }: GameViewProps) {
                       >
                         {showRoleCard ? myRole.name : '已隐藏身份'}
                       </span>
-                      <span className="text-[11px] text-amber-200/80">
-                        {showRoleCard ? myRace.name : '***'}
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200/90">
+                        {showRoleCard ? myRole.archetypeLabel : '***'}
                       </span>
                     </div>
                     <button
@@ -593,13 +662,14 @@ export function GameView({ view }: GameViewProps) {
                 </div>
               )}
 
-              {/* Fanned Mixed Hand Cards */}
+              {/* Fanned Mixed Hand Cards with 3-Color Intuitive Action Badges */}
               <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
                 {me && me.hand.length === 0 && (
                   <div className="w-full text-center text-xs text-stone-400">当前手牌为空</div>
                 )}
                 {me?.hand.map((card) => {
                   const isSelected = selectedCardUid === card.uid;
+                  const tag = actionTagMeta(card);
                   return (
                     <button
                       key={card.uid}
@@ -614,28 +684,33 @@ export function GameView({ view }: GameViewProps) {
                           : 'opacity-70'
                       } ${isSelected ? '-translate-y-3 ring-2 ring-amber-300' : ''}`}
                     >
-                      <div className="flex items-center justify-between text-[9px] font-bold opacity-80">
-                        <span>{familyBadge(card)}</span>
+                      <div className="flex items-center justify-between gap-1 text-[9px] font-black">
+                        <span className={`rounded px-1 py-0.5 leading-none ${tag.cls}`}>{tag.label}</span>
                         {card.requiresTarget && <span>🎯</span>}
                       </div>
                       <div className="text-xs font-black leading-tight">{card.name}</div>
-                      <div className="line-clamp-3 text-[10px] leading-tight opacity-85">
-                        {card.description}
+                      <div className="text-[11px] font-bold leading-snug">
+                        {card.shortDesc ?? card.description}
                       </div>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Action Controls */}
-              <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-col lg:items-stretch">
+              {/* 2-Step Guided Action Controls */}
+              <div className="flex shrink-0 flex-col items-stretch gap-1.5">
                 <div className="flex gap-2">
                   <button
                     disabled={!isMyDayTurn || me?.dayHasActedPrimary || myPublic?.isRooted}
                     onClick={() => sendAction({ type: 'DAY_ROLL_D20' })}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2.5 text-xs font-black text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-35"
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2.5 text-xs font-black text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-35 ${
+                      isMyDayTurn && !me?.dayHasActedPrimary && !myPublic?.isRooted
+                        ? 'ring-2 ring-amber-300 ring-offset-1 ring-offset-stone-950'
+                        : ''
+                    }`}
                   >
                     <Dice5 className="h-4 w-4" />
+                    {isMyDayTurn && !me?.dayHasActedPrimary ? '① ' : ''}
                     {myPublic?.isCursedDice ? '掷 0/1/2 异种骰' : '掷 D20 跑图'}
                   </button>
                   <button
@@ -645,6 +720,10 @@ export function GameView({ view }: GameViewProps) {
                   >
                     <Sparkles className="h-3.5 w-3.5" /> 摸 2 牌
                   </button>
+                </div>
+
+                <div className="text-center text-[10px] text-stone-400">
+                  D20 刻度：1摔倒 · 2~19走2~6格 · 20暴击连打
                 </div>
 
                 <div className="flex gap-2">
@@ -662,9 +741,13 @@ export function GameView({ view }: GameViewProps) {
                   <button
                     disabled={!isMyDayTurn}
                     onClick={() => sendAction({ type: 'END_DAY_TURN' })}
-                    className="flex items-center justify-center gap-1 rounded-xl border border-stone-500 bg-stone-800 px-3.5 py-2 text-xs font-bold text-stone-100 hover:bg-stone-700 disabled:opacity-35"
+                    className={`flex items-center justify-center gap-1 rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-35 ${
+                      shouldHighlightEndTurn
+                        ? 'border-emerald-300 bg-emerald-500 font-black text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.55)] hover:bg-emerald-400'
+                        : 'border-stone-500 bg-stone-800 text-stone-100 hover:bg-stone-700'
+                    }`}
                   >
-                    <SkipForward className="h-3.5 w-3.5" /> 结束回合
+                    <SkipForward className="h-3.5 w-3.5" /> {isMyDayTurn && me?.dayHasActedPrimary ? '② 结束回合' : '结束回合'}
                   </button>
                 </div>
               </div>

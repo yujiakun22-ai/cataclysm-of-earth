@@ -13,6 +13,8 @@ import { sceneHeight, sceneWidth, tilePoint, TABLE_THEMES, type TableTheme } fro
 interface IsometricBoardProps {
   theme: TableTheme;
   view: ClientGameView;
+  canPickPlayer?: boolean;
+  onPickPlayer?: (p: PlayerPublicView) => void;
 }
 
 interface PawnAnimState {
@@ -47,7 +49,7 @@ function hexStringToNum(hex: string): number {
   return parseInt(hex.replace('#', ''), 16) || 0xf59e0b;
 }
 
-export function IsometricBoard({ view, theme }: IsometricBoardProps) {
+export function IsometricBoard({ view, theme, canPickPlayer = false, onPickPlayer }: IsometricBoardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef<Application | null>(null);
   const dynamicLayerRef = useRef<Container | null>(null);
@@ -60,6 +62,11 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
 
   const viewRef = useRef<ClientGameView>(view);
   viewRef.current = view;
+  const pickRef = useRef<{ canPick: boolean; onPick?: (p: PlayerPublicView) => void }>({
+    canPick: canPickPlayer,
+    onPick: onPickPlayer,
+  });
+  pickRef.current = { canPick: canPickPlayer, onPick: onPickPlayer };
 
   const [hoveredTile, setHoveredTile] = useState<BoardTile | null>(null);
 
@@ -103,8 +110,54 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
     };
 
     const currentView = viewRef.current;
+    const goalIdx = currentView.config.goalTileIndex ?? 41;
 
-    // 1. Dynamic Tile Markers (Maze Walls, Dark Rifts, Landlord Flags)
+    // 0. Reachable Landing Tile Preview before rolling D20
+    const mePrivate = currentView.me;
+    const myPub = mePrivate ? currentView.players.find((p) => p.id === mePrivate.playerId) : null;
+    if (mePrivate?.canPlayDayAction && !mePrivate.dayHasActedPrimary && myPub?.isAlive && !myPub.isRooted) {
+      const minStep = myPub.isCursedDice ? 1 : 2;
+      const maxStep = myPub.isCursedDice ? 2 : 6;
+      for (let s = minStep; s <= maxStep; s++) {
+        const tIdx = Math.min(goalIdx, myPub.position + s);
+        const pos = project(tIdx);
+        const dyn = currentView.tiles[tIdx];
+        const dangerous = Boolean(dyn?.hasDarkRift || dyn?.hasMazeWall);
+        const ring = new Graphics();
+        ring
+          .ellipse(pos.x, pos.y - 10 * scale, 22 * scale, 11 * scale)
+          .fill({ color: dangerous ? 0xf43f5e : 0x38bdf8, alpha: dangerous ? 0.28 : 0.2 })
+          .stroke({ color: dangerous ? 0xfda4af : 0x7dd3fc, width: 2 });
+        layer.addChild(ring);
+      }
+    }
+
+    // 0.5 Short-course Solo Lesson Finish Flag Beacon when goalTileIndex < 41
+    if (goalIdx < 41) {
+      const gPos = project(goalIdx);
+      const beacon = new Graphics();
+      beacon
+        .ellipse(gPos.x, gPos.y - 10 * scale, 26 * scale, 13 * scale)
+        .fill({ color: 0xfacc15, alpha: 0.26 })
+        .stroke({ color: 0xfef08a, width: 2.5 });
+      layer.addChild(beacon);
+      const goalTxt = new Text({
+        text: '🏁终点',
+        style: new TextStyle({
+          fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
+          fontSize: Math.max(10, Math.round(11 * scale)),
+          fontWeight: 'bold',
+          fill: 0xfef08a,
+          stroke: { color: 0x111827, width: 3 },
+        }),
+      });
+      goalTxt.anchor.set(0.5, 1);
+      goalTxt.x = gPos.x;
+      goalTxt.y = gPos.y - 22 * scale;
+      layer.addChild(goalTxt);
+    }
+
+    // 1. Dynamic Tile Markers (Maze Walls, Dark Rifts, Ghost Pranks, Landlord Flags)
     for (const tile of BOARD_TILES) {
       const dyn = currentView.tiles[tile.index];
       if (!dyn) continue;
@@ -138,6 +191,15 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
           .fill({ color: 0x581c87, alpha: 0.85 })
           .stroke({ color: 0xf43f5e, width: 2 });
         layer.addChild(rift);
+      }
+
+      if (dyn.ghostPrankBy) {
+        const wisp = new Graphics();
+        wisp
+          .circle(pos.x, pos.y - 18 * scale, 8 * scale)
+          .fill({ color: 0xa855f7, alpha: 0.78 })
+          .stroke({ color: 0x67e8f9, width: 2 });
+        layer.addChild(wisp);
       }
 
       if (dyn.ownerPlayerId) {
@@ -221,8 +283,21 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
         const py = anim.fromY + (anim.toY - anim.fromY) * easeT - hopArc;
 
         const isActive = currentView.activePlayerId === player.id;
+        const canBePicked =
+          pickRef.current.canPick && player.id !== currentView.me?.playerId && player.isAlive;
         const pawnContainer = new Container();
+        if (canBePicked) {
+          pawnContainer.eventMode = 'static';
+          pawnContainer.cursor = 'pointer';
+          pawnContainer.on('pointertap', () => pickRef.current.onPick?.(player));
+        }
         const g = new Graphics();
+
+        if (canBePicked) {
+          g.ellipse(px, py + hopArc + 2 * scale, 18 * scale, 9 * scale)
+            .fill({ color: 0xf43f5e, alpha: 0.35 })
+            .stroke({ color: 0xfda4af, width: 2.5 });
+        }
 
         if (isActive) {
           const ring = new Graphics();
@@ -294,6 +369,46 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
 
         layer.addChild(pawnContainer);
       });
+    }
+
+    // 2.5 Directed Action Beam between attacker and target
+    if (currentView.lastActionBeam && nowMs - currentView.lastActionBeam.timestamp < 1800) {
+      const beam = currentView.lastActionBeam;
+      const fromP = currentView.players.find((p) => p.id === beam.fromPlayerId);
+      const toP = currentView.players.find((p) => p.id === beam.toPlayerId);
+      if (fromP && toP) {
+        const p1 = project(fromP.position);
+        const p2 = project(toP.position);
+        const progress = Math.min(1, (nowMs - beam.timestamp) / 1800);
+        const alpha = Math.max(0.15, 1 - progress * 0.85);
+        const midX = (p1.x + p2.x) / 2;
+        const midY = Math.min(p1.y, p2.y) - 68 * scale;
+        const beamG = new Graphics();
+        beamG
+          .moveTo(p1.x, p1.y - 18 * scale)
+          .quadraticCurveTo(midX, midY, p2.x, p2.y - 18 * scale)
+          .stroke({ color: hexStringToNum(beam.colorHex), width: 4 * scale, alpha });
+        beamG
+          .circle(p2.x, p2.y - 18 * scale, (10 + progress * 12) * scale)
+          .stroke({ color: 0xfef08a, width: 2.5, alpha });
+        layer.addChild(beamG);
+
+        const beamTxt = new Text({
+          text: `⚡ ${beam.label}`,
+          style: new TextStyle({
+            fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
+            fontSize: Math.max(11, Math.round(12 * scale)),
+            fontWeight: 'bold',
+            fill: 0xfef08a,
+            stroke: { color: 0x0f172a, width: 3.5 },
+          }),
+        });
+        beamTxt.anchor.set(0.5, 0.5);
+        beamTxt.x = midX;
+        beamTxt.y = midY + 12 * scale;
+        beamTxt.alpha = alpha;
+        layer.addChild(beamTxt);
+      }
     }
 
     // 3. Update D20 table prop & trigger crit fireworks
@@ -379,7 +494,10 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
             break;
           }
         }
-        if (anyHopping) {
+        const beamActive = Boolean(
+          viewRef.current.lastActionBeam && nowMs - viewRef.current.lastActionBeam.timestamp < 1850,
+        );
+        if (anyHopping || beamActive) {
           renderDynamicEntities(nowMs);
         }
 
@@ -436,7 +554,7 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
 
   useEffect(() => {
     renderDynamicEntities(Date.now());
-  }, [view]);
+  }, [view, canPickPlayer]);
 
   return (
     <div className="board-shell relative h-full w-full overflow-hidden rounded-2xl border shadow-2xl">
@@ -445,7 +563,7 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
         <div className="text-[10px] font-bold tracking-[.35em] opacity-65">创 界 山</div>
         <div className="text-lg font-black tracking-widest">{TABLE_THEMES[theme].name}</div>
       </div>
-      <div ref={hostRef} className="pointer-events-none absolute inset-0" />
+      <div ref={hostRef} className={`${canPickPlayer ? 'pointer-events-auto' : 'pointer-events-none'} absolute inset-0`} />
       <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 940 580" aria-hidden="true">
         <text x="817" y="466" textAnchor="middle" fill="#fff6cf" fontSize="21" fontWeight="900" transform="rotate(12 817 458)">
           {view.lastDiceRoll?.rawRoll ?? 20}
@@ -464,6 +582,11 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
           )}
           {view.tiles[info.index]?.hasDarkRift && (
             <p className="mt-1 font-semibold text-fuchsia-400">🕳️ 当前潜伏魔王暗黑裂隙！</p>
+          )}
+          {view.tiles[info.index]?.ghostPrankBy && (
+            <p className="mt-1 font-semibold text-purple-300">
+              👻 幽灵 {view.tiles[info.index].ghostPrankBy} 埋下的恶作剧鬼火！
+            </p>
           )}
         </div>
       )}
@@ -488,7 +611,9 @@ export function IsometricBoard({ view, theme }: IsometricBoardProps) {
 
       <div className="pointer-events-none absolute bottom-2 left-3 flex flex-wrap gap-2 text-[11px] text-amber-100/75">
         <span className="rounded-md bg-black/45 px-2 py-0.5">点击格子查看规则</span>
-        <span className="rounded-md bg-black/45 px-2 py-0.5">第 42 格 · 开启决赛</span>
+        <span className="rounded-md bg-black/45 px-2 py-0.5">
+          第 {(view.config.goalTileIndex ?? 41) + 1} 格 · 开启决赛
+        </span>
       </div>
     </div>
   );

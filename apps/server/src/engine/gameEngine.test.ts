@@ -28,7 +28,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
 
     const hostView = projectRoomForViewer(engine.state, hostId, false);
     expect(hostView.me?.playerId).toBe(hostId);
-    expect(hostView.me?.hand).toHaveLength(6);
+    expect(hostView.me?.hand).toHaveLength(4);
     for (const p of hostView.players) {
       expect(p.revealedRoleId).toBeUndefined();
     }
@@ -428,5 +428,151 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('supports 3-lesson solo onboarding progression and standard progressive pacing (R1-2 Day, R3 Night, R4 Chamber)', () => {
+    // 1. Lesson 1: 20-tile sprint, pure Daytime, accusation locked, reaching Tile 20 triggers bacardi_guess finale
+    const l1 = new GameRoomEngine('LES001', '萌新1', 'sock_l1', createSeededRng(701));
+    const l1Host = l1.state.players[0].id;
+    l1.configureSoloLesson(1);
+    l1.fillBots(l1Host);
+    l1.startGame(l1Host);
+
+    expect(l1.state.config.goalTileIndex).toBe(19);
+    expect(l1.state.players).toHaveLength(4);
+    expect(l1.state.timeOfDay).toBe('DAY');
+    // Accuse is blocked in Lesson 1
+    expect(
+      l1.handleAction(l1Host, {
+        type: 'ACCUSE_ROLE',
+        targetPlayerId: l1.state.players[1].id,
+        roleId: l1.state.players[1].roleId,
+      }).ok,
+    ).toBe(false);
+
+    // Finish Round 1 -> Lesson 1 must stay DAY and skip chamber
+    for (const p of l1.state.players) l1.handleAction(p.id, { type: 'END_DAY_TURN' });
+    expect(l1.state.round).toBe(2);
+    expect(l1.state.phase).toBe('DAY_TURN_MAIN');
+    expect(l1.state.timeOfDay).toBe('DAY');
+
+    // Reaching tile index 19 triggers bacardi_guess finale!
+    const activeL1 = l1.state.players[l1.state.activePlayerIndex];
+    activeL1.position = 18;
+    activeL1.hasPact = false;
+    activeL1.isTipsy = false;
+    activeL1.isCursedDice = false;
+    (l1 as unknown as { rng: () => number }).rng = () => 0.5;
+    expect(l1.handleAction(activeL1.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(l1.state.phase).toBe('FINALE_MINIGAME');
+    expect(l1.state.finale?.id).toBe('bacardi_guess');
+
+    // 2. Standard progressive pacing: R1 DAY -> R2 DAY (no chamber) -> R3 NIGHT (no chamber) -> R4 DAY -> end of R4 opens Chamber!
+    const std = new GameRoomEngine('PROG01', '房主', 'sock_prog', createSeededRng(702));
+    const stdHost = std.state.players[0].id;
+    std.updateConfig(stdHost, { maxPlayers: 4, progressivePacing: true });
+    std.fillBots(stdHost);
+    std.startGame(stdHost);
+
+    expect(std.state.round).toBe(1);
+    expect(std.state.timeOfDay).toBe('DAY');
+    for (const p of std.state.players) std.handleAction(p.id, { type: 'END_DAY_TURN' });
+    // End of R1 skips chamber -> directly R2 DAY
+    expect(std.state.round).toBe(2);
+    expect(std.state.phase).toBe('DAY_TURN_MAIN');
+    expect(std.state.timeOfDay).toBe('DAY');
+
+    for (const p of std.state.players) std.handleAction(p.id, { type: 'END_DAY_TURN' });
+    // End of R2 skips chamber -> directly R3 NIGHT
+    expect(std.state.round).toBe(3);
+    expect(std.state.phase).toBe('NIGHT_ACTION');
+    expect(std.state.timeOfDay).toBe('NIGHT');
+
+    for (const p of std.state.players) std.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    // End of R3 skips chamber -> directly R4 (force DAY for deterministic check)
+    expect(std.state.round).toBe(4);
+    std.state.timeOfDay = 'DAY';
+    std.state.phase = 'DAY_TURN_MAIN';
+    std.state.dayPlayersActedThisRound.clear();
+    std.state.activePlayerIndex = 0;
+    for (const p of std.state.players) {
+      p.gold = 4;
+      std.handleAction(p.id, { type: 'END_DAY_TURN' });
+    }
+    // End of R4 opens the Bribe & Pact chamber!
+    expect(std.state.phase).toBe('BRIBE_AND_PACT_WINDOW');
+  });
+
+  it('supports ghost prank placement, paused turn timer restore, host migration, and post-game debrief', () => {
+    const engine = new GameRoomEngine('UX8P01', '原房主', 'sock_h1', createSeededRng(808));
+    const host = engine.state.players[0];
+    const join2 = engine.joinPlayer('真人二号', 'sock_h2');
+    expect(join2.ok).toBe(true);
+    const p2 = join2.player!;
+    engine.toggleReady(p2.id);
+    engine.fillBots(host.id);
+    engine.startGame(host.id);
+
+    // 1. Host disconnect migrates isHost to connected human p2
+    engine.handleDisconnect('sock_h1');
+    expect(host.isHost).toBe(false);
+    expect(p2.isHost).toBe(true);
+
+    // Reconnect original host
+    expect(engine.joinPlayer('原房主', 'sock_h1_re', host.reconnectToken).ok).toBe(true);
+    expect(host.isConnected).toBe(true);
+
+    // 2. Interrupt restores paused turn remaining ms instead of resetting full turn timeout
+    engine.state.activePlayerIndex = 0;
+    const nowBefore = Date.now();
+    engine.state.phaseDeadlineMs = nowBefore + 13_000;
+    host.hand.unshift({
+      uid: 'stk_timer',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♠K',
+      description: '攻击',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    p2.hand.unshift({
+      uid: 'dec_timer',
+      kind: 'stratagem_deceive',
+      family: 'stratagem',
+      name: '瞒天过海',
+      description: '假话',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'stk_timer', targetPlayerId: p2.id }).ok).toBe(true);
+    expect(engine.state.lastActionBeam?.fromPlayerId).toBe(host.id);
+    expect(engine.state.lastActionBeam?.toPlayerId).toBe(p2.id);
+    expect(engine.handleAction(p2.id, { type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' }).ok).toBe(true);
+    const restoredRemaining = (engine.state.phaseDeadlineMs ?? 0) - Date.now();
+    expect(restoredRemaining).toBeLessThanOrEqual(15_000);
+    expect(restoredRemaining).toBeGreaterThanOrEqual(8_000);
+
+    // 3. Mid-game debrief is empty; GAME_OVER debrief exposes the fake truth!
+    expect(projectRoomForViewer(engine.state, host.id, false).debrief).toHaveLength(0);
+    // Other player's exact gold is hidden in PlayerPublicView during active match
+    const p2PubMid = projectRoomForViewer(engine.state, host.id, false).players.find((p) => p.id === p2.id)!;
+    expect(p2PubMid.gold).toBe(0);
+    expect(['囊中羞涩', '小有积蓄', '富甲一方']).toContain(p2PubMid.wealth);
+
+    // 4. Ghost prank placement during regular DAY_TURN_MAIN
+    const ghost = engine.state.players[3];
+    ghost.isAlive = false;
+    ghost.isGhost = true;
+    const prankRes = engine.handleAction(ghost.id, { type: 'GHOST_PLACE_PRANK', targetTileIndex: 5 });
+    expect(prankRes.ok).toBe(true);
+    expect(engine.state.tiles[5].ghostPrankBy).toBe(ghost.name);
+    // Second prank in same round is rejected
+    expect(engine.handleAction(ghost.id, { type: 'GHOST_PLACE_PRANK', targetTileIndex: 6 }).ok).toBe(false);
+
+    // 5. GAME_OVER reveals debrief including FAKE_TRUTH bluff
+    engine.state.phase = 'GAME_OVER';
+    const endView = projectRoomForViewer(engine.state, host.id, false);
+    expect(endView.debrief.some((d) => d.category === 'bluff' && d.text.includes('瞒天过海'))).toBe(true);
+    expect(endView.players.find((p) => p.id === p2.id)?.gold).toBe(p2.gold);
   });
 });

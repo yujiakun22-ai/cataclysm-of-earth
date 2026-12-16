@@ -1,21 +1,63 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Eye, Moon, Shield, Sparkles, Trophy, Zap } from 'lucide-react';
-import { ROLE_DEFINITIONS, type ClientGameView } from '@cataclysm/shared';
+import { AlertTriangle, Eye, Lightbulb, Moon, Shield, Sparkles, Trophy, Zap } from 'lucide-react';
+import { ROLE_DEFINITIONS, type ClientGameView, type SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
+
+const TIPS_KEY = 'cataclysm_seen_tips_v1';
+const LESSONS_KEY = 'cataclysm_lessons_done_v1';
+
+function loadSeenTips(): string[] {
+  try {
+    const raw = localStorage.getItem(TIPS_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function markTipSeen(key: string): string[] {
+  const next = [...new Set([...loadSeenTips(), key])];
+  try {
+    localStorage.setItem(TIPS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+function recordLessonCompleted(lesson: SoloLessonId): void {
+  try {
+    const raw = localStorage.getItem(LESSONS_KEY);
+    const prev = raw ? (JSON.parse(raw) as number[]) : [];
+    const next = [...new Set([...prev, lesson])];
+    localStorage.setItem(LESSONS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface InterruptModalsProps {
   view: ClientGameView;
 }
 
 export function InterruptModals({ view }: InterruptModalsProps) {
-  const { sendAction, restartToLobby } = useGameStore();
+  const { sendAction, restartToLobby, startSoloPractice } = useGameStore();
   const [nightTargetId, setNightTargetId] = useState<string>('');
   const [now, setNow] = useState(() => Date.now());
+  const [seenTips, setSeenTips] = useState<string[]>(() => loadSeenTips());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
+
+  useEffect(() => {
+    if (view.phase === 'GAME_OVER' && view.config.tutorialLesson) {
+      recordLessonCompleted(view.config.tutorialLesson);
+    }
+  }, [view.phase, view.config.tutorialLesson]);
+
+  const dismissTip = (key: string) => setSeenTips(markTipSeen(key));
 
   const me = view.me;
   const myPublic = view.players.find((p) => p.id === me?.playerId);
@@ -51,6 +93,18 @@ export function InterruptModals({ view }: InterruptModalsProps) {
           {intr.partyTruthQuestion && (
             <div className="mt-3 rounded-xl border border-pink-400/40 bg-pink-950/40 px-3 py-2 text-xs text-pink-200">
               🎉 <strong>聚会整活真心话题：</strong>{intr.partyTruthQuestion}
+            </div>
+          )}
+
+          {isDefender && !seenTips.includes('defend') && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/50 px-3 py-2 text-[11px] text-emerald-100">
+              <span className="flex items-center gap-1.5">
+                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <strong>萌新锦囊：</strong>前期手牌比秘密值钱，优先选右边【说出真心话】免伤还能白拿 +2 元宝！
+              </span>
+              <button onClick={() => dismissTip('defend')} className="shrink-0 text-emerald-300 underline">
+                知道了
+              </button>
             </div>
           )}
 
@@ -177,6 +231,18 @@ export function InterruptModals({ view }: InterruptModalsProps) {
           <p className="mt-1.5 text-xs leading-relaxed text-indigo-200/80">{role.nightSkillDesc}</p>
           <p className="mt-1 text-[11px] text-emerald-300">✨ 完成夜间身份行动，天亮后额外奖励 +2 张混装手牌！</p>
 
+          {!seenTips.includes('night') && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-100">
+              <span className="flex items-center gap-1.5">
+                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <strong>萌新锦囊：</strong>不知道选谁时，选格数最靠前的领跑者放技能准没错！
+              </span>
+              <button onClick={() => dismissTip('night')} className="shrink-0 text-amber-300 underline">
+                知道了
+              </button>
+            </div>
+          )}
+
           {needsTarget && targetList.length > 0 && (
             <div className="mt-4">
               <div className="mb-2 text-xs font-semibold text-indigo-200">选择技能目标：</div>
@@ -268,16 +334,23 @@ export function InterruptModals({ view }: InterruptModalsProps) {
     );
   }
 
-  // 4. Game Over Full Role Reveal Modal
+  // 4. Game Over Full Role Reveal Modal + Post-Game Black-Box Debrief + Solo Lesson Progression
   if (view.phase === 'GAME_OVER') {
     const isHost = Boolean(myPublic?.isHost);
+    const lesson = view.config.tutorialLesson;
+    const nextLesson: SoloLessonId | null = lesson === 1 ? 2 : lesson === 2 ? 3 : null;
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-        <div className="wood-panel w-full max-w-2xl rounded-3xl border-2 border-amber-400 p-6 shadow-[0_0_70px_rgba(251,191,36,0.3)]">
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
+        <div className="wood-panel max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-amber-400 p-6 shadow-[0_0_70px_rgba(251,191,36,0.3)]">
           <div className="text-center">
             <Trophy className="mx-auto h-12 w-12 text-amber-400" />
             <h2 className="mt-2 text-2xl font-black text-amber-200">飞跃创界山 · 终局大揭秘！</h2>
             <p className="mt-2 text-sm font-semibold text-amber-100">{view.winReason}</p>
+            {lesson && (
+              <div className="mt-2.5 inline-flex items-center gap-2 rounded-full border border-emerald-400/50 bg-emerald-950/60 px-4 py-1 text-xs font-black text-emerald-200">
+                🎓 恭喜通关《展博速成第 {lesson} 课》！{lesson === 3 ? '🏆 你已毕业，随时拉 8 位好友开黑！' : ''}
+              </div>
+            )}
           </div>
 
           <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
@@ -315,7 +388,29 @@ export function InterruptModals({ view }: InterruptModalsProps) {
             })}
           </div>
 
-          <div className="mt-6 flex justify-center gap-3">
+          {/* Post-Game Black-Box Debrief (Bluffs, Secret Bribes, Completed Quests) */}
+          {view.debrief.length > 0 && (
+            <div className="mt-4 rounded-2xl border border-purple-400/35 bg-purple-950/35 p-3.5 text-left">
+              <h3 className="text-xs font-black text-purple-200">🕵️ 本局黑幕大揭秘（撒谎 / 暗拍 / 秘密任务）</h3>
+              <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto text-[11px] leading-relaxed text-stone-200">
+                {view.debrief.map((item) => (
+                  <p key={item.id} className="rounded-lg bg-black/30 px-2.5 py-1.5">
+                    {item.text}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {nextLesson && myPublic && (
+              <button
+                onClick={() => void startSoloPractice(myPublic.name, nextLesson)}
+                className="rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-6 py-3 text-sm font-black text-slate-950 shadow-lg hover:brightness-110"
+              >
+                ▶ 直接进入第 {nextLesson} 课！
+              </button>
+            )}
             {isHost ? (
               <button
                 onClick={restartToLobby}

@@ -35,6 +35,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
         rank,
         requiresTarget: true,
         isAttack: true,
+        actionTag: 'attack',
+        shortDesc: '逼对手弃牌或泄密',
       });
     }
   }
@@ -49,6 +51,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '从 1 名目标玩家手中随机顺走 1 张牌并顺带摸 1 个金元宝。',
       requiresTarget: true,
       isAttack: false,
+      actionTag: 'utility',
+      shortDesc: '顺走敌1牌+1元宝',
     });
   }
   for (let i = 0; i < 6; i++) {
@@ -60,6 +64,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '令 1 名领跑玩家立刻后退 3 格，自己前进 1 格。',
       requiresTarget: true,
       isAttack: false,
+      actionTag: 'position',
+      shortDesc: '敌退3格 · 己进1格',
     });
   }
   for (let i = 0; i < 6; i++) {
@@ -71,6 +77,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '主动打出：摸 2 牌并获护盾；或在受击防御时消耗本牌【伪造假真心话】骗过全场！',
       requiresTarget: false,
       isAttack: false,
+      actionTag: 'utility',
+      shortDesc: '摸2牌获盾/伪造假话',
     });
   }
   for (let i = 0; i < 5; i++) {
@@ -82,6 +90,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '立刻解除自身的【冰锐眩晕/异种骰/定身】并获得 +1 血量与 +1 元宝。',
       requiresTarget: false,
       isAttack: false,
+      actionTag: 'utility',
+      shortDesc: '清负面 · 回1血+1币',
     });
   }
   for (let i = 0; i < 5; i++) {
@@ -93,6 +103,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '借全场领先者的刀强袭目标玩家，立刻逼迫目标陷入【防御二选一】！',
       requiresTarget: true,
       isAttack: true,
+      actionTag: 'attack',
+      shortDesc: '借头名强袭逼泄密',
     });
   }
   for (let i = 0; i < 4; i++) {
@@ -104,6 +116,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '大方塞给目标 1 张牌，但将其定身（下回合无法掷骰前进）并令自己 +1 元宝！',
       requiresTarget: true,
       isAttack: false,
+      actionTag: 'position',
+      shortDesc: '定身对手 · 己+1币',
     });
   }
 
@@ -119,6 +133,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       unoColor: colors[i % 4],
       requiresTarget: true,
       isAttack: true,
+      actionTag: 'attack',
+      shortDesc: '逼泄密并击退1格',
     });
   }
   for (let i = 0; i < 6; i++) {
@@ -131,6 +147,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       unoColor: colors[i % 4],
       requiresTarget: false,
       isAttack: false,
+      actionTag: 'position',
+      shortDesc: '反转顺逆序+摸1牌',
     });
   }
   for (let i = 0; i < 6; i++) {
@@ -143,6 +161,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       unoColor: colors[i % 4],
       requiresTarget: true,
       isAttack: false,
+      actionTag: 'position',
+      shortDesc: '令敌微醺减速+摸1牌',
     });
   }
   for (let i = 0; i < 4; i++) {
@@ -155,6 +175,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       unoColor: colors[i % 4],
       requiresTarget: false,
       isAttack: false,
+      actionTag: 'utility',
+      shortDesc: '清负面 · +2币+摸1牌',
     });
   }
 
@@ -168,6 +190,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '上交给 AI 展博上帝！展博立刻在领跑者（或贿赂指定目标）前方砸下乐高高墙！',
       requiresTarget: false,
       isAttack: false,
+      actionTag: 'position',
+      shortDesc: '在头名前方砸高墙',
     });
   }
   for (let i = 0; i < 6; i++) {
@@ -179,6 +203,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '对 1 名玩家发起 8 秒反问 QTE！若对方手滑点到含“为什么”的选项，立刻响红警报并灌冰锐！',
       requiresTarget: true,
       isAttack: false,
+      actionTag: 'attack',
+      shortDesc: '8秒禁词拷问陷阱',
     });
   }
   for (let i = 0; i < 4; i++) {
@@ -190,6 +216,8 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       description: '打开展博藏起来的圣衣宝箱：直接获得 +2 金元宝与前进 2 格！',
       requiresTarget: false,
       isAttack: false,
+      actionTag: 'position',
+      shortDesc: '直冲2格 · +2元宝',
     });
   }
 

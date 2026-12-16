@@ -1,10 +1,17 @@
-import type { RaceId, RoleId } from '../types/game.js';
+import type { RaceId, RoleArchetype, RoleId } from '../types/game.js';
+
+export const ROLE_ARCHETYPE_LABELS: Record<RoleArchetype, string> = {
+  shadow_raid: '暗夜奇袭系',
+  control_rush: '控场破局系',
+};
 
 export interface RoleDefinition {
   id: RoleId;
   name: string;
   title: string;
   campLabel: string;
+  archetype: RoleArchetype;
+  archetypeLabel: string;
   initialHp: number;
   nightOrder: number;
   nightSkillName: string;
@@ -24,6 +31,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '神仙长老',
     title: '天眼执法官',
     campLabel: '正道执法',
+    archetype: 'control_rush',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.control_rush,
     initialHp: 5,
     nightOrder: 6,
     nightSkillName: '天眼查验',
@@ -40,6 +49,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '法师',
     title: '奥术控场师',
     campLabel: '控场奥术',
+    archetype: 'control_rush',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.control_rush,
     initialHp: 5,
     nightOrder: 3,
     nightSkillName: '法力护盾',
@@ -56,6 +67,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '杀手',
     title: '暗夜行刑人',
     campLabel: '暗影刺客',
+    archetype: 'shadow_raid',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.shadow_raid,
     initialHp: 5,
     nightOrder: 1,
     nightSkillName: '夜袭暗杀',
@@ -72,6 +85,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '妖侠',
     title: '疾风闯山客',
     campLabel: '灵动游侠',
+    archetype: 'control_rush',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.control_rush,
     initialHp: 5,
     nightOrder: 2,
     nightSkillName: '侠影潜行',
@@ -88,6 +103,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '盗贼',
     title: '妙手探囊手',
     campLabel: '贪婪投机',
+    archetype: 'shadow_raid',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.shadow_raid,
     initialHp: 5,
     nightOrder: 4,
     nightSkillName: '妙手空空',
@@ -104,6 +121,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '魔王',
     title: '裂变支配者',
     campLabel: '终极反派',
+    archetype: 'shadow_raid',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.shadow_raid,
     initialHp: 5,
     nightOrder: 5,
     nightSkillName: '暗黑裂隙',
@@ -120,6 +139,8 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     name: '昆仑奴',
     title: '沉默点卡客',
     campLabel: '孤狼奇兵',
+    archetype: 'control_rush',
+    archetypeLabel: ROLE_ARCHETYPE_LABELS.control_rush,
     initialHp: 5,
     nightOrder: 7,
     nightSkillName: '无声潜修',

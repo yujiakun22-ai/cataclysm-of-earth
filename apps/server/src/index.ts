@@ -9,6 +9,7 @@ import {
   RoomConfigUpdateSchema,
   RoomCreateSchema,
   RoomJoinSchema,
+  SoloPracticeCreateSchema,
 } from '@cataclysm/shared';
 import { RoomManager } from './room/roomManager.js';
 
@@ -126,12 +127,12 @@ export async function createAppServer() {
         ack?.({ ok: false, error: '操作过于频繁，请稍后再试' });
         return;
       }
-      const parsed = RoomCreateSchema.safeParse(raw);
+      const parsed = SoloPracticeCreateSchema.safeParse(raw);
       if (!parsed.success) {
         ack?.({ ok: false, error: '请输入 1-16 字的昵称' });
         return;
       }
-      ack?.(roomManager.createSoloPracticeRoom(socket, parsed.data.playerName));
+      ack?.(roomManager.createSoloPracticeRoom(socket, parsed.data.playerName, parsed.data.lesson));
     });
 
     socket.on('room:join', (raw, ack?: (res: unknown) => void) => {

@@ -3,11 +3,19 @@ import {
   ROLE_DEFINITIONS,
   ROLE_IDS,
   type ActiveInterruptView,
+  type BribeDemand,
   type ClientGameView,
+  type DebriefItem,
   type PlayerPrivateView,
   type PlayerPublicView,
 } from '@cataclysm/shared';
 import type { ServerPlayerState, ServerRoomState } from '../engine/types.js';
+
+const BRIBE_DEMAND_LABELS: Record<BribeDemand, string> = {
+  PEEK_NEXT_PHASE: '偷窥下轮昼夜',
+  CONTROL_MAZE: '操控迷宫砸人',
+  RIG_DRAW: '暗箱保底发锦囊',
+};
 
 function projectPlayerPublic(
   player: ServerPlayerState,
@@ -30,8 +38,9 @@ function projectPlayerPublic(
     isAlive: player.isAlive,
     isGhost: player.isGhost,
     health: !player.isAlive ? '阵亡' : player.hp === 1 ? '濒死' : player.hp === 2 ? '重伤' : player.hp < 5 ? '受伤' : '健康',
+    wealth: player.gold >= 5 ? '富甲一方' : player.gold >= 2 ? '小有积蓄' : '囊中羞涩',
     ...(player === viewer || room.phase === 'GAME_OVER' ? { hp: player.hp, maxHp: player.maxHp } : {}),
-    gold: player.gold,
+    gold: player === viewer || room.phase === 'GAME_OVER' ? player.gold : 0,
     position: player.position,
     handCount: player.hand.length,
     revealedCards,
@@ -41,6 +50,7 @@ function projectPlayerPublic(
       tier: d.tier,
       round: d.round,
       summary: d.summary,
+      ...(d.claimedExcludedRoles ? { claimedExcludedRoles: [...d.claimedExcludedRoles] } : {}),
     })),
     isTipsy: player.isTipsy,
     isCursedDice: player.isCursedDice,
@@ -132,7 +142,9 @@ export function projectRoomForViewer(
       room.phase === 'BRIBE_AND_PACT_WINDOW' &&
       selfPlayer.isAlive &&
       !selfPlayer.hasPact &&
-      (selfPlayer.hasVisitedAltar || selfPlayer.hp <= 3 || room.round >= 3);
+      (selfPlayer.hasVisitedAltar ||
+        selfPlayer.hp <= 3 ||
+        room.round >= (room.config.tutorialLesson === 3 ? 2 : 3));
 
     me = {
       playerId: selfPlayer.id,
@@ -168,11 +180,45 @@ export function projectRoomForViewer(
         selfPlayer.isAlive &&
         selfPlayer.nightSubmission === null,
       canSignPact,
+      canPlaceGhostPrank:
+        room.phase === 'DAY_TURN_MAIN' &&
+        !selfPlayer.isAlive &&
+        selfPlayer.lastGhostPrankRound !== room.round,
       hasDeceiveCard: selfPlayer.hand.some((c) => c.kind === 'stratagem_deceive'),
       activePartyPrompt: selfPlayer.activePartyPrompt,
       recentHpEvents: selfPlayer.hpHistory.slice(-6),
       deathSummary: selfPlayer.deathSummary ? { ...selfPlayer.deathSummary } : null,
     };
+  }
+
+  const debrief: DebriefItem[] = [];
+  if (room.phase === 'GAME_OVER') {
+    for (const p of room.players) {
+      for (const d of p.truthDisclosures) {
+        if (d.isFake) {
+          debrief.push({
+            id: `bluff_${p.id}_${d.id}`,
+            category: 'bluff',
+            text: `🎭 ${p.name} 在第 ${d.round} 轮发动【瞒天过海】骗过全场，伪造了假情报：${d.summary}`,
+          });
+        }
+      }
+      if (p.questCompleted) {
+        debrief.push({
+          id: `quest_${p.id}`,
+          category: 'quest',
+          text: `🎯 ${p.name}（${ROLE_DEFINITIONS[p.roleId].name}）暗中完成了职业秘密任务！`,
+        });
+      }
+    }
+    for (let i = 0; i < room.bribeHistory.length; i++) {
+      const b = room.bribeHistory[i];
+      debrief.push({
+        id: `bribe_${i}_${b.round}`,
+        category: 'bribe',
+        text: `💰 第 ${b.round} 轮暗拍黑幕：${b.playerName} 偷偷塞给展博 ${b.amount} 元宝，换取了【${BRIBE_DEMAND_LABELS[b.demand]}】！`,
+      });
+    }
   }
 
   return {
@@ -194,11 +240,13 @@ export function projectRoomForViewer(
     activeInterrupt: projectInterrupt(room, isSpectator ? null : viewerPlayerId),
     alarmFlashUntilMs: room.alarmFlashUntilMs,
     lastDiceRoll: room.lastDiceRoll,
+    lastActionBeam: room.lastActionBeam,
     lastZhanboLine: room.lastZhanboLine,
     availableDares: [...room.availableDares],
     finale: room.finale ? room.finale.projectView(viewerPlayerId, isSpectator) : null,
     winnerIds: [...room.winnerIds],
     winReason: room.winReason,
+    debrief,
     logs: room.logs.slice(-45),
     chat: room.chat.slice(-45),
   };

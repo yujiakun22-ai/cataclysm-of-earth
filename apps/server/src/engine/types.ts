@@ -1,4 +1,5 @@
 import type {
+  ActionBeamView,
   BribeDemand,
   CardInstance,
   ChatMessage,
@@ -83,6 +84,7 @@ export interface ServerPlayerState {
   activePartyPrompt: string | null;
   hpHistory: PersonalHpEvent[];
   deathSummary: PersonalDeathSummary | null;
+  lastGhostPrankRound: number;
 }
 
 export interface ServerDefendInterrupt {
@@ -129,6 +131,7 @@ export interface ServerRoomState {
   activePlayerIndex: number;
   dayPlayersActedThisRound: Set<string>;
   phaseDeadlineMs: number | null;
+  pausedTurnRemainingMs: number | null;
   config: RoomConfig;
   players: ServerPlayerState[];
   spectators: ServerSpectator[];
@@ -138,8 +141,10 @@ export interface ServerRoomState {
   activeInterrupt: ServerInterrupt | null;
   alarmFlashUntilMs: number;
   lastDiceRoll: LastDiceRoll | null;
+  lastActionBeam: ActionBeamView | null;
   lastZhanboLine: string;
   bribeBids: Record<string, BribeBid>;
+  bribeHistory: Array<{ round: number; playerName: string; demand: BribeDemand; amount: number }>;
   bribeMazeTargetId: string | null;
   forcedNextTimeOfDay: TimeOfDay | null;
   preRolledNextTimeOfDay: TimeOfDay | null;

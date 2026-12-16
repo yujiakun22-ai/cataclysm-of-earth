@@ -1,8 +1,11 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { LobbyView } from './components/LobbyView';
-import { GameView } from './components/GameView';
 import { RuleGuideModal } from './components/RuleGuideModal';
 import { useGameStore } from './stores/gameStore';
+
+const GameView = lazy(() =>
+  import('./components/GameView').then((m) => ({ default: m.GameView })),
+);
 
 export function App() {
   const { connect, view, toast, showGuideModal, setShowGuideModal } = useGameStore();
@@ -28,7 +31,19 @@ export function App() {
         </div>
       )}
 
-      {!view || view.phase === 'LOBBY' ? <LobbyView /> : <GameView view={view} />}
+      {!view || view.phase === 'LOBBY' ? (
+        <LobbyView />
+      ) : (
+        <Suspense
+          fallback={
+            <div className="flex min-h-screen items-center justify-center text-sm font-bold text-amber-200">
+              🏔️ 正在铺开创界山 2.5D 乐高棋盘……
+            </div>
+          }
+        >
+          <GameView view={view} />
+        </Suspense>
+      )}
 
       {/* Always-accessible Rulebook Guide Modal */}
       <RuleGuideModal open={showGuideModal} onClose={() => setShowGuideModal(false)} />

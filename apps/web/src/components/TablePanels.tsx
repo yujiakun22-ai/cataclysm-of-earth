@@ -42,13 +42,25 @@ function status(p: PlayerPublicView) {
   ].filter(Boolean).join(' · ');
 }
 
+function collectExcludedRoles(p: PlayerPublicView): Set<RoleId> {
+  const excluded = new Set<RoleId>();
+  for (const d of p.truthDisclosures) {
+    if (d.claimedExcludedRoles) {
+      for (const r of d.claimedExcludedRoles) excluded.add(r);
+    }
+  }
+  return excluded;
+}
+
 function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: () => void }) {
   const { playerNotes, setPlayerNote, sendAction, showToast } = useGameStore();
   const [guess, setGuess] = useState<RoleId | ''>('');
   const [pending, setPending] = useState(false);
   const me = view.me;
   const self = view.players.find((v) => v.id === me?.playerId);
+  const isSelf = p.id === me?.playerId;
   const known = p.revealedRoleId ?? me?.inspectedRoles[p.id];
+  const excludedRoles = collectExcludedRoles(p);
   const blocked = !me?.canPlayDayAction ? '仅限自己的白天回合' : me.accusedThisTurn
     ? '本回合已指认' : (self?.gold ?? 0) < ACCUSATION_COST ? '元宝不足' : '';
   const submit = async () => {
@@ -67,7 +79,11 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
   return (
     <Drawer left title={`${p.name} · 情报档案`} close={close}>
       <div className="space-y-4 text-xs leading-relaxed">
-        <p>第 {p.position + 1} 格　{p.health}　{p.gold} 元宝　{p.handCount} 手牌　{p.hiddenAttackCount} 暗牌</p>
+        <p>
+          第 {p.position + 1} 格　{p.health}　
+          {isSelf || view.phase === 'GAME_OVER' ? `${p.gold} 元宝` : p.wealth}　
+          {p.handCount} 手牌　{p.hiddenAttackCount} 暗牌
+        </p>
         {status(p) && <p className="text-sky-200">{status(p)}</p>}
         {known && <strong className="block text-teal-300">{p.revealedRoleId ? '公开身份' : '仅你确认'} · {ROLE_DEFINITIONS[known].name}</strong>}
         <div>
@@ -100,16 +116,36 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
             rows={3} maxLength={240} placeholder="记下可疑行为，仅本机可见" value={playerNotes[p.id] ?? ''}
             onChange={e => setPlayerNote(p.id, e.target.value)} />
         </label>
-        {me && self?.isAlive && p.id !== me.playerId && p.isAlive && !known && (
+        {me && self?.isAlive && !isSelf && p.isAlive && !known && view.config.tutorialLesson === 1 && (
+          <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/30 p-3 text-cyan-200">
+            🎓 第一课专注跑图与混装牌互坑，<strong>身份指认</strong>将在第二课正式解锁！
+          </div>
+        )}
+        {me && self?.isAlive && !isSelf && p.isAlive && !known && view.config.tutorialLesson !== 1 && (
           <div className="space-y-3 rounded-xl border border-amber-300/20 bg-black/20 p-4">
             <div className="flex justify-between font-bold text-amber-200">
               <span>身份指认</span><span>{self.hasSummitMark ? '已获登顶印记' : `碎片 ${me.markFragments}/${FRAGMENTS_PER_MARK}`}</span>
             </div>
-            <p>猜对后仅你确认身份，集齐两枚碎片获得登顶印记，印记不叠加。猜错会公开你的下一条真实情报。</p>
+            <p>猜对后仅你确认身份，集齐两枚碎片获得【登顶印记 + 护盾 + 精选牌】。猜错会公开你的下一条真实情报。</p>
+            {excludedRoles.size > 0 && (
+              <p className="rounded-lg border border-cyan-400/25 bg-cyan-950/35 px-2.5 py-1.5 text-[11px] text-cyan-200">
+                🤖 自动排雷：已按公开真心话标灰 {excludedRoles.size} 个排除项（留意对方可能用【瞒天过海】撒谎！）
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-2">
-              {me.availableRoles.map(id => <button key={id} aria-pressed={guess === id}
-                className="rounded-lg border border-white/15 p-2 hover:bg-white/10 aria-pressed:bg-amber-200 aria-pressed:text-stone-900"
-                onClick={() => setGuess(id)}>{ROLE_DEFINITIONS[id].name}</button>)}
+              {me.availableRoles.map(id => {
+                const isExcluded = excludedRoles.has(id);
+                return (
+                  <button key={id} aria-pressed={guess === id}
+                    className={`rounded-lg border p-2 text-left transition hover:bg-white/10 aria-pressed:border-amber-200 aria-pressed:bg-amber-200 aria-pressed:text-stone-900 ${
+                      isExcluded ? 'border-white/10 opacity-45' : 'border-amber-300/35'
+                    }`}
+                    onClick={() => setGuess(id)}>
+                    <span className={isExcluded ? 'line-through' : 'font-bold'}>{ROLE_DEFINITIONS[id].name}</span>
+                    {isExcluded && <span className="ml-1 text-[10px] opacity-80">已排除</span>}
+                  </button>
+                );
+              })}
             </div>
             <button className="w-full rounded-lg bg-amber-300 p-2.5 font-bold text-stone-950 disabled:opacity-50"
               disabled={pending || !guess || !!blocked} onClick={submit}>
@@ -139,6 +175,8 @@ export function Roster({ view, pick, prompt }: ViewProps & {
         const mine = me?.playerId === p.id;
         const active = p.id === view.activePlayerId;
         const eligible = !!prompt && !mine && p.isAlive;
+        const knownRole = p.revealedRoleId ?? me?.inspectedRoles[p.id];
+        const excludedCount = !mine && !knownRole ? collectExcludedRoles(p).size : 0;
         return (
           <button key={p.id} title={eligible ? '选择目标' : '查看情报、推理笔记与身份指认'}
             disabled={!!prompt && !eligible}
@@ -155,6 +193,12 @@ export function Roster({ view, pick, prompt }: ViewProps & {
                 <span>{p.position + 1} 格</span>
                 {mine && <span className="inline-flex items-center gap-1 text-amber-200"><Coins size={11}/>{p.gold}</span>}
               </span>
+              {!mine && knownRole && (
+                <span className="block text-[10px] font-bold text-teal-300">✓ {ROLE_DEFINITIONS[knownRole].name}</span>
+              )}
+              {!mine && !knownRole && excludedCount > 0 && (
+                <span className="block text-[10px] text-cyan-300">🔍 已排雷 {excludedCount} 项</span>
+              )}
               {status(p) && <span className="block text-[10px] text-sky-200">{status(p)}</span>}
             </span>
             <ChevronRight size={13} className="shrink-0 text-stone-400"/>
@@ -226,15 +270,34 @@ export function Feed({ view }: ViewProps) {
           <b style={{ color: view.players.find(p => p.id === c.senderId)?.colorHex }}>{c.senderName}　</b>{c.text}
         </p>)}
       </div>
-      {!view.isSpectator && <form className="flex gap-1 p-2" onSubmit={async e => {
-        e.preventDefault();
-        if (text.trim() && await sendChat(text.trim())) setText('');
-      }}>
-        <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
-          placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
-          className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2"/>
-        <button aria-label="发送消息" className="rounded-lg bg-amber-300 p-2 text-stone-900"><Send size={14}/></button>
-      </form>}
+      {!view.isSpectator && (
+        <div className="border-t border-white/10 px-2 pt-1.5 pb-2">
+          <div className="mb-1.5 flex flex-wrap gap-1">
+            {(view.me?.isMutedByRole
+              ? ['👀', '🙏', '🔥', '👻']
+              : ['⚡ 快点出牌呀', '🏳️ 别打我', '🕳️ 前面有坑!', '🍿 吃瓜看戏']
+            ).map((quick) => (
+              <button
+                key={quick}
+                type="button"
+                onClick={() => void sendChat(quick)}
+                className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-amber-100/85 hover:bg-white/15"
+              >
+                {quick}
+              </button>
+            ))}
+          </div>
+          <form className="flex gap-1" onSubmit={async e => {
+            e.preventDefault();
+            if (text.trim() && await sendChat(text.trim())) setText('');
+          }}>
+            <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
+              placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
+              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2"/>
+            <button aria-label="发送消息" className="rounded-lg bg-amber-300 p-2 text-stone-900"><Send size={14}/></button>
+          </form>
+        </div>
+      )}
       {tab && <Archive initial={tab} close={() => setTab(null)} view={view}/>}
     </aside>
   );

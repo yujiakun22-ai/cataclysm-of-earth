@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Coins, FastForward, Flame, ShieldCheck, Sparkles } from 'lucide-react';
+import { Coins, FastForward, Flame, Lightbulb, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   HIDDEN_ATTACK_POOL,
   type BribeDemand,
@@ -7,6 +7,27 @@ import {
   type HiddenAttackId,
 } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
+
+const TIPS_KEY = 'cataclysm_seen_tips_v1';
+
+function hasSeenChamberTip(): boolean {
+  try {
+    const raw = localStorage.getItem(TIPS_KEY);
+    return raw ? (JSON.parse(raw) as string[]).includes('chamber') : false;
+  } catch {
+    return false;
+  }
+}
+
+function dismissChamberTip(): void {
+  try {
+    const raw = localStorage.getItem(TIPS_KEY);
+    const prev = raw ? (JSON.parse(raw) as string[]) : [];
+    localStorage.setItem(TIPS_KEY, JSON.stringify([...new Set([...prev, 'chamber'])]));
+  } catch {
+    // ignore
+  }
+}
 
 interface BribePactModalProps {
   view: ClientGameView;
@@ -25,6 +46,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
   const [mazeTargetId, setMazeTargetId] = useState('');
   const [pickedPacts, setPickedPacts] = useState<HiddenAttackId[]>([]);
   const [now, setNow] = useState(() => Date.now());
+  const [tipDismissed, setTipDismissed] = useState(() => hasSeenChamberTip());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250);
@@ -87,6 +109,24 @@ export function BribePactModal({ view }: BribePactModalProps) {
             </button>
           </div>
         </div>
+
+        {!tipDismissed && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-950/45 px-3 py-2 text-[11px] text-emerald-100">
+            <span className="flex items-center gap-1.5">
+              <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <strong>萌新锦囊：</strong>顺风领跑千万别签右边的【神鬼契约】（签了不能直登终点），不想花钱直接点右上角【跳过】即可！
+            </span>
+            <button
+              onClick={() => {
+                dismissChamberTip();
+                setTipDismissed(true);
+              }}
+              className="shrink-0 text-emerald-300 underline"
+            >
+              知道了
+            </button>
+          </div>
+        )}
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           {/* LEFT: Secret Bribe Auction */}

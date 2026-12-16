@@ -1,6 +1,54 @@
 import { useState } from 'react';
-import { BookOpen, Bot, Copy, Crown, GraduationCap, Play, RefreshCw, ShieldAlert, Sparkles, UserPlus, Users } from 'lucide-react';
+import { BookOpen, Bot, CheckCircle2, Copy, Crown, GraduationCap, Play, RefreshCw, ShieldAlert, Sparkles, UserPlus, Users, Wrench } from 'lucide-react';
+import type { SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
+
+const LESSONS_KEY = 'cataclysm_lessons_done_v1';
+
+function loadCompletedLessons(): number[] {
+  try {
+    const raw = localStorage.getItem(LESSONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((n) => typeof n === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+const SOLO_LESSONS: Array<{
+  id: SoloLessonId;
+  badge: string;
+  title: string;
+  duration: string;
+  summary: string;
+  finale: string;
+}> = [
+  {
+    id: 1,
+    badge: '第 1 课 · 新手必玩',
+    title: '跑图互坑与红警报',
+    duration: '约 3 分钟 · 20格短途',
+    summary: '仅开放掷 D20 跑图、混装手牌、真心话防御与“禁说为什么”陷阱，无黑夜与密室干扰',
+    finale: '终局：🍾 百加得冰锐盲猜',
+  },
+  {
+    id: 2,
+    badge: '第 2 课 · 进阶推理',
+    title: '黑桃停电夜与识人',
+    duration: '约 4 分钟 · 26格进阶',
+    summary: '解锁黑夜职业技能、自动排雷情报板与 2 元宝主动指认，合成【登顶印记】赢护盾',
+    finale: '终局：💣 UNO 炸弹大逃杀',
+  },
+  {
+    id: 3,
+    badge: '第 3 课 · 完全体毕业',
+    title: '神鬼契约与 6 人掀桌',
+    duration: '约 5 分钟 · 30格混战',
+    summary: '全机制解锁！体验 5 元宝大冒险、贿赂 AI 展博、神鬼契约暗牌与场外幽灵捣乱',
+    finale: '终局：🃏 极速创界梭哈',
+  },
+];
 
 export function LobbyView() {
   const {
@@ -24,44 +72,104 @@ export function LobbyView() {
 
   const [playerName, setPlayerName] = useState(savedSession?.playerName ?? '陆展博的徒弟');
   const [roomCodeInput, setRoomCodeInput] = useState('');
+  const completedLessons = loadCompletedLessons();
+  const nextRecommended: SoloLessonId = !completedLessons.includes(1)
+    ? 1
+    : !completedLessons.includes(2)
+      ? 2
+      : 3;
 
   // Entry Screen (No Room Yet)
   if (!view) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-10">
-        <div className="mb-8 text-center">
-          <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-4 py-1 text-xs font-semibold text-amber-300">
+      <div className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-8">
+        <div className="mb-6 text-center">
+          <div className="mb-2.5 inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-4 py-1 text-xs font-semibold text-amber-300">
             <Sparkles className="h-3.5 w-3.5" />
-            致敬《爱情公寓3》飞跃创界山 · Milestone 1 在线联机原型
+            致敬《爱情公寓3》飞跃创界山 · 4–8 人在线策略派对桌游
           </div>
           <h1 className="bg-gradient-to-r from-amber-200 via-orange-300 to-rose-400 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">
             开天辟地之大地的裂变
           </h1>
-          <p className="mx-auto mt-3 max-w-2xl text-sm text-amber-100/75 sm:text-base">
-            融合昼夜隐藏身份、42 格乐高创界山跑图、三国锦囊 + UNO + 扑克混装牌堆、受击二选一真心话与“不准说为什么”红警报的多人在线策略派对桌游。
+          <p className="mx-auto mt-2.5 max-w-2xl text-xs text-amber-100/75 sm:text-sm">
+            10 分钟打完下方 3 节单人速成短局即可吃透全部机制，直接拉上 8 位好友开黑！
           </p>
+        </div>
 
-          {/* Hero One-Click Solo Tutorial + Rulebook */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-            <button
-              disabled={!connected || !playerName.trim()}
-              onClick={() => startSoloPractice(playerName.trim())}
-              className="flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 px-6 py-3 text-sm font-black text-slate-950 shadow-[0_0_28px_rgba(52,211,153,0.4)] transition hover:scale-[1.02] hover:brightness-110 disabled:opacity-45"
-            >
-              <GraduationCap className="h-5 w-5" />
-              🎓 一键开玩：单人新手教学局（1人 + 3 AI · 含教练指引与沙盒工具）
-            </button>
-            <button
-              onClick={() => setShowGuideModal(true)}
-              className="flex items-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/15 px-5 py-3 text-sm font-bold text-amber-200 transition hover:bg-amber-500/25"
-            >
-              <BookOpen className="h-4 w-4" />
-              📖 30秒看懂玩法图鉴
-            </button>
+        {/* 3-Step Progressive Solo Onboarding Campaign */}
+        <div className="wood-panel mb-6 w-full max-w-4xl rounded-3xl border border-emerald-400/35 p-4 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GraduationCap className="h-5 w-5 text-emerald-300" />
+              <div>
+                <h2 className="text-sm font-black text-emerald-200 sm:text-base">
+                  展博速成三部曲 · 3 局从萌新变 8 人局老手（已通关 {completedLessons.length}/3）
+                </h2>
+                <p className="text-[11px] text-stone-300">
+                  每局 3–5 分钟、只教一层新机制并解锁 1 款不同的创界山终局小游戏
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                disabled={!connected || !playerName.trim()}
+                onClick={() => startSoloPractice(playerName.trim())}
+                className="flex items-center gap-1 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-45"
+              >
+                <Wrench className="h-3.5 w-3.5" /> 自由沙盒练习局
+              </button>
+              <button
+                onClick={() => setShowGuideModal(true)}
+                className="flex items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25"
+              >
+                <BookOpen className="h-3.5 w-3.5" /> 玩法图鉴
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
+            {SOLO_LESSONS.map((lesson) => {
+              const done = completedLessons.includes(lesson.id);
+              const recommended = !done && lesson.id === nextRecommended;
+              return (
+                <button
+                  key={lesson.id}
+                  disabled={!connected || !playerName.trim()}
+                  onClick={() => startSoloPractice(playerName.trim(), lesson.id)}
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition hover:-translate-y-0.5 disabled:opacity-45 ${
+                    recommended
+                      ? 'border-emerald-400 bg-gradient-to-b from-emerald-950/75 to-slate-950/90 shadow-[0_0_24px_rgba(52,211,153,0.28)]'
+                      : done
+                        ? 'border-amber-400/40 bg-black/40 hover:border-amber-300'
+                        : 'border-white/15 bg-black/35 hover:border-amber-300/60'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className={`rounded-full px-2 py-0.5 font-black ${recommended ? 'bg-emerald-400 text-slate-950' : 'bg-white/10 text-amber-200'}`}>
+                        {lesson.badge}
+                      </span>
+                      {done && (
+                        <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> 已通关
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 text-sm font-black text-amber-50">{lesson.title}</div>
+                    <div className="mt-0.5 text-[11px] font-semibold text-cyan-300">{lesson.duration}</div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">{lesson.summary}</p>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2 text-[11px]">
+                    <span className="font-bold text-amber-300">{lesson.finale}</span>
+                    <span className="font-black text-emerald-300">{done ? '再玩一次 →' : '立即开局 →'}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div className="grid w-full max-w-3xl gap-5 md:grid-cols-2">
+        <div className="grid w-full max-w-4xl gap-5 md:grid-cols-2">
           {/* Create Room Card */}
           <div className="wood-panel rounded-2xl p-6">
             <h2 className="flex items-center gap-2 text-lg font-bold text-amber-200">
@@ -304,6 +412,20 @@ export function LobbyView() {
                 </div>
               </div>
 
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3">
+                <div>
+                  <div className="text-xs font-bold text-emerald-200">🌱 萌新友好渐进节奏（推荐 8 人局）</div>
+                  <div className="text-[11px] text-stone-400">前2轮白天热身 · 第3轮开黑夜 · 第4轮起每3轮1次密室</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost}
+                  checked={view.config.progressivePacing}
+                  onChange={(e) => updateConfig({ progressivePacing: e.target.checked })}
+                  className="h-4 w-4 accent-emerald-400"
+                />
+              </label>
+
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">
                 <div>
                   <div className="text-xs font-bold text-amber-100">启用隐藏职业【昆仑奴】</div>
@@ -315,6 +437,20 @@ export function LobbyView() {
                   checked={view.config.enableKunlunSlave}
                   onChange={(e) => updateConfig({ enableKunlunSlave: e.target.checked })}
                   className="h-4 w-4 accent-amber-500"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3">
+                <div>
+                  <div className="text-xs font-bold text-emerald-200">🌱 萌新友好渐进节奏（推荐 8 人局）</div>
+                  <div className="text-[11px] text-stone-400">前2轮白天热身 · 第3轮开黑夜 · 第4轮起每3轮1次密室</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost}
+                  checked={view.config.progressivePacing}
+                  onChange={(e) => updateConfig({ progressivePacing: e.target.checked })}
+                  className="h-4 w-4 accent-emerald-400"
                 />
               </label>
 

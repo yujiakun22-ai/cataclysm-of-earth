@@ -79,9 +79,9 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
 
               <div className="rounded-2xl border border-teal-300/25 bg-teal-950/40 p-4">
                 <h3 className="font-black text-teal-200">身份指认 · 点对手头像查看情报</h3>
-                <p className="mt-1">所有职业开局 5 血。对手只显示健康、受伤、重伤或濒死。每个白天自己的回合可花 2 元宝指认一次，不占出牌次数。已查明或公开身份不能再指认。</p>
-                <p className="mt-1">猜对后仅你得知身份，并获得一枚碎片。两枚合成登顶印记，与职业任务印记不叠加。猜错则公开你下一层真实情报，无法伪造。</p>
-                <p className="mt-1">印记只在晋级后生效。梭哈增加 10 筹码，换牌上限变为 2 次。UNO 起手 4 张，盲猜可偷看 2 次。</p>
+                <p className="mt-1">所有职业开局 5 血、4 张起手牌（不再区分种族）。正式局采用<strong>萌新友好渐进节奏</strong>：前 2 轮固定白天热身，第 3 轮开启首个黑桃黑夜，第 4 轮起每 3 轮开启 1 次轮间密室。</p>
+                <p className="mt-1">每个白天自己的回合可花 2 元宝点对手头像指认身份（系统会根据公开真心话自动标灰已排除项）。猜对后仅你确认并获 1 枚碎片，两枚合成【登顶印记 + 护盾 + 精选牌】。猜错则公开你下一层真实情报。</p>
+                <p className="mt-1">印记在终局依然生效：梭哈增加 10 筹码与 2 次换牌，UNO 起手 4 张，冰锐盲猜可偷看 2 次。</p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
@@ -169,7 +169,7 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
                   <ShieldAlert className="h-4 w-4" /> 1. 受击防御二选一（+ 瞒天过海彩蛋）
                 </div>
                 <p className="mt-1">
-                  被扑克/UNO炸弹/暴击攻击时只能二选一：<strong>① 弃光全部手牌</strong>（需 ≥2 张牌）保秘密；或 <strong>② 说出真心话</strong>免伤并拿 <strong>+2 元宝</strong>，但会逐层公开你的种族、底牌、排除职业等真实情报！若手里有<strong>【瞒天过海】</strong>，还能发动第 3 隐藏项<strong>伪造假真心话骗过全场</strong>！
+                  被扑克/UNO炸弹/暴击攻击时只能二选一：<strong>① 弃光全部手牌</strong>（需 ≥2 张牌）保秘密；或 <strong>② 说出真心话</strong>免伤并拿 <strong>+2 元宝</strong>，逐层公开你的职业系别（暗夜奇袭系/控场破局系）、底牌、排除职业等真实情报！若手里有<strong>【瞒天过海】</strong>，还能发动第 3 隐藏项<strong>伪造假真心话骗过全场</strong>！
                 </p>
               </div>
 
@@ -195,9 +195,9 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
               </div>
 
               <div className="rounded-2xl border border-purple-500/35 bg-purple-950/30 p-3.5">
-                <div className="text-sm font-black text-purple-200">⛩️ 4. 暗拍贿赂 & 神鬼契约</div>
+                <div className="text-sm font-black text-purple-200">⛩️ 4. 暗拍贿赂 & 神鬼契约（第 4 轮起每 3 轮开启 1 次）</div>
                 <p className="mt-1">
-                  每轮末的密室里，可出价 1–5 元宝贿赂 AI 展博（偷窥下轮昼夜 / 定向砸迷宫 / 下轮保底发锦囊，流拍返一半元宝）；踩过祭坛或血量 ≤3 或第 3 轮起可签<strong>神鬼契约</strong>——放弃直登 42 格优先权，换取 <strong>1 次免死庇护 + 12 种传说隐藏攻击 4 选 2</strong>！
+                  每 3 轮开启一次 15 秒密室：可出价 1–5 元宝贿赂 AI 展博（偷窥下轮昼夜 / 定向砸迷宫 / 下轮保底发锦囊，流拍返一半元宝）；踩过祭坛或血量 ≤3 或第 3 轮起可签<strong>神鬼契约</strong>——放弃直登终点优先权，换取 <strong>1 次免死庇护 + 12 种传说隐藏攻击 4 选 2</strong>！
                 </p>
               </div>
             </div>

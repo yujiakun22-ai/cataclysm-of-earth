@@ -5,6 +5,11 @@ export const RoomCreateSchema = z.object({
   playerName: z.string().trim().min(1).max(16),
 });
 
+export const SoloPracticeCreateSchema = z.object({
+  playerName: z.string().trim().min(1).max(16),
+  lesson: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+});
+
 export const RoomJoinSchema = z.object({
   roomCode: z.string().trim().min(4).max(8).transform((s) => s.toUpperCase()),
   playerName: z.string().trim().min(1).max(16),
@@ -29,6 +34,7 @@ export const RoomConfigUpdateSchema = z.object({
   botSpeed: BotSpeedSchema.optional(),
   preferredFinale: FinaleMinigamePreferenceSchema.optional(),
   maxRounds: z.number().int().min(8).max(20).optional(),
+  progressivePacing: z.boolean().optional(),
 });
 
 export const NightSkillActionSchema = z.object({
@@ -160,6 +166,10 @@ export const GameActionSchema = z.discriminatedUnion('type', [
     secondBottleIndex: z.number().int().min(0).max(4).optional(),
     hintText: z.string().trim().max(40).optional(),
   }),
+  z.object({
+    type: z.literal('GHOST_PLACE_PRANK'),
+    targetTileIndex: z.number().int().min(1).max(40).optional(),
+  }),
   NightSkillActionSchema,
 ]);
 
@@ -168,6 +178,7 @@ export const ChatSendSchema = z.object({
 });
 
 export type RoomCreatePayload = z.infer<typeof RoomCreateSchema>;
+export type SoloPracticeCreatePayload = z.infer<typeof SoloPracticeCreateSchema>;
 export type RoomJoinPayload = z.infer<typeof RoomJoinSchema>;
 export type RoomConfigUpdatePayload = z.infer<typeof RoomConfigUpdateSchema>;
 export type GameActionPayload = z.infer<typeof GameActionSchema>;

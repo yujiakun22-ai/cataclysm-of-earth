@@ -10,6 +10,25 @@ export const ACCUSATION_COST = 2;
 export const FRAGMENTS_PER_MARK = 2;
 export const ELDER_THUNDER_DAMAGE = 3;
 export type HealthStatus = '健康' | '受伤' | '重伤' | '濒死' | '阵亡';
+export type RoleArchetype = 'shadow_raid' | 'control_rush';
+export type WealthStatus = '囊中羞涩' | '小有积蓄' | '富甲一方';
+export type CardActionTag = 'attack' | 'position' | 'utility';
+export type SoloLessonId = 1 | 2 | 3;
+
+export interface ActionBeamView {
+  id: string;
+  fromPlayerId: string;
+  toPlayerId: string;
+  label: string;
+  colorHex: string;
+  timestamp: number;
+}
+
+export interface DebriefItem {
+  id: string;
+  category: 'bluff' | 'bribe' | 'quest';
+  text: string;
+}
 
 export interface PersonalHpEvent {
   id: string;
@@ -87,6 +106,8 @@ export interface CardInstance {
   unoColor?: 'red' | 'blue' | 'green' | 'yellow';
   requiresTarget: boolean;
   isAttack: boolean;
+  actionTag?: CardActionTag;
+  shortDesc?: string;
   revealedUntilRound?: number;
 }
 
@@ -95,6 +116,7 @@ export interface TruthDisclosure {
   tier: 1 | 2 | 3 | 4;
   round: number;
   summary: string;
+  claimedExcludedRoles?: RoleId[];
   isFake?: boolean; // Never leaked in public view; kept only for post-game debrief!
 }
 
@@ -115,6 +137,7 @@ export interface TileDynamicState {
   hasMazeWall: boolean;
   ownerPlayerId: string | null;
   hasDarkRift: boolean;
+  ghostPrankBy?: string | null;
 }
 
 export type BotSpeedMode = 'paused' | 'slow' | 'normal' | 'fast';
@@ -129,6 +152,9 @@ export interface RoomConfig {
   maxRounds: number;
   turnTimeoutSec: number;
   nightTimeoutSec: number;
+  tutorialLesson: SoloLessonId | null;
+  goalTileIndex: number;
+  progressivePacing: boolean;
 }
 
 export interface PlayerPublicView {
@@ -142,13 +168,20 @@ export interface PlayerPublicView {
   isAlive: boolean;
   isGhost: boolean;
   health: HealthStatus;
+  wealth: WealthStatus;
   hp?: number;
   maxHp?: number;
   gold: number;
   position: number;
   handCount: number;
   revealedCards: CardInstance[];
-  truthDisclosures: Array<{ id: string; tier: 1 | 2 | 3 | 4; round: number; summary: string }>;
+  truthDisclosures: Array<{
+    id: string;
+    tier: 1 | 2 | 3 | 4;
+    round: number;
+    summary: string;
+    claimedExcludedRoles?: RoleId[];
+  }>;
   isTipsy: boolean;
   isCursedDice: boolean; // 0/1/2 异种骰
   isRooted: boolean; // 下回合无法移动
@@ -189,6 +222,7 @@ export interface PlayerPrivateView {
   dayHasActedPrimary: boolean;
   canActNight: boolean;
   canSignPact: boolean;
+  canPlaceGhostPrank: boolean;
   hasDeceiveCard: boolean;
   activePartyPrompt: string | null;
   recentHpEvents: PersonalHpEvent[];
@@ -273,11 +307,13 @@ export interface ClientGameView {
   activeInterrupt: ActiveInterruptView | null;
   alarmFlashUntilMs: number;
   lastDiceRoll: LastDiceRoll | null;
+  lastActionBeam: ActionBeamView | null;
   lastZhanboLine: string;
   availableDares: DareContractId[];
   finale: ClientFinaleView | null;
   winnerIds: string[];
   winReason: string | null;
+  debrief: DebriefItem[];
   logs: GameLogEntry[];
   chat: ChatMessage[];
 }

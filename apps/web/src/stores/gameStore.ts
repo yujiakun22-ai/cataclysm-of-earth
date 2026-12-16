@@ -6,6 +6,7 @@ import type {
   GameActionPayload,
   HiddenAttackId,
   RoomConfigUpdatePayload,
+  SoloLessonId,
 } from '@cataclysm/shared';
 
 interface SavedSession {
@@ -15,6 +16,25 @@ interface SavedSession {
 }
 
 const SESSION_KEY = 'cataclysm_room_session_v1';
+const NOTES_PREFIX = 'cataclysm_notes_';
+
+function loadNotes(roomCode: string): Record<string, string> {
+  try {
+    const raw = sessionStorage.getItem(`${NOTES_PREFIX}${roomCode}`);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveNotes(roomCode: string, notes: Record<string, string> | null): void {
+  try {
+    if (!notes) sessionStorage.removeItem(`${NOTES_PREFIX}${roomCode}`);
+    else sessionStorage.setItem(`${NOTES_PREFIX}${roomCode}`, JSON.stringify(notes));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadSavedSession(): SavedSession | null {
   try {
@@ -53,9 +73,9 @@ interface GameStoreState {
   connect: () => void;
   showToast: (text: string, tone?: 'error' | 'info' | 'alarm') => void;
   createRoom: (playerName: string) => Promise<boolean>;
-  startSoloPractice: (playerName: string) => Promise<boolean>;
-  joinRoom: (roomCode: string, playerName: string, asSpectator?: boolean) => Promise<boolean>;
-  attemptReconnect: () => Promise<boolean>;
+  startSoloPractice: (playerName: string, lesson?: SoloLessonId) => Promise<boolean>;
+  joinRoom: (roomCode: string, playerName: string, asSpectator?: boolean, silentError?: boolean) => Promise<boolean>;
+  attemptReconnect: (silent?: boolean) => Promise<boolean>;
   leaveRoom: () => void;
   toggleReady: () => void;
   updateConfig: (patch: RoomConfigUpdatePayload) => void;
@@ -99,6 +119,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     socket.on('connect', () => {
       set({ connected: true });
+      // Auto-reconnect seamlessly on page refresh / mobile background resume
+      if (!get().view && get().savedSession) {
+        void get().attemptReconnect(true);
+      }
     });
 
     socket.on('disconnect', () => {
@@ -110,9 +134,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (snapshot.alarmFlashUntilMs > Date.now() && (!prev || snapshot.alarmFlashUntilMs !== prev.alarmFlashUntilMs)) {
         get().showToast('🚨 哔——哔——！有人触发了“为什么”红警报，百加得冰锐伺候！', 'alarm');
       }
+      let nextNotes = get().playerNotes;
+      if (snapshot.phase === 'LOBBY') {
+        saveNotes(snapshot.roomCode, null);
+        nextNotes = {};
+      } else if (prev?.roomCode !== snapshot.roomCode) {
+        nextNotes = loadNotes(snapshot.roomCode);
+      }
       set({
         ...(snapshot.phase === 'LOBBY' || prev?.roomCode !== snapshot.roomCode
-          ? { playerNotes: {}, selectedCardUid: null, selectedHiddenAttack: null, selectingGoldDare: false, selectedDareId: null }
+          ? { playerNotes: nextNotes, selectedCardUid: null, selectedHiddenAttack: null, selectingGoldDare: false, selectedDareId: null }
           : {}),
         view: snapshot,
         playerId: snapshot.me?.playerId ?? get().playerId,
@@ -158,11 +189,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  startSoloPractice: async (playerName) => {
+  startSoloPractice: async (playerName, lesson) => {
     const socket = get().socket;
     if (!socket) return false;
     return new Promise((resolve) => {
-      socket.emit('room:start_solo_practice', { playerName }, (res: {
+      socket.emit('room:start_solo_practice', { playerName, lesson }, (res: {
         ok: boolean;
         roomCode?: string;
         playerId?: string;
@@ -184,7 +215,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  joinRoom: async (roomCode, playerName, asSpectator = false) => {
+  joinRoom: async (roomCode, playerName, asSpectator = false, silentError = false) => {
     const socket = get().socket;
     if (!socket) return false;
     const saved = get().savedSession;
@@ -206,7 +237,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           error?: string;
         }) => {
           if (!res?.ok) {
-            get().showToast(res?.error ?? '加入房间失败', 'error');
+            if (silentError) {
+              saveSession(null);
+              set({ savedSession: null });
+            } else {
+              get().showToast(res?.error ?? '加入房间失败', 'error');
+            }
             resolve(false);
             return;
           }
@@ -221,10 +257,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
-  attemptReconnect: async () => {
+  attemptReconnect: async (silent = false) => {
     const saved = get().savedSession;
     if (!saved) return false;
-    return get().joinRoom(saved.roomCode, saved.playerName, false);
+    return get().joinRoom(saved.roomCode, saved.playerName, false, silent);
   },
 
   leaveRoom: () => {
@@ -331,7 +367,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ selectingGoldDare: v, selectedCardUid: null, selectedHiddenAttack: null, selectedDareId: null }),
   setSelectedDareId: (id) => set({ selectedDareId: id }),
   setPlayerNote: (playerId, note) =>
-    set((s) => ({ playerNotes: { ...s.playerNotes, [playerId]: note } })),
+    set((s) => {
+      const next = { ...s.playerNotes, [playerId]: note };
+      if (s.view?.roomCode) saveNotes(s.view.roomCode, next);
+      return { playerNotes: next };
+    }),
   toggleCoach: () => set((s) => ({ showCoach: !s.showCoach })),
   setShowGuideModal: (v) => set({ showGuideModal: v }),
 }));

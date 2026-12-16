@@ -2,6 +2,7 @@ import type { Server as IOServer, Socket } from 'socket.io';
 import type {
   GameActionPayload,
   RoomConfigUpdatePayload,
+  SoloLessonId,
 } from '@cataclysm/shared';
 import { GameRoomEngine } from '../engine/gameEngine.js';
 import { projectRoomForViewer } from '../projector/viewProjector.js';
@@ -86,7 +87,11 @@ export class RoomManager {
     };
   }
 
-  public createSoloPracticeRoom(socket: Socket, playerName: string): {
+  public createSoloPracticeRoom(
+    socket: Socket,
+    playerName: string,
+    lesson?: SoloLessonId,
+  ): {
     ok: boolean;
     roomCode?: string;
     playerId?: string;
@@ -98,18 +103,23 @@ export class RoomManager {
     const engine = this.rooms.get(created.roomCode);
     if (!engine) return { ok: false, error: '创建教学局失败' };
 
-    engine.updateConfig(created.playerId, {
-      maxPlayers: 4,
-      enableKunlunSlave: false,
-      enableSandbox: true,
-      botSpeed: 'slow',
-    });
+    if (lesson) {
+      engine.configureSoloLesson(lesson);
+    } else {
+      engine.updateConfig(created.playerId, {
+        maxPlayers: 4,
+        enableKunlunSlave: false,
+        enableSandbox: true,
+        botSpeed: 'slow',
+      });
+    }
     engine.fillBots(created.playerId);
     engine.startGame(created.playerId);
     this.broadcastRoom(created.roomCode);
     logOps('ROOM:SOLO_START', {
       room: created.roomCode,
       player: playerName,
+      lesson: lesson ?? 'sandbox',
       ip: (socket.data.clientIp as string | undefined) ?? 'unknown',
       players: engine.state.players.length,
     });
