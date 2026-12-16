@@ -128,26 +128,27 @@ export function LobbyView() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-3">
-            {SOLO_LESSONS.map((lesson) => {
+            {SOLO_LESSONS.map((lesson, idx) => {
               const done = completedLessons.includes(lesson.id);
               const recommended = !done && lesson.id === nextRecommended;
+              const roman = ['壹', '贰', '叁'][idx];
               return (
                 <button
                   key={lesson.id}
                   disabled={!connected || !playerName.trim()}
                   onClick={() => startSoloPractice(playerName.trim(), lesson.id)}
-                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition hover:-translate-y-0.5 disabled:opacity-45 ${
+                  className={`btn-tactile flex flex-col justify-between rounded-2xl border p-4 text-left disabled:opacity-45 ${
                     recommended
-                      ? 'border-emerald-400 bg-gradient-to-b from-emerald-950/75 to-slate-950/90 shadow-[0_0_24px_rgba(52,211,153,0.28)]'
+                      ? 'border-emerald-300 bg-gradient-to-b from-emerald-900/80 via-emerald-950/90 to-slate-950 shadow-[0_5px_0_#064e3b,0_0_26px_rgba(52,211,153,0.3)]'
                       : done
-                        ? 'border-amber-400/40 bg-black/40 hover:border-amber-300'
-                        : 'border-white/15 bg-black/35 hover:border-amber-300/60'
+                        ? 'border-amber-300/55 bg-gradient-to-b from-amber-950/65 to-stone-950/95 shadow-[0_4px_0_#451a03]'
+                        : 'border-amber-200/25 bg-gradient-to-b from-stone-900/85 to-stone-950/95 shadow-[0_4px_0_#1c1917] hover:border-amber-300/60'
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className={`rounded-full px-2 py-0.5 font-black ${recommended ? 'bg-emerald-400 text-slate-950' : 'bg-white/10 text-amber-200'}`}>
-                        {lesson.badge}
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-black ${recommended ? 'bg-emerald-300 text-slate-950' : 'bg-amber-500/20 text-amber-200'}`}>
+                        <span className="opacity-80">{roman} ·</span> {lesson.badge}
                       </span>
                       {done && (
                         <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
@@ -192,7 +193,7 @@ export function LobbyView() {
             <button
               disabled={!connected || !playerName.trim()}
               onClick={() => createRoom(playerName.trim())}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-4 py-3 text-sm font-bold text-stone-950 shadow-lg transition hover:brightness-110 disabled:opacity-45"
+              className="btn-tactile btn-tactile-amber mt-4 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-black disabled:opacity-45"
             >
               <Play className="h-4 w-4" />
               创建房间（我是房主）
@@ -233,7 +234,7 @@ export function LobbyView() {
               <button
                 disabled={!connected || !playerName.trim() || roomCodeInput.trim().length < 4}
                 onClick={() => joinRoom(roomCodeInput.trim(), playerName.trim(), false)}
-                className="rounded-xl bg-emerald-500 px-3 py-2.5 text-sm font-bold text-stone-950 transition hover:bg-emerald-400 disabled:opacity-45"
+                className="btn-tactile btn-tactile-emerald rounded-xl px-3 py-2.5 text-sm font-black disabled:opacity-45"
               >
                 上桌参战
               </button>
@@ -515,7 +516,7 @@ export function LobbyView() {
                 <button
                   onClick={startGame}
                   disabled={view.players.length < 4}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 py-3 text-sm font-black text-stone-950 shadow-lg transition hover:brightness-110 disabled:opacity-45"
+                  className="btn-tactile btn-tactile-amber flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-black disabled:opacity-45"
                 >
                   <Play className="h-4 w-4" />
                   开始大地的裂变！（需 ≥4 人）

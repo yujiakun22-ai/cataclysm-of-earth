@@ -406,7 +406,7 @@ export function InterruptModals({ view }: InterruptModalsProps) {
             {nextLesson && myPublic && (
               <button
                 onClick={() => void startSoloPractice(myPublic.name, nextLesson)}
-                className="rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-6 py-3 text-sm font-black text-slate-950 shadow-lg hover:brightness-110"
+                className="btn-tactile btn-tactile-emerald rounded-xl px-6 py-3 text-sm font-black"
               >
                 ▶ 直接进入第 {nextLesson} 课！
               </button>
@@ -414,7 +414,7 @@ export function InterruptModals({ view }: InterruptModalsProps) {
             {isHost ? (
               <button
                 onClick={restartToLobby}
-                className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-6 py-3 text-sm font-black text-stone-950 hover:brightness-110"
+                className="btn-tactile btn-tactile-amber rounded-xl px-6 py-3 text-sm font-black"
               >
                 返回大厅，再来一局！
               </button>

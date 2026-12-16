@@ -171,7 +171,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                           onClick={() =>
                             sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_RAISE' })
                           }
-                          className="ml-auto flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-stone-950 hover:bg-amber-400"
+                          className="btn-tactile btn-tactile-amber ml-auto flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black"
                         >
                           <Coins className="h-3.5 w-3.5" /> 加注 +10
                         </button>
@@ -179,7 +179,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                           onClick={() =>
                             sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_LOCK' })
                           }
-                          className="flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-black text-stone-950 hover:bg-emerald-400"
+                          className="btn-tactile btn-tactile-emerald flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black"
                         >
                           <Lock className="h-3.5 w-3.5" /> 锁定摊牌
                         </button>

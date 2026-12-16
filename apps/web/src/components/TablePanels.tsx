@@ -165,8 +165,8 @@ export function Roster({ view, pick, prompt }: ViewProps & {
   const detail = view.players.find(p => p.id === opened);
   const me = view.me;
   return (
-    <aside className="roster flex min-w-0 gap-2 overflow-auto lg:flex-col">
-      <div className="hidden items-center justify-between px-1 py-1 text-xs font-bold text-amber-100 lg:flex">
+    <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 lg:flex-col">
+      <div className="hidden items-center justify-between border-b border-amber-300/20 px-1.5 pb-1.5 text-xs font-black text-amber-200 lg:flex">
         <span>在座玩家 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
         <Eye size={14}/>
       </div>
@@ -180,7 +180,13 @@ export function Roster({ view, pick, prompt }: ViewProps & {
         return (
           <button key={p.id} title={eligible ? '选择目标' : '查看情报、推理笔记与身份指认'}
             disabled={!!prompt && !eligible}
-            className={`seat flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs ${eligible ? 'border-rose-400 bg-rose-950/60' : active ? 'border-amber-300 bg-amber-500/15' : 'border-white/10 bg-white/[.04]'} ${p.isAlive ? '' : 'opacity-60'}`}
+            className={`seat flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs transition ${
+              eligible
+                ? 'border-rose-400 bg-rose-950/75 ring-1 ring-rose-300'
+                : active
+                  ? 'border-amber-300 bg-gradient-to-r from-amber-500/25 to-amber-950/35 ring-1 ring-amber-300/60'
+                  : 'border-amber-200/15 bg-black/30'
+            } ${p.isAlive ? '' : 'opacity-60'}`}
             onClick={() => eligible ? pick(p) : setOpened(p.id)}>
             <span className="avatar relative shrink-0" style={{ backgroundColor: p.colorHex }}>
               {p.name.replace(/^AI·/, '').slice(0, 1)}
@@ -294,7 +300,7 @@ export function Feed({ view }: ViewProps) {
             <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
               placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
               className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2"/>
-            <button aria-label="发送消息" className="rounded-lg bg-amber-300 p-2 text-stone-900"><Send size={14}/></button>
+            <button aria-label="发送消息" className="btn-tactile btn-tactile-amber rounded-lg p-2"><Send size={14}/></button>
           </form>
         </div>
       )}

@@ -262,35 +262,41 @@ export function GameView({ view }: GameViewProps) {
         isAlarmFlashing ? 'alarm-strobe-overlay' : ''
       }`}
     >
-      {/* TOP BAR */}
-      <header className="wood-panel flex flex-wrap items-center justify-between gap-3 border-x-0 border-t-0 px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          <div className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-black text-amber-300">
+      {/* TOP ORNATE CELESTIAL DIAL BAR */}
+      <header className="wood-panel flex flex-wrap items-center justify-between gap-3 border-x-0 border-t-0 px-4 py-2">
+        <div className="flex items-center gap-2.5">
+          <div className="rounded-lg border border-amber-400/55 bg-gradient-to-b from-amber-500/25 to-amber-950/60 px-2.5 py-1 font-mono text-xs font-black text-amber-200 shadow-inner">
             房号 {view.roomCode}
           </div>
 
-          <div
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-black ${
-              view.timeOfDay === 'NIGHT'
-                ? 'bg-indigo-600/40 text-indigo-200 ring-1 ring-indigo-400/50'
-                : 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
-            }`}
-          >
-            {view.timeOfDay === 'NIGHT' ? (
-              <>
-                <Moon className="h-3.5 w-3.5" /> 黑桃黑夜
-              </>
-            ) : (
-              <>
-                <Sun className="h-3.5 w-3.5" /> 红桃白天
-              </>
-            )}
-            <span className="ml-1 opacity-80">
+          {/* Ornate Day/Night Celestial Dial */}
+          <div className="flex items-center gap-2 rounded-full border border-amber-300/40 bg-black/50 px-2.5 py-1 shadow-inner">
+            <div className="flex items-center gap-1 rounded-full bg-black/45 p-0.5 text-[11px] font-black">
+              <span
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                  view.timeOfDay === 'DAY'
+                    ? 'bg-gradient-to-r from-amber-400 to-orange-400 text-stone-950 shadow'
+                    : 'text-stone-500'
+                }`}
+              >
+                <Sun className="h-3 w-3" /> 红桃白天
+              </span>
+              <span
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                  view.timeOfDay === 'NIGHT'
+                    ? 'bg-gradient-to-r from-indigo-500 to-purple-500 text-white shadow'
+                    : 'text-stone-500'
+                }`}
+              >
+                <Moon className="h-3 w-3" /> 黑桃黑夜
+              </span>
+            </div>
+            <span className="pr-1 text-xs font-black text-amber-200">
               第 {view.round}/{view.maxRounds} 轮
             </span>
           </div>
 
-          <div className="hidden items-center gap-1.5 rounded-full bg-black/35 px-3 py-1 text-xs text-stone-300 sm:flex">
+          <div className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-black/40 px-3 py-1 text-xs text-stone-300 xl:flex">
             <span>牌堆 {view.deckCount}</span>
             <span>·</span>
             <span>{view.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}</span>
@@ -299,9 +305,13 @@ export function GameView({ view }: GameViewProps) {
 
         <div className="flex min-w-0 items-center gap-3 text-sm font-bold text-amber-100">
           {view.phase === 'DAY_TURN_MAIN' && activePlayer ? <>
-            <span className="max-w-[32vw] truncate">{isMyDayTurn ? '轮到你行动' : activePlayer.name + ' 行动中'}</span>
+            <span className="max-w-[28vw] truncate drop-shadow">{isMyDayTurn ? '⚔️ 轮到你行动' : `${activePlayer.name} 行动中`}</span>
             <span role="timer" aria-label="白天行动剩余时间"
-              className={`rounded-lg px-3 py-1 font-mono text-lg tabular-nums ${left <= 10 && !paused ? 'bg-rose-600 text-white' : 'bg-black/30 text-amber-300'}`}>
+              className={`rounded-lg border px-3 py-0.5 font-mono text-base font-black tabular-nums shadow-inner ${
+                left <= 10 && !paused
+                  ? 'border-rose-300 bg-rose-600 text-white animate-pulse'
+                  : 'border-amber-300/40 bg-black/50 text-amber-300'
+              }`}>
               {paused ? 'AI 暂停' : `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`}
             </span>
           </> : <span className="max-w-[30vw] truncate">{view.lastZhanboLine}</span>}
@@ -662,34 +672,38 @@ export function GameView({ view }: GameViewProps) {
                 </div>
               )}
 
-              {/* Fanned Mixed Hand Cards with 3-Color Intuitive Action Badges */}
-              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1">
+              {/* Fanned 3D Hearthstone-Style Mixed Hand Cards */}
+              <div className="hand-fan-container flex min-w-0 flex-1 items-end justify-start gap-2.5 overflow-x-auto px-2 pb-2 pt-4 lg:justify-center">
                 {me && me.hand.length === 0 && (
-                  <div className="w-full text-center text-xs text-stone-400">当前手牌为空</div>
+                  <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
                 )}
-                {me?.hand.map((card) => {
+                {me?.hand.map((card, idx) => {
                   const isSelected = selectedCardUid === card.uid;
                   const tag = actionTagMeta(card);
+                  const mid = (me.hand.length - 1) / 2;
+                  const fanDeg = Math.max(-8, Math.min(8, (idx - mid) * 2.4));
+                  const archY = Math.round(Math.abs(idx - mid) * 3.5);
                   return (
                     <button
                       key={card.uid}
                       disabled={!isMyDayTurn || myPublic?.isSilencedCards || me.cardsPlayedThisTurn >= 2}
                       title={card.description}
                       onClick={() => handleCardClick(card)}
-                      className={`group relative flex h-32 w-28 disabled:opacity-60 shrink-0 flex-col justify-between rounded-xl border-2 p-2 text-left shadow-md transition ${cardStyleByFamily(
+                      style={{
+                        transform: `rotate(${fanDeg}deg) translateY(${archY}px)`,
+                      }}
+                      className={`tactile-card group relative flex h-34 w-28 shrink-0 flex-col justify-between rounded-xl border-2 p-2 text-left disabled:opacity-55 ${cardStyleByFamily(
                         card,
-                      )} ${
-                        isMyDayTurn
-                          ? 'cursor-pointer hover:-translate-y-2 hover:shadow-xl'
-                          : 'opacity-70'
-                      } ${isSelected ? '-translate-y-3 ring-2 ring-amber-300' : ''}`}
+                      )} ${isMyDayTurn ? 'cursor-pointer' : 'opacity-75'} ${
+                        isSelected ? 'tactile-card-selected ring-2 ring-amber-300' : ''
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-1 text-[9px] font-black">
-                        <span className={`rounded px-1 py-0.5 leading-none ${tag.cls}`}>{tag.label}</span>
+                        <span className={`rounded px-1 py-0.5 leading-none shadow-sm ${tag.cls}`}>{tag.label}</span>
                         {card.requiresTarget && <span>🎯</span>}
                       </div>
-                      <div className="text-xs font-black leading-tight">{card.name}</div>
-                      <div className="text-[11px] font-bold leading-snug">
+                      <div className="text-xs font-black leading-tight drop-shadow-sm">{card.name}</div>
+                      <div className="rounded-md bg-black/20 px-1.5 py-1 text-[10px] font-bold leading-snug">
                         {card.shortDesc ?? card.description}
                       </div>
                     </button>
@@ -697,15 +711,15 @@ export function GameView({ view }: GameViewProps) {
                 })}
               </div>
 
-              {/* 2-Step Guided Action Controls */}
-              <div className="flex shrink-0 flex-col items-stretch gap-1.5">
+              {/* 2-Step Guided Physical 2.5D Action Controls */}
+              <div className="flex shrink-0 flex-col items-stretch gap-2">
                 <div className="flex gap-2">
                   <button
                     disabled={!isMyDayTurn || me?.dayHasActedPrimary || myPublic?.isRooted}
                     onClick={() => sendAction({ type: 'DAY_ROLL_D20' })}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 px-4 py-2.5 text-xs font-black text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-35 ${
+                    className={`btn-tactile btn-tactile-cyan flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-black disabled:opacity-35 ${
                       isMyDayTurn && !me?.dayHasActedPrimary && !myPublic?.isRooted
-                        ? 'ring-2 ring-amber-300 ring-offset-1 ring-offset-stone-950'
+                        ? 'ring-2 ring-amber-300 ring-offset-2 ring-offset-stone-950'
                         : ''
                     }`}
                   >
@@ -716,13 +730,13 @@ export function GameView({ view }: GameViewProps) {
                   <button
                     disabled={!isMyDayTurn || me?.dayHasActedPrimary}
                     onClick={() => sendAction({ type: 'DAY_DRAW_AND_PASS' })}
-                    className="flex items-center justify-center gap-1 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-35"
+                    className="btn-tactile btn-tactile-amber flex items-center justify-center gap-1 rounded-xl px-3 py-2.5 text-xs font-black disabled:opacity-35"
                   >
                     <Sparkles className="h-3.5 w-3.5" /> 摸 2 牌
                   </button>
                 </div>
 
-                <div className="text-center text-[10px] text-stone-400">
+                <div className="text-center text-[10px] text-amber-200/70">
                   D20 刻度：1摔倒 · 2~19走2~6格 · 20暴击连打
                 </div>
 
@@ -730,21 +744,19 @@ export function GameView({ view }: GameViewProps) {
                   <button
                     disabled={!canAffordDare}
                     onClick={() => setSelectingGoldDare(!selectingGoldDare)}
-                    className={`flex flex-1 items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-black transition ${
-                      selectingGoldDare
-                        ? 'bg-rose-500 text-white'
-                        : 'border border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                    } disabled:opacity-35`}
+                    className={`btn-tactile flex flex-1 items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-black disabled:opacity-35 ${
+                      selectingGoldDare ? 'btn-tactile-rose' : 'btn-tactile-amber'
+                    }`}
                   >
                     <Flame className="h-3.5 w-3.5" /> {dareCost}元宝大冒险
                   </button>
                   <button
                     disabled={!isMyDayTurn}
                     onClick={() => sendAction({ type: 'END_DAY_TURN' })}
-                    className={`flex items-center justify-center gap-1 rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-35 ${
+                    className={`btn-tactile flex items-center justify-center gap-1 rounded-xl px-3.5 py-2 text-xs font-black disabled:opacity-35 ${
                       shouldHighlightEndTurn
-                        ? 'border-emerald-300 bg-emerald-500 font-black text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.55)] hover:bg-emerald-400'
-                        : 'border-stone-500 bg-stone-800 text-stone-100 hover:bg-stone-700'
+                        ? 'btn-tactile-emerald ring-2 ring-emerald-200'
+                        : 'btn-tactile-slate'
                     }`}
                   >
                     <SkipForward className="h-3.5 w-3.5" /> {isMyDayTurn && me?.dayHasActedPrimary ? '② 结束回合' : '结束回合'}

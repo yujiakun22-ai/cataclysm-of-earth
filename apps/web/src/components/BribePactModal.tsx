@@ -205,7 +205,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                         demand === 'CONTROL_MAZE' ? mazeTargetId || aliveOthers[0]?.id : undefined,
                     })
                   }
-                  className="w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-2.5 text-xs font-black text-stone-950 transition hover:brightness-110 disabled:opacity-40"
+                  className="btn-tactile btn-tactile-amber w-full rounded-xl py-2.5 text-xs font-black disabled:opacity-40"
                 >
                   偷偷塞给 AI 展博（-{effectiveBidCost} 元宝）
                 </button>
@@ -262,7 +262,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                 <button
                   disabled={pickedPacts.length !== 2}
                   onClick={() => sendAction({ type: 'SIGN_PACT_PICK', chosenAttacks: pickedPacts })}
-                  className="mt-2 w-full rounded-xl bg-gradient-to-r from-purple-500 to-fuchsia-600 py-2.5 text-xs font-black text-white shadow-lg transition hover:brightness-110 disabled:opacity-40"
+                  className="btn-tactile btn-tactile-rose mt-2 w-full rounded-xl py-2.5 text-xs font-black disabled:opacity-40"
                 >
                   🩸 滴血签下神鬼契约！
                 </button>

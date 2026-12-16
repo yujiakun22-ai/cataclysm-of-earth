@@ -14,7 +14,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          pixi: ['pixi.js'],
+          three: ['three'],
         },
       },
     },

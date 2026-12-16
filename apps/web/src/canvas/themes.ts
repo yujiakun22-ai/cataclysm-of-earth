@@ -29,19 +29,49 @@ export const TABLE_THEMES: Record<TableTheme, Palette> = {
   },
 };
 
-// 24 outer steps, 16 inner steps and two summit steps. Both layers use this coordinate system.
+export const TILE_ICONS: Record<TileType, string> = {
+  start: '🚩',
+  gold: '💰',
+  draw: '🃏',
+  rent: '🏠',
+  event: '✨',
+  maze_slot: '🧱',
+  altar: '⛩️',
+  shop: '🛡️',
+  hazard: '🌋',
+  summit: '🏆',
+};
+
+// 24 outer steps, 16 inner steps and two summit steps. Both 2.5D SVG and 3D Lego grid share this spiral topology.
 export const sceneWidth = 940;
 export const sceneHeight = 580;
-export function tilePoint(index: number) {
+
+export function tileGridCoord(index: number): { gx: number; gz: number; height: number } {
   const inner = index >= 24;
   const n = inner ? 4 : 6;
   const i = inner ? index - 24 : index;
   const inset = inner ? 1 : 0;
-  let x = inset + Math.max(0, Math.min(i, n, 3 * n - i));
-  let y = inset + Math.max(0, Math.min(n, 2 * n - i), i - 3 * n);
+  let gx = inset + Math.max(0, Math.min(i, n, 3 * n - i));
+  let gz = inset + Math.max(0, Math.min(n, 2 * n - i), i - 3 * n);
   if (index >= 40) {
-    x = index === 40 ? 2 : 3;
-    y = 6 - x;
+    gx = index === 40 ? 2 : 3;
+    gz = 6 - gx;
   }
+  let height: number;
+  if (index < 24) {
+    height = 0.42 + (index / 23) * 0.48;
+  } else if (index < 40) {
+    height = 1.18 + ((index - 24) / 15) * 0.68;
+  } else if (index === 40) {
+    height = 2.14;
+  } else {
+    height = 2.48;
+  }
+  return { gx, gz, height };
+}
+
+export function tilePoint(index: number) {
+  const { gx: x, gz: y } = tileGridCoord(index);
+  const inner = index >= 24;
   return { x: 470 + (x - y) * 61, y: 85 + (x + y) * 34 - (index === 41 ? -17 : inner ? 7 : 0) };
 }
