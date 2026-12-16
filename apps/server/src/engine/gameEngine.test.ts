@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { BOARD_TILES, ELDER_THUNDER_DAMAGE } from '@cataclysm/shared';
 import { GameRoomEngine } from './gameEngine.js';
+import { logMatchAudit } from '../logger.js';
 import { projectRoomForViewer } from '../projector/viewProjector.js';
 
 function createSeededRng(seed = 42): () => number {
@@ -276,5 +280,153 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     ).toBe(true);
     expect(engine.state.phase).toBe('FINALE_MINIGAME');
     expect(engine.state.finale?.id).toBe('bacardi_guess');
+  });
+
+  it('stops immediately on lethal Dark Rift without triggering landing tile or crit, and keeps HP history private', () => {
+    const engine = new GameRoomEngine('RIFT01', '黄四', 'sock_r', createSeededRng(123));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const activeIdx = engine.state.activePlayerIndex;
+    const victim = engine.state.players[activeIdx];
+    const observer = engine.state.players[(activeIdx + 1) % engine.state.players.length];
+
+    const goldTile = BOARD_TILES.find((t) => t.type === 'gold' && t.index >= 1)!;
+    victim.position = goldTile.index - 1;
+    victim.hp = 1;
+    victim.hasPactRevive = false;
+    victim.isTipsy = false;
+    victim.isCursedDice = false;
+    const goldBefore = victim.gold;
+    engine.state.tiles[goldTile.index].hasDarkRift = true;
+
+    // Force next rng() call to roll natural 20 (isCrit = true)
+    (engine as unknown as { rng: () => number }).rng = () => 0.999;
+
+    const res = engine.handleAction(victim.id, { type: 'DAY_ROLL_D20' });
+    expect(res.ok).toBe(true);
+
+    // Died on Dark Rift: must NOT receive gold from tile, must NOT open 20-crit defend interrupt, and turn must advance!
+    expect(victim.isAlive).toBe(false);
+    expect(victim.hp).toBe(0);
+    expect(victim.gold).toBe(goldBefore);
+    expect(engine.state.activeInterrupt).toBeNull();
+    expect(engine.state.phase).toBe('DAY_TURN_MAIN');
+    expect(engine.state.activePlayerIndex).not.toBe(activeIdx);
+
+    const riftLogIdx = engine.state.logs.findIndex((l) => l.text.includes('踩中第') && l.text.includes('暗黑裂隙'));
+    const deathLogIdx = engine.state.logs.findIndex((l) => l.text.includes('血量归零，化作场外幽灵'));
+    expect(riftLogIdx).toBeGreaterThanOrEqual(0);
+    expect(deathLogIdx).toBeGreaterThan(riftLogIdx);
+
+    // Self view includes private HP history & death summary
+    const selfView = projectRoomForViewer(engine.state, victim.id, false);
+    expect(selfView.me?.deathSummary).toMatchObject({
+      source: '踩中魔王暗黑裂隙',
+      prevHp: 1,
+    });
+    expect(selfView.me?.recentHpEvents.at(-1)).toMatchObject({
+      prevHp: 1,
+      newHp: 0,
+      delta: -1,
+      source: '踩中魔王暗黑裂隙',
+    });
+
+    // Observer view NEVER leaks numeric hp or victim's HP events
+    const observerView = projectRoomForViewer(engine.state, observer.id, false);
+    const victimPub = observerView.players.find((p) => p.id === victim.id)!;
+    expect(victimPub.health).toBe('阵亡');
+    expect(victimPub).not.toHaveProperty('hp');
+    expect(observerView.me?.deathSummary).toBeNull();
+  });
+
+  it('rebalances Immortal Elder Thunder Kill to 3 shield-breaking damage instead of 5-HP instant wipe', () => {
+    const engine = new GameRoomEngine('ELDR01', '长老', 'sock_e', createSeededRng(321));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [elder, demon, p2, p3] = engine.state.players;
+    elder.roleId = 'immortal_elder';
+    demon.roleId = 'demon_lord';
+    p2.roleId = 'mage';
+    p3.roleId = 'thief';
+
+    demon.hp = 5;
+    demon.hasShield = true;
+    demon.roleExposedPublicly = false;
+
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+
+    expect(
+      engine.handleAction(elder.id, {
+        type: 'NIGHT_SKILL',
+        skillAction: 'SECONDARY',
+        targetPlayerId: demon.id,
+      }).ok,
+    ).toBe(true);
+    for (const p of [demon, p2, p3]) {
+      expect(engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' }).ok).toBe(true);
+    }
+
+    // Full-HP Demon Lord survives with 2 HP, shield broken, and villain identity exposed
+    expect(demon.hasShield).toBe(false);
+    expect(demon.hp).toBe(5 - ELDER_THUNDER_DAMAGE);
+    expect(demon.isAlive).toBe(true);
+    expect(demon.roleExposedPublicly).toBe(true);
+
+    // A second Thunder Kill finishes off a 2-HP Demon Lord
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+
+    expect(
+      engine.handleAction(elder.id, {
+        type: 'NIGHT_SKILL',
+        skillAction: 'SECONDARY',
+        targetPlayerId: demon.id,
+      }).ok,
+    ).toBe(true);
+    for (const p of [demon, p2, p3]) {
+      expect(engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' }).ok).toBe(true);
+    }
+
+    expect(demon.hp).toBe(0);
+    expect(demon.isAlive).toBe(false);
+    expect(demon.deathSummary?.source).toBe('神仙长老【天雷诛杀】');
+  });
+
+  it('writes per-match JSONL audit logs to workspace directory cleanly', () => {
+    const tmpDir = path.resolve(process.cwd(), '../../data/test-audit-tmp');
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      logMatchAudit(
+        'AUD999',
+        'GAME:HP',
+        { r: 3, player: '黄四', hp: '5->4', delta: -1, src: '踩中魔王暗黑裂隙' },
+        tmpDir,
+      );
+      const logFile = path.join(tmpDir, 'AUD999.jsonl');
+      expect(fs.existsSync(logFile)).toBe(true);
+      const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+      expect(lines).toHaveLength(1);
+      const parsed = JSON.parse(lines[0]) as Record<string, unknown>;
+      expect(parsed).toMatchObject({
+        tag: 'GAME:HP',
+        room: 'AUD999',
+        r: 3,
+        player: '黄四',
+        hp: '5->4',
+        delta: -1,
+        src: '踩中魔王暗黑裂隙',
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

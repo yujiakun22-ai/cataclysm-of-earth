@@ -225,10 +225,10 @@ export function InterruptModals({ view }: InterruptModalsProps) {
                     targetPlayerId: selected,
                   })
                 }
-                title="高风险剧版铁律：指认杀手/魔王直接秒杀；若错杀法师或好人将失去全部手牌！"
+                title="高风险剧版铁律：指中杀手/魔王造成 3 点破盾重创并公开曝光其真身；若误劈法师或好人将失去全部手牌且微醺！"
                 className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 px-3 py-3 text-xs font-black text-stone-950 shadow-lg hover:brightness-110"
               >
-                <Zap className="h-3.5 w-3.5" /> 天雷诛杀(慎用)
+                <Zap className="h-3.5 w-3.5" /> 天雷诛杀(3伤破盾)
               </button>
             )}
 

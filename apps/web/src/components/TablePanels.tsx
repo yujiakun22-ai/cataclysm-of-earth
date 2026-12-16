@@ -76,6 +76,25 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
           {p.truthDisclosures.map((d) => <p className="mb-2" key={d.id}>第 {d.round} 轮 {d.summary}</p>)}
           {p.revealedCards.length > 0 && <p>明牌 · {p.revealedCards.map(c => c.name).join('、')}</p>}
         </div>
+        {me && p.id === me.playerId && (
+          <div>
+            <h3 className="mb-2 text-rose-300">我的生命变动记录（仅自己可见）</h3>
+            {!me.recentHpEvents.length ? (
+              <p className="text-stone-400">本局暂无扣血或回血记录（当前 {p.hp}/{p.maxHp}）</p>
+            ) : (
+              <div className="space-y-1.5">
+                {me.recentHpEvents.map((ev) => (
+                  <p key={ev.id} className="flex items-center justify-between gap-2 rounded-lg bg-black/25 px-2.5 py-1.5">
+                    <span>第 {ev.round} 轮 · {ev.source}</span>
+                    <span className={`shrink-0 font-mono font-bold ${ev.delta < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                      HP {ev.prevHp} → {ev.newHp} ({ev.delta > 0 ? `+${ev.delta}` : ev.delta})
+                    </span>
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <label className="block text-amber-300">私人推理笔记
           <textarea className="mt-2 block w-full rounded-lg border border-white/15 bg-black/30 p-3 text-stone-100"
             rows={3} maxLength={240} placeholder="记下可疑行为，仅本机可见" value={playerNotes[p.id] ?? ''}

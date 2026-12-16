@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   ACCUSATION_COST,
+  ELDER_THUNDER_DAMAGE,
   FRAGMENTS_PER_MARK,
   ALL_DARE_IDS,
   ALL_HIDDEN_ATTACK_IDS,
@@ -34,7 +35,7 @@ import {
 } from '@cataclysm/shared';
 import type { ServerPlayerState, ServerRoomState } from './types.js';
 import { createFinaleSession } from '../minigames/index.js';
-import { logOps } from '../logger.js';
+import { logMatchAudit, logOps } from '../logger.js';
 
 const BOT_NAMES = [
   'AI·诺澜学霸',
@@ -184,6 +185,8 @@ export class GameRoomEngine {
       dayHasActedPrimary: false,
       cardsPlayedThisTurn: 0,
       activePartyPrompt: null,
+      hpHistory: [],
+      deathSummary: null,
     };
   }
 
@@ -430,6 +433,8 @@ export class GameRoomEngine {
       p.dayHasActedPrimary = false;
       p.cardsPlayedThisTurn = 0;
       p.activePartyPrompt = null;
+      p.hpHistory = [];
+      p.deathSummary = null;
     });
 
     this.addLog(ZHANBO_LINES.gameStart, 'gold', 'ZHANBO');
@@ -460,6 +465,8 @@ export class GameRoomEngine {
     this.state.winReason = null;
     for (const p of this.state.players) {
       p.isReady = p.isHost || p.isBot;
+      p.hpHistory = [];
+      p.deathSummary = null;
     }
     this.addLog('房主已重置牌桌，准备开启新一局！', 'info', 'SYSTEM');
     return { ok: true };
@@ -913,6 +920,14 @@ export class GameRoomEngine {
         others.find((p) => p.id === sub.targetPlayerId) ??
         others[Math.floor(this.rng() * others.length)];
 
+      logMatchAudit(this.state.roomCode, 'GAME:NIGHT_STEP', {
+        r: this.state.round,
+        actor: actor.name,
+        role: actor.roleId,
+        action: sub.skillAction,
+        target: target?.name ?? 'none',
+      });
+
       let completedNightTask = true;
 
       switch (actor.roleId) {
@@ -989,15 +1004,20 @@ export class GameRoomEngine {
         case 'immortal_elder': {
           if (target) {
             if (sub.skillAction === 'SECONDARY') {
-              // High-stakes 天雷诛杀 (Show-faithful rule: miss or hit Mage -> lose ALL hand cards!)
+              // High-stakes 天雷诛杀: 3 damage + break shield + expose villain; miss or hit Mage -> lose ALL hand cards!
               if (target.roleId === 'assassin' || target.roleId === 'demon_lord') {
                 actor.inspectedRoles[target.id] = target.roleId;
+                target.hasShield = false;
                 target.roleExposedPublicly = true;
-                this.applyDamage(target, target.hp, '神仙长老【天雷诛杀】');
+                this.applyDamage(target, ELDER_THUNDER_DAMAGE, '神仙长老【天雷诛杀】', actor);
                 this.incrementQuest(actor, 1);
-                dawnSummary.push(`${ZHANBO_LINES.elderThunderHit} ${target.name} 当场伏诛！`);
+                dawnSummary.push(
+                  target.isAlive
+                    ? `${ZHANBO_LINES.elderThunderHit} ${target.name} 被劈碎护盾、重创并曝光了邪道真身！`
+                    : `${ZHANBO_LINES.elderThunderHit} ${target.name} 当场伏诛！`,
+                );
               } else {
-                // Missed or killed Mage! Lose all hand cards + tipsy!
+                // Missed or hit Mage! Lose all hand cards + tipsy!
                 this.state.discard.push(...actor.hand);
                 actor.hand = [];
                 actor.isTipsy = true;
@@ -1084,7 +1104,20 @@ export class GameRoomEngine {
         const lost = player.hand.pop()!;
         this.state.discard.push(lost);
       } else {
-        this.applyDamage(player, 1, '踩到乐高积木');
+        this.applyDamage(player, 1, '掷出1点踩到乐高积木');
+      }
+      logMatchAudit(this.state.roomCode, 'GAME:MOVE', {
+        r: this.state.round,
+        player: player.name,
+        roll: outcome.rawRoll,
+        steps: 0,
+        from: player.position + 1,
+        to: player.position + 1,
+        stoppedBy: 'fumble',
+        alive: player.isAlive,
+      });
+      if (!this.checkVictory() && !player.isAlive) {
+        this.advanceDayTurn();
       }
       return { ok: true };
     }
@@ -1106,7 +1139,9 @@ export class GameRoomEngine {
       'SYSTEM',
     );
 
+    const startPos = player.position;
     let movedTo = player.position;
+    let stoppedBy: 'none' | 'maze' | 'dark_rift' | 'pact_gate' = 'none';
     for (let s = 1; s <= outcome.steps; s++) {
       const nextPos = Math.min(SUMMIT_TILE_INDEX, movedTo + 1);
       const dyn = this.state.tiles[nextPos];
@@ -1114,6 +1149,7 @@ export class GameRoomEngine {
 
       if (dyn?.hasMazeWall) {
         dyn.hasMazeWall = false;
+        stoppedBy = 'maze';
         this.addLog(`${player.name} 一头撞上第 ${nextPos + 1} 格的乐高迷宫高墙，被迫停步！`, 'danger', 'ZHANBO');
         if (player.raceId === 'demon' && !player.usedDemonMazeImmunity) {
           player.usedDemonMazeImmunity = true;
@@ -1127,15 +1163,18 @@ export class GameRoomEngine {
 
       if (dyn?.hasDarkRift) {
         dyn.hasDarkRift = false;
+        stoppedBy = 'dark_rift';
+        player.position = movedTo;
+        // Log stepping onto Dark Rift FIRST so any subsequent lethal death log remains on top!
+        this.addLog(`${player.name} 踩中第 ${nextPos + 1} 格的【暗黑裂隙】，被迫停步并遭到裂隙噬咬！`, 'danger', 'ZHANBO');
         this.applyDamage(player, 1, '踩中魔王暗黑裂隙');
-        this.addLog(`${player.name} 踩中第 ${nextPos + 1} 格的【暗黑裂隙】！HP -1 且被迫停步！`, 'danger', 'ZHANBO');
         break;
       }
 
       if (movedTo === SUMMIT_TILE_INDEX) {
-        // Pact players cannot directly trigger early summit victory; they stop at 41 waiting for chaos/max-round!
         if (player.hasPact) {
           movedTo = SUMMIT_TILE_INDEX - 1;
+          stoppedBy = 'pact_gate';
           this.addLog(
             `${player.name} 冲至山巅门前，但因签署了【神鬼契约】失去直登优先权，被挡在第 41 格！`,
             'night',
@@ -1147,6 +1186,26 @@ export class GameRoomEngine {
     }
 
     player.position = movedTo;
+    logMatchAudit(this.state.roomCode, 'GAME:MOVE', {
+      r: this.state.round,
+      player: player.name,
+      roll: outcome.rawRoll,
+      steps: outcome.steps,
+      from: startPos + 1,
+      to: movedTo + 1,
+      tile: BOARD_TILES[movedTo]?.type ?? 'unknown',
+      stoppedBy,
+      alive: player.isAlive,
+    });
+
+    // Critical state-machine guard: if player died mid-move (e.g. Dark Rift), never trigger landing tile or crit!
+    if (!player.isAlive) {
+      if (!this.checkVictory()) {
+        this.advanceDayTurn();
+      }
+      return { ok: true };
+    }
+
     if (player.position >= 30 && player.roleId === 'demon_ranger') {
       this.incrementQuest(player, 1);
     }
@@ -1169,6 +1228,15 @@ export class GameRoomEngine {
   }
 
   private resolveLandingTile(player: ServerPlayerState): void {
+    if (!player.isAlive) {
+      logMatchAudit(this.state.roomCode, 'GAME:ANOMALY', {
+        reason: 'dead_player_landing_tile',
+        r: this.state.round,
+        player: player.name,
+        pos: player.position + 1,
+      });
+      return;
+    }
     const tile = BOARD_TILES[player.position];
     const dyn = this.state.tiles[player.position];
     if (!tile || !dyn) return;
@@ -1369,9 +1437,9 @@ export class GameRoomEngine {
         player.isTipsy = false;
         player.isCursedDice = false;
         player.isRooted = false;
-        player.hp = Math.min(player.maxHp, player.hp + 1);
+        this.healPlayer(player, 1, '锦囊·无懈可击');
         player.gold += 1;
-        this.addLog(`${player.name} 打出【无懈可击】，解除全部负面状态并回 1 血 +1 元宝！`, 'gold', 'SYSTEM');
+        this.addLog(`${player.name} 打出【无懈可击】，解除全部负面状态并恢复元气 +1 元宝！`, 'gold', 'SYSTEM');
         break;
       }
       case 'stratagem_borrow_knife': {
@@ -1955,10 +2023,46 @@ export class GameRoomEngine {
 
     for (const p of this.state.players) {
       if (p.isAlive && p.roleId === 'demon_lord' && p.id !== offender.id) {
-        p.hp = Math.min(p.maxHp, p.hp + 1);
+        this.healPlayer(p, 1, '魔王被动·警报混乱汲取');
         p.hand.push(...this.drawCards(1));
         this.incrementQuest(p, 1);
       }
+    }
+  }
+
+  private recordHpEvent(target: ServerPlayerState, prevHp: number, newHp: number, source: string): void {
+    if (prevHp === newHp) return;
+    target.hpHistory.push({
+      id: `hp_${Date.now()}_${target.hpHistory.length + 1}`,
+      prevHp,
+      newHp,
+      delta: newHp - prevHp,
+      source,
+      round: this.state.round,
+      timestamp: Date.now(),
+    });
+    if (target.hpHistory.length > 20) {
+      target.hpHistory.splice(0, target.hpHistory.length - 20);
+    }
+  }
+
+  private healPlayer(target: ServerPlayerState, amount: number, source: string): void {
+    if (!target.isAlive || amount <= 0) return;
+    const prevHp = target.hp;
+    target.hp = Math.min(target.maxHp, prevHp + amount);
+    if (target.hp !== prevHp) {
+      this.recordHpEvent(target, prevHp, target.hp, source);
+      logMatchAudit(this.state.roomCode, 'GAME:HP', {
+        r: this.state.round,
+        phase: this.state.phase,
+        player: target.name,
+        role: target.roleId,
+        hp: `${prevHp}->${target.hp}`,
+        delta: `+${target.hp - prevHp}`,
+        pos: target.position + 1,
+        src: source,
+        alive: true,
+      });
     }
   }
 
@@ -1968,14 +2072,62 @@ export class GameRoomEngine {
     source: string,
     attacker?: ServerPlayerState,
   ): void {
-    target.hp = Math.max(0, target.hp - amount);
+    if (!target.isAlive) {
+      logMatchAudit(this.state.roomCode, 'GAME:ANOMALY', {
+        reason: 'damage_on_dead_player',
+        r: this.state.round,
+        phase: this.state.phase,
+        player: target.name,
+        amount,
+        src: source,
+      });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      logMatchAudit(this.state.roomCode, 'GAME:ANOMALY', {
+        reason: 'invalid_damage_amount',
+        r: this.state.round,
+        phase: this.state.phase,
+        player: target.name,
+        amount,
+        src: source,
+      });
+      return;
+    }
+    if (amount >= 4) {
+      logMatchAudit(this.state.roomCode, 'GAME:ANOMALY', {
+        reason: 'high_single_hit_damage',
+        r: this.state.round,
+        phase: this.state.phase,
+        player: target.name,
+        beforeHp: target.hp,
+        amount,
+        src: source,
+      });
+    }
+
+    const prevHp = target.hp;
+    target.hp = Math.max(0, prevHp - amount);
+
     if (target.hp === 0 && target.isAlive) {
       // Demon-God Pact lethal immunity!
       if (target.hasPactRevive) {
         target.hasPactRevive = false;
         target.hp = 2;
+        this.recordHpEvent(target, prevHp, 2, `${source}（触发神鬼契约免死庇护）`);
+        logMatchAudit(this.state.roomCode, 'GAME:HP', {
+          r: this.state.round,
+          phase: this.state.phase,
+          player: target.name,
+          role: target.roleId,
+          hp: `${prevHp}->2`,
+          delta: 2 - prevHp,
+          pos: target.position + 1,
+          src: `${source}[契约免死]`,
+          alive: true,
+        });
         this.addLog(
-          `⛩️ ${target.name} 濒死之际触发【神鬼契约·上帝庇护】！免于阵亡并恢复至 2 点血量！`,
+          `⛩️ ${target.name} 濒死之际触发【神鬼契约·上帝庇护】！免于阵亡并恢复元气！`,
           'night',
           'ZHANBO',
         );
@@ -1985,6 +2137,24 @@ export class GameRoomEngine {
       target.isAlive = false;
       target.isGhost = true;
       target.roleExposedPublicly = true;
+      target.deathSummary = {
+        source,
+        prevHp,
+        round: this.state.round,
+        timestamp: Date.now(),
+      };
+      this.recordHpEvent(target, prevHp, 0, source);
+      logMatchAudit(this.state.roomCode, 'GAME:HP', {
+        r: this.state.round,
+        phase: this.state.phase,
+        player: target.name,
+        role: target.roleId,
+        hp: `${prevHp}->0`,
+        delta: -prevHp,
+        pos: target.position + 1,
+        src: source,
+        alive: false,
+      });
 
       // Assassin daytime kill rule: exposes assassin identity!
       if (attacker && attacker.roleId === 'assassin' && this.state.timeOfDay === 'DAY') {
@@ -2003,11 +2173,25 @@ export class GameRoomEngine {
       );
       for (const p of this.state.players) {
         if (p.isAlive && p.roleId === 'demon_lord') {
-          p.hp = Math.min(p.maxHp, p.hp + 1);
+          this.healPlayer(p, 1, '魔王被动·他人阵亡汲取');
           this.incrementQuest(p, 1);
         }
       }
+      return;
     }
+
+    this.recordHpEvent(target, prevHp, target.hp, source);
+    logMatchAudit(this.state.roomCode, 'GAME:HP', {
+      r: this.state.round,
+      phase: this.state.phase,
+      player: target.name,
+      role: target.roleId,
+      hp: `${prevHp}->${target.hp}`,
+      delta: target.hp - prevHp,
+      pos: target.position + 1,
+      src: source,
+      alive: true,
+    });
   }
 
   private incrementQuest(player: ServerPlayerState, delta: number): void {
@@ -2315,11 +2499,11 @@ export class GameRoomEngine {
           let actionType: 'PRIMARY' | 'SECONDARY' = 'PRIMARY';
           let pickedTarget = target?.id;
           if (p.roleId === 'immortal_elder') {
-            const knownVillain = Object.entries(p.inspectedRoles).find(
-              ([id, r]) =>
-                (r === 'assassin' || r === 'demon_lord') &&
-                this.state.players.some((pl) => pl.id === id && pl.isAlive),
-            );
+            const knownVillain = Object.entries(p.inspectedRoles).find(([id, r]) => {
+              if (r !== 'assassin' && r !== 'demon_lord') return false;
+              const pl = this.state.players.find((x) => x.id === id && x.isAlive);
+              return Boolean(pl && (pl.hp <= ELDER_THUNDER_DAMAGE || this.state.round >= 5));
+            });
             if (knownVillain) {
               actionType = 'SECONDARY';
               pickedTarget = knownVillain[0];

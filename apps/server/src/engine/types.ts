@@ -7,6 +7,8 @@ import type {
   GamePhase,
   HiddenAttackId,
   LastDiceRoll,
+  PersonalDeathSummary,
+  PersonalHpEvent,
   RaceId,
   RoleId,
   RoomConfig,
@@ -79,6 +81,8 @@ export interface ServerPlayerState {
   dayHasActedPrimary: boolean;
   cardsPlayedThisTurn: number;
   activePartyPrompt: string | null;
+  hpHistory: PersonalHpEvent[];
+  deathSummary: PersonalDeathSummary | null;
 }
 
 export interface ServerDefendInterrupt {

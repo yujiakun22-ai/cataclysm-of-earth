@@ -8,7 +8,25 @@ export const ROLE_IDS = [
 export type RoleId = typeof ROLE_IDS[number];
 export const ACCUSATION_COST = 2;
 export const FRAGMENTS_PER_MARK = 2;
+export const ELDER_THUNDER_DAMAGE = 3;
 export type HealthStatus = '健康' | '受伤' | '重伤' | '濒死' | '阵亡';
+
+export interface PersonalHpEvent {
+  id: string;
+  prevHp: number;
+  newHp: number;
+  delta: number;
+  source: string;
+  round: number;
+  timestamp: number;
+}
+
+export interface PersonalDeathSummary {
+  source: string;
+  prevHp: number;
+  round: number;
+  timestamp: number;
+}
 
 export type RaceId = 'human' | 'demon' | 'immortal' | 'fiend';
 
@@ -173,6 +191,8 @@ export interface PlayerPrivateView {
   canSignPact: boolean;
   hasDeceiveCard: boolean;
   activePartyPrompt: string | null;
+  recentHpEvents: PersonalHpEvent[];
+  deathSummary: PersonalDeathSummary | null;
 }
 
 export interface DefendInterruptView {

@@ -91,6 +91,12 @@ class TabletopSoundEngine {
     this.playTone(260, 0.07, 'triangle', 0.09, 0, 140);
   }
 
+  public playDamage(): void {
+    // Distinct low impact thud when losing HP
+    this.playTone(170, 0.22, 'sawtooth', 0.14, 0, 62);
+    this.playTone(120, 0.25, 'triangle', 0.12, 0.05, 48);
+  }
+
   public playNight(): void {
     // Power outage low hum drop
     this.playTone(220, 0.45, 'sine', 0.14, 0, 75);

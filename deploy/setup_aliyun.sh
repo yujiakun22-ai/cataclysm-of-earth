@@ -3,6 +3,7 @@ set -euo pipefail
 
 APP_ROOT="/opt/cataclysm"
 APP_DIR="${APP_ROOT}/app"
+LOG_DIR="${APP_ROOT}/logs/matches"
 TARBALL="${APP_ROOT}/cataclysm-release.tar.gz"
 PUBLIC_PORT="28473"
 INTERNAL_PORT="18473"
@@ -22,6 +23,7 @@ pkill -f "npm install.*cataclysm" 2>/dev/null || true
 cd "${APP_DIR}"
 npm install --omit=dev --no-audit --no-fund --registry=https://registry.npmmirror.com --workspace=@cataclysm/shared --workspace=@cataclysm/server
 
+mkdir -p "${LOG_DIR}"
 chown -R cataclysm:cataclysm "${APP_ROOT}"
 
 echo "[4/6] Writing hardened systemd unit /etc/systemd/system/cataclysm-game.service..."
@@ -40,6 +42,7 @@ Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=${INTERNAL_PORT}
 Environment=WEB_DIST_DIR=${APP_DIR}/apps/web/dist
+Environment=MATCH_LOG_DIR=${LOG_DIR}
 Environment=MAX_ROOMS=25
 Environment=MAX_CONN_PER_IP=16
 ExecStart=/usr/bin/node ${APP_DIR}/apps/server/dist/index.js
@@ -50,6 +53,7 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
+ReadWritePaths=${APP_ROOT}/logs
 ProtectHome=true
 ProtectControlGroups=true
 ProtectKernelTunables=true

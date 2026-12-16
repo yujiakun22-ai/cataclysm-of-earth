@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Dice5,
@@ -21,6 +21,7 @@ import {
   type CardInstance,
   type ClientGameView,
   type HiddenAttackId,
+  type PersonalHpEvent,
   type PlayerPublicView,
 } from '@cataclysm/shared';
 import { IsometricBoard } from '../canvas/IsometricBoard';
@@ -89,6 +90,32 @@ export function GameView({ view }: GameViewProps) {
   const [showRoleCard, setShowRoleCard] = useState(true);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [now, setNow] = useState(() => Date.now());
+  const lastSeenHpEventIdRef = useRef<string | null>(null);
+  const [damageAlert, setDamageAlert] = useState<{
+    event: PersonalHpEvent;
+    expiresAt: number;
+  } | null>(null);
+
+  const latestHpEvent =
+    view.me && view.me.recentHpEvents.length > 0
+      ? view.me.recentHpEvents[view.me.recentHpEvents.length - 1]
+      : null;
+
+  useEffect(() => {
+    if (!latestHpEvent) {
+      lastSeenHpEventIdRef.current = null;
+      setDamageAlert(null);
+      return;
+    }
+    if (lastSeenHpEventIdRef.current === latestHpEvent.id) return;
+    const isInitialSync = lastSeenHpEventIdRef.current === null;
+    lastSeenHpEventIdRef.current = latestHpEvent.id;
+    if (isInitialSync && Date.now() - latestHpEvent.timestamp > 4000) return;
+    if (latestHpEvent.delta < 0) {
+      soundEngine.playDamage();
+      setDamageAlert({ event: latestHpEvent, expiresAt: Date.now() + 5200 });
+    }
+  }, [latestHpEvent]);
 
   // Sound effect triggers on key game state transitions
   useEffect(() => {
@@ -179,6 +206,8 @@ export function GameView({ view }: GameViewProps) {
   const left = Math.max(0, Math.ceil(((view.phaseDeadlineMs ?? now) - now) / 1000));
   const latestLog = view.logs[view.logs.length - 1] ?? null;
   const showBigBroadcast = Boolean(latestLog && now - latestLog.timestamp < 5500);
+  const showDamageAlert = Boolean(damageAlert && damageAlert.expiresAt > now);
+  const isDamageFlashing = Boolean(damageAlert && damageAlert.expiresAt - now > 4200);
 
   // Context-aware Coach Hint
   const coachTip = (() => {
@@ -304,6 +333,29 @@ export function GameView({ view }: GameViewProps) {
         </div>
       </header>
 
+      {/* Personal Ghost Death Summary Banner (Self-only) */}
+      {myPublic && !myPublic.isAlive && me?.deathSummary && (
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-rose-400/40 bg-rose-950/85 px-4 py-1.5 text-xs text-rose-100">
+          <span className="font-black text-rose-200">
+            💀 你已在第 {me.deathSummary.round} 轮阵亡化作场外幽灵 · 致命一击：{me.deathSummary.source}（HP{' '}
+            {me.deathSummary.prevHp} → 0）
+          </span>
+          {me.recentHpEvents.length > 0 && (
+            <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-rose-200/90">
+              <span className="opacity-75">生命轨迹：</span>
+              {me.recentHpEvents.map((ev) => (
+                <span
+                  key={ev.id}
+                  className="rounded-md border border-rose-300/25 bg-black/35 px-1.5 py-0.5 font-mono"
+                >
+                  R{ev.round} {ev.source} {ev.prevHp}→{ev.newHp}
+                </span>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Secret Bribe Peek Banner or Party Prompt Banner */}
       {(me?.peekedNextTimeOfDay || me?.activePartyPrompt) && (
         <div className="flex flex-wrap items-center justify-center gap-4 border-b border-purple-400/30 bg-purple-950/70 px-4 py-1.5 text-xs font-bold text-purple-100">
@@ -326,7 +378,11 @@ export function GameView({ view }: GameViewProps) {
       <div className="table-layout">
         <Roster view={view} pick={handlePlayerCardClick}
           prompt={needsPlayerPick ? (selectedDareId ? DARE_CONTRACTS[selectedDareId].name : selectedHiddenDef?.name ?? selectedCard?.name ?? null) : null}/>
-        <main className="relative min-w-0">
+        <main
+          className={`relative min-w-0 transition-shadow ${
+            isDamageFlashing ? 'ring-2 ring-inset ring-rose-500/80' : ''
+          }`}
+        >
           <IsometricBoard view={view} theme={theme} />
 
           {view.phase === 'NIGHT_ACTION' && me && !me.canActNight && (
@@ -335,20 +391,35 @@ export function GameView({ view }: GameViewProps) {
             </div>
           )}
 
-          {/* Big Center Action Broadcast Banner so player immediately sees what AI just did! */}
-          {showBigBroadcast && latestLog && (
-            <div
-              className={`pointer-events-none absolute left-1/2 top-2 z-20 line-clamp-2 w-max max-w-[55%] -translate-x-1/2 rounded-2xl border px-4 py-2 text-center text-xs font-bold shadow-2xl backdrop-blur-md transition-all ${
-                latestLog.tone === 'alarm'
-                  ? 'border-red-400 bg-red-950/90 text-red-100'
-                  : latestLog.tone === 'gold'
-                    ? 'border-amber-400 bg-amber-950/90 text-amber-100'
-                    : latestLog.tone === 'danger'
-                      ? 'border-rose-400 bg-rose-950/90 text-rose-100'
-                      : 'border-cyan-400/50 bg-slate-950/85 text-cyan-100'
-              }`}
-            >
-              {latestLog.text}
+          {/* Top Floating Broadcast & Personal HP-Drop Alert Stack */}
+          {(showDamageAlert || (showBigBroadcast && latestLog)) && (
+            <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-col items-center gap-2 px-3">
+              {showDamageAlert && damageAlert && (
+                <div
+                  role="status"
+                  aria-live="assertive"
+                  className="w-max max-w-[85%] rounded-2xl border-2 border-rose-400 bg-rose-950/95 px-4 py-2 text-center text-xs font-black text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.65)] backdrop-blur-md"
+                >
+                  💔 你的生命 {damageAlert.event.delta}（HP {damageAlert.event.prevHp} →{' '}
+                  {damageAlert.event.newHp}）· 来源：{damageAlert.event.source}
+                </div>
+              )}
+
+              {showBigBroadcast && latestLog && (
+                <div
+                  className={`line-clamp-2 w-max max-w-[65%] rounded-2xl border px-4 py-2 text-center text-xs font-bold shadow-2xl backdrop-blur-md transition-all ${
+                    latestLog.tone === 'alarm'
+                      ? 'border-red-400 bg-red-950/90 text-red-100'
+                      : latestLog.tone === 'gold'
+                        ? 'border-amber-400 bg-amber-950/90 text-amber-100'
+                        : latestLog.tone === 'danger'
+                          ? 'border-rose-400 bg-rose-950/90 text-rose-100'
+                          : 'border-cyan-400/50 bg-slate-950/85 text-cyan-100'
+                  }`}
+                >
+                  {latestLog.text}
+                </div>
+              )}
             </div>
           )}
 

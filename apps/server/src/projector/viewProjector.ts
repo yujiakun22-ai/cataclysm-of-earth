@@ -170,6 +170,8 @@ export function projectRoomForViewer(
       canSignPact,
       hasDeceiveCard: selfPlayer.hand.some((c) => c.kind === 'stratagem_deceive'),
       activePartyPrompt: selfPlayer.activePartyPrompt,
+      recentHpEvents: selfPlayer.hpHistory.slice(-6),
+      deathSummary: selfPlayer.deathSummary ? { ...selfPlayer.deathSummary } : null,
     };
   }
 

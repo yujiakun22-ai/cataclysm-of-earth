@@ -27,7 +27,7 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     initialHp: 5,
     nightOrder: 6,
     nightSkillName: '天眼查验',
-    nightSkillDesc: '黑夜查验 1 名玩家的真实身份（若查出杀手或魔王可令其受到 1 点天雷震慑）。',
+    nightSkillDesc: '黑夜查验 1 名玩家身份（邪道受 1 点震慑）；也可冒险发动【天雷诛杀】重创邪道 3 血并破盾曝光（误劈好人/法师则弃光手牌且微醺）。',
     dayPassiveName: '道心稳固',
     dayPassiveDesc: '首次触发“为什么”警报时免疫冰锐眩晕，仅响警报不扣血。',
     questDesc: '通过黑夜查验找出 1 名杀手或魔王。',
