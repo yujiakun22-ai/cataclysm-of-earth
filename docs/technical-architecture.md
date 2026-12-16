@@ -1,6 +1,6 @@
 # 《开天辟地之大地的裂变》多人在线全栈技术架构方案
 
-> **技术选型原则**：TypeScript 全栈类型共享（Zero-Drift Schema）、服务端绝对权威防作弊、纯函数核心引擎易测试、轻量 2.5D Web 渲染兼顾桌面与移动端即开即玩。
+> **技术选型原则**：TypeScript 全栈类型共享（Zero-Drift Schema）、服务端绝对权威防作弊、纯函数核心引擎易测试、**Three.js 真 3D 沙盘 + 纯 SVG 2.5D 轻享双模切换**与首屏异步分包，兼顾桌面质感与移动端流畅度。
 
 ---
 
@@ -9,59 +9,50 @@
 ```mermaid
 flowchart LR
     subgraph Client ["Web 客户端（桌面 + 移动自适应）"]
-        UI["React 19 + Tailwind CSS\nHUD / 手牌 / 推理笔记 / 弹窗"]
-        Canvas["PixiJS v8 (WebGL/Canvas)\n2.5D 等距乐高棋盘 / 骰子 / 警报灯特效"]
-        Store["Zustand 客户端状态镜像\n+ 乐观动画队列"]
-        NetC["Socket.IO Client\n断线重连 / 心跳 / 观战流"]
+        UI["React 19 + Tailwind CSS v4\n2.5D 实体 HUD / 3D 扇形手牌 / 自动排雷 / 弹窗"]
+        Canvas["Three.js (WebGL + CSS2DRenderer)\n真 3D 乐高沙盘 + 纯 SVG 2.5D 轻享兜底"]
+        Store["Zustand 客户端状态镜像\n+ 自动重连 / sessionStorage 笔记"]
+        NetC["Socket.IO Client\n断线无感重连 / 历史拉取 / 观战流"]
     end
 
     subgraph Shared ["packages/shared（前后端共享）"]
         Types["TS 类型 & Zod 校验协议"]
-        Defs["职业 / 卡牌 / 42格地图静态配置表"]
-        Rules["纯函数确定性规则与校验器"]
+        Defs["职业系别 / 96 卡牌 / 42格地图静态配置表"]
+        Rules["纯函数确定性规则与禁词校验器"]
     end
 
     subgraph Server ["Node.js 权威游戏服务端"]
-        Gateway["Fastify + Socket.IO Gateway\n房间码 / 鉴权 / 限流"]
-        RoomMgr["RoomManager & 房间实例\n每个房间独立 FSM + Timer"]
-        Engine["Authoritative Game Engine\n昼夜引擎 / 终局小游戏插件"]
-        Projector["View Projector（视野裁剪器）\n防作弊：按玩家身份脱敏下发状态"]
-        BotAI["AI 展博 & 补位机器人引擎\nUtility AI + 推理黑板"]
-        Filter["禁词检测器\n“为什么”正则/谐音实时拦截"]
-    end
-
-    subgraph Infra ["存储与部署"]
-        Redis["Redis（房态快照 / 断线重连 Token）"]
-        DB["SQLite / PostgreSQL\n对局战绩 / 自定义真心话词库"]
+        Gateway["Fastify + Socket.IO Gateway\n房间码 / 限流 / 静态资源托管"]
+        RoomMgr["RoomManager & 房间实例\n独立 FSM / 房主移交 / 动态回合计时"]
+        Engine["Authoritative Game Engine\n渐进昼夜引擎 / 三部曲教学 / 3款终局小游戏"]
+        Projector["View Projector（视野裁剪器）\n防作弊：血量/元宝/身份/假话脱敏单播"]
+        Audit["结构化审计日志\njournalctl + 单局 JSONL 滚动落盘"]
     end
 
     UI <--> Store
     Canvas <--> Store
     Store <--> NetC
-    NetC <-->|WebSocket JSON / MsgPack| Gateway
+    NetC <-->|WebSocket JSON| Gateway
     Gateway --> RoomMgr --> Engine
     Engine --> Projector --> Gateway
-    Engine <--> BotAI
-    Gateway --> Filter --> Engine
-    RoomMgr <--> Redis
-    RoomMgr <--> DB
+    Engine --> Audit
     Shared -.-> Client
     Shared -.-> Server
 ```
 
 ---
 
-## 2. 技术栈选型与理由
+## 2. 技术栈选型与当前实装架构
 
-| 层级 | 推荐方案 | 选型理由 |
+| 层级 | 当前实装方案 | 选型理由 |
 | :--- | :--- | :--- |
-| **工程管理** | **pnpm Workspace Monorepo** (`apps/web`, `apps/server`, `packages/shared`) | 前后端共用同一套卡牌/职业/地图数据与协议 Schema，修改规则永不脱节 |
-| **前端 UI 框架** | **React 19 + Vite + TypeScript + Tailwind CSS + Framer Motion** | 手牌扇形动效、弹窗、推理笔记、聊天气泡开发极快，响应式适配手机/平板轻松 |
-| **2.5D 棋盘引擎** | **PixiJS v8**（等距投影 Sprite + 粒子/光影滤镜） | 比 Three.js 轻 10 倍，移动浏览器 60fps 丝滑渲染 2.5D 乐高积木、熔岩发光与红警报闪烁；支持等距坐标点击拾取与相机缩放拖拽 |
-| **音效与氛围** | **Howler.js** | 轻量管理掷骰音效、红警报声、黑夜停电音效、冰锐开瓶声与 AI 展博播报 |
-| **后端运行时** | **Node.js 22 + Fastify + Socket.IO**（备选：Colyseus） | Socket.IO 生态最稳、天然支持房间广播、私聊通道（点对点下发隐私快照）与断线自动恢复；事件驱动极其契合回合制桌游 |
-| **状态校验与序列化** | **Zod** | 严格校验客户端发来的每一个出牌/贿赂/夜间技能 Action，杜绝非法参数攻击 |
-| **状态持久化** | **Redis**（生产）+ **内存 Map 降级**（本地开发）+ **SQLite (Drizzle ORM)** | 本地零依赖一键 `pnpm dev` 启动；上线切 Redis 即可支持服务重启恢复房间与战绩存储 |
+| **工程管理** | **npm workspaces Monorepo** (`apps/web`, `apps/server`, `packages/shared`) | 前后端共用同一套卡牌/职业/地图数据与 Zod 协议 Schema，缓存隔离于 `./.npm-cache` |
+| **前端 UI 框架** | **React 19 + Vite 6 + TypeScript + Tailwind CSS v4 + Zustand** | `React.lazy` 拆分牌桌视图与 `three` 独立 chunk，大厅首屏仅 `~380 kB (gzip ~115 kB)`；CSS 3D 扇形手牌与 2.5D 物理厚按键零额外动效库开销 |
+| **3D / 2.5D 棋盘引擎** | **Three.js (`WebGLRenderer` + `OrbitControls` + `CSS2DRenderer`) + 纯 SVG `LiteBoard25D` 兜底** | 168 颗乐高凸粒单次 `InstancedMesh` 批渲染、`CSS2DRenderer` 保证中文格号与铭牌零模糊；WebGL 不可用或省电需求时一键无缝切换纯 SVG 2.5D 视图 |
+| **音效与氛围** | **原生 Web Audio API 零依赖合成引擎** (`soundEngine.ts`) | 实时合成掷骰、暴击、受击、红警报、昼夜切换与胜利音效，零外部音频资源加载延迟 |
+| **后端运行时** | **Node.js 22 + Fastify + Socket.IO** | 点对点下发经 `ViewProjector` 裁剪的隐私快照、内置单 IP 连接上限与事件频率限制 |
+| **状态校验与序列化** | **Zod** | 严格校验客户端发来的每一个出牌/指认/幽灵恶作剧/贿赂/夜间技能 Action |
+| **状态与运维日志** | **权威内存房态 + `journalctl` 业务流水 + `MATCH_LOG_DIR/<ROOM>.jsonl` 单局审计** | 零外部数据库依赖即可轻量部署；每局精确扣血、走格、黑夜结算与异常守卫自动滚动保留最近 50 局 |
 
 ---
 
@@ -109,8 +100,9 @@ case-yjk/
 
 1. **服务端唯一真相（`FullGameState`）**：仅存活于服务端内存/Redis，包含全员真实职业、牌堆顺序、暗拍出价与黑夜队列。
 2. **专属视图投影（`projectStateForViewer(fullState, viewerId)`）**：每次状态变更后，服务端为房间内每位连接（玩家 / 幽灵 / 观战者）单独生成裁剪后的 `ClientGameView` 并单播推送：
-   - **公共视野**：棋盘、迷宫墙、所有人的血量/元宝/手牌**张数**/已通过“真心话”公开的情报标签、弃牌堆、昼夜状态、警报状态。
-   - **个人私有视野**：仅包含**自己**的真实职业、秘密任务进度、手牌明文、隐藏攻击底牌、自己已查验到的他方身份（如神仙长老天眼记录）。
+   - **公共视野**：棋盘、迷宫墙/暗黑裂隙/幽灵鬼火格、他人的**健康档位与财富档位**（对局中严禁向他人下发精确 `hp`/`maxHp` 与精确 `gold`）、手牌张数、已公开的真心话情报（严格剥离 `isFake` 标记）、弃牌堆、昼夜与警报状态。
+   - **个人私有视野**：仅包含**自己**的真实职业、精确血量与个人生命变动轨迹（`recentHpEvents` / `deathSummary`）、秘密任务进度、手牌明文、隐藏攻击底牌、自己已查验/指认到的他方身份。
+   - **结算复盘视野**：仅在 `phase === 'GAME_OVER'` 时公开全员真实身份、精确血量/元宝以及 `debrief` 黑幕复盘清单（【瞒天过海】假话、暗拍成交记录与秘密任务完成记录）。
    - **黑夜隐私隔离**：黑夜阶段所有操作以加密意图提交至服务端，结算完毕后仅广播**脱敏黎明战报**（例如：“昨夜风声鹤唳，某位玩家血量 -2；有人悄悄前进了 3 格”）。
    - **观战者视野**：默认只能看到公共视野（防好友开麦透牌）；房主可在建房时勾选“允许观战上帝视角（延迟 30 秒或仅限好友互信局）”。
 
@@ -152,9 +144,9 @@ type GamePhase =
 
 ## 6. 关键工程子系统设计
 
-### 6.1 断线重连与托管机制
-- 玩家加入房间时，服务端签发 `reconnectToken` 存入浏览器 `localStorage` 与服务端 Redis（TTL 2 小时）。
-- 断线后该玩家头像显示“掉线重连中”倒计时（30 秒）；超时未归则由 **AI 托管代打**（优先保命与自动跑图，不乱签契约），玩家任意时刻刷新页面或换设备输入房间码凭 Token 秒级无缝接管。
+### 6.1 断线自动无感重连、房主移交与托管机制
+- 玩家创建/加入房间时，服务端签发 `reconnectToken` 存入浏览器 `localStorage`；网页刷新或手机切后台恢复连接时，前端自动携带 `reconnectToken` 静默回座，且本机推理笔记通过 `sessionStorage` 持久化不丢失。
+- 原房主断线时，引擎自动将 `isHost` 移交至下一位在线真人玩家，杜绝大厅或结算页卡死；断线玩家的行动轮次由服务端温和托管兜底，回归后立即无缝接管。
 
 ### 6.2 跨界终局小游戏插件接口（Pluggable Minigame）
 为保证 3 款跨界决胜小游戏解耦且未来可扩展（如后续新增“电驴麻将”或“竖扑克平衡”），定义统一子状态机接口：
@@ -178,10 +170,10 @@ export interface FinaleMinigamePlugin<TState = unknown> {
   - 依据自身职业任务计算动作收益（例如：血量 ≤2 且落后者高权重签署神鬼契约；妖侠高权重掷骰修步；盗贼积极囤元宝放 4 元宝大冒险）。
   - 模拟人类思考延迟（1.2–2.8 秒），避免瞬间出牌压迫真人。
 
-### 6.4 2.5D 等距棋盘前端实现要点（PixiJS）
-- **等距坐标变换**：将 42 格逻辑拓扑映射到 `(isoX, isoY, elevationZ)`，通过 Z 轴抬升模拟乐高积木一层层螺旋垒上创界山的立体纵深。
-- **渲染分层**：`WoodTableLayer` → `LegoBoardLayer` → `LavaGlowShader` → `MazeWallAndTokensLayer`（按 `y + z` 动态 Y-Sort 排序防止遮挡错乱）→ `VfxParticlesLayer`（红警报全屏红光渐变、金元宝抛物线飞入、3D 伪透视 D20 滚动帧动画）。
-- **低成本高质量资产策略**：核心桌面、乐高格、创界山峰、卡牌边框与摆件先用精绘 2.5D PNG Sprite + Pixi 滤镜实现，无需沉重的 3D 模型管线，确保首屏加载 < 3MB。
+### 6.4 真 3D 乐高沙盘与 2.5D 轻享双模实现要点（Three.js + SVG）
+- **统一无重叠螺旋网格坐标**：`themes.ts` 中的 `tileGridCoord(index)` 将 42 格精确映射到 `7×7` 无重叠螺旋坐标（外环 24 格 ➔ 中环 16 格 ➔ 第 41 格桥 ➔ 第 42 格山巅）及逐级爬升海拔，中心三主题山体峰顶严格控高确保默认 48° 俯视角下零遮挡后排格位。
+- **高性能 PBR 与高清文字分层**：42 格乐高顶板采用 `MeshPhysicalMaterial` 清漆反光材质，168 颗凸粒使用单个 `InstancedMesh` 批渲染；`CSS2DRenderer` 叠层负责格号、微标、玩家铭牌与 3D 指向飞线技能标签，像素比上限 `1.75` 并带完整 `dispose()` 资源回收。
+- **零 WebGL 兜底**：`LiteBoard25D.tsx` 使用纯 React + SVG 完整复刻棋子、障碍、落点高亮与指向飞线，支持右上角一键切换或无 WebGL 环境自动降级。
 
 ---
 
