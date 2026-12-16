@@ -1,0 +1,21 @@
+{
+  "name": "cataclysm-of-earth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "《开天辟地之大地的裂变》多人在线桌游 - 致敬《爱情公寓3》飞跃创界山",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @cataclysm/shared",
+    "dev": "npm run build:shared && concurrently -n SHARED,SERVER,WEB -c cyan,green,magenta \"npm run dev -w @cataclysm/shared\" \"npm run dev -w @cataclysm/server\" \"npm run dev -w @cataclysm/web\"",
+    "build": "npm run build -w @cataclysm/shared && npm run build -w @cataclysm/server && npm run build -w @cataclysm/web",
+    "test": "npm run build:shared && npm run test -w @cataclysm/shared && npm run test -w @cataclysm/server",
+    "typecheck": "npm run build:shared && npm run typecheck -w @cataclysm/server && npm run typecheck -w @cataclysm/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,407 @@
+import { useState } from 'react';
+import { BookOpen, Bot, Copy, Crown, GraduationCap, Play, RefreshCw, ShieldAlert, Sparkles, UserPlus, Users } from 'lucide-react';
+import { useGameStore } from '../stores/gameStore';
+
+export function LobbyView() {
+  const {
+    connected,
+    view,
+    savedSession,
+    createRoom,
+    startSoloPractice,
+    joinRoom,
+    attemptReconnect,
+    leaveRoom,
+    toggleReady,
+    updateConfig,
+    addBot,
+    fillBots,
+    removeBot,
+    startGame,
+    showToast,
+    setShowGuideModal,
+  } = useGameStore();
+
+  const [playerName, setPlayerName] = useState(savedSession?.playerName ?? '陆展博的徒弟');
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+
+  // Entry Screen (No Room Yet)
+  if (!view) {
+    return (
+      <div className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-10">
+        <div className="mb-8 text-center">
+          <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-4 py-1 text-xs font-semibold text-amber-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            致敬《爱情公寓3》飞跃创界山 · Milestone 1 在线联机原型
+          </div>
+          <h1 className="bg-gradient-to-r from-amber-200 via-orange-300 to-rose-400 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">
+            开天辟地之大地的裂变
+          </h1>
+          <p className="mx-auto mt-3 max-w-2xl text-sm text-amber-100/75 sm:text-base">
+            融合昼夜隐藏身份、42 格乐高创界山跑图、三国锦囊 + UNO + 扑克混装牌堆、受击二选一真心话与“不准说为什么”红警报的多人在线策略派对桌游。
+          </p>
+
+          {/* Hero One-Click Solo Tutorial + Rulebook */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              disabled={!connected || !playerName.trim()}
+              onClick={() => startSoloPractice(playerName.trim())}
+              className="flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 px-6 py-3 text-sm font-black text-slate-950 shadow-[0_0_28px_rgba(52,211,153,0.4)] transition hover:scale-[1.02] hover:brightness-110 disabled:opacity-45"
+            >
+              <GraduationCap className="h-5 w-5" />
+              🎓 一键开玩：单人新手教学局（1人 + 3 AI · 含教练指引与沙盒条）
+            </button>
+            <button
+              onClick={() => setShowGuideModal(true)}
+              className="flex items-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/15 px-5 py-3 text-sm font-bold text-amber-200 transition hover:bg-amber-500/25"
+            >
+              <BookOpen className="h-4 w-4" />
+              📖 30秒看懂玩法图鉴
+            </button>
+          </div>
+        </div>
+
+        <div className="grid w-full max-w-3xl gap-5 md:grid-cols-2">
+          {/* Create Room Card */}
+          <div className="wood-panel rounded-2xl p-6">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-amber-200">
+              <Crown className="h-5 w-5 text-amber-400" />
+              开设客厅牌局
+            </h2>
+            <p className="mt-1 text-xs text-amber-100/65">
+              创建 6 位房间码，可邀请 4–8 名好友联机，也支持 1 人建房 + AI 展博机器人补位立刻体验！
+            </p>
+
+            <label className="mt-5 block text-xs font-semibold text-amber-200/80">你的游戏昵称</label>
+            <input
+              value={playerName}
+              onChange={(e) => setPlayerName(e.target.value)}
+              maxLength={16}
+              placeholder="输入昵称..."
+              className="mt-1.5 w-full rounded-xl border border-amber-500/30 bg-black/40 px-3.5 py-2.5 text-sm text-amber-50 outline-none focus:border-amber-400"
+            />
+
+            <button
+              disabled={!connected || !playerName.trim()}
+              onClick={() => createRoom(playerName.trim())}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-4 py-3 text-sm font-bold text-stone-950 shadow-lg transition hover:brightness-110 disabled:opacity-45"
+            >
+              <Play className="h-4 w-4" />
+              创建房间（我是房主）
+            </button>
+
+            {savedSession && (
+              <button
+                disabled={!connected}
+                onClick={() => attemptReconnect()}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                断线重连至上次房间：{savedSession.roomCode}（{savedSession.playerName}）
+              </button>
+            )}
+          </div>
+
+          {/* Join Room Card */}
+          <div className="wood-panel rounded-2xl p-6">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-amber-200">
+              <UserPlus className="h-5 w-5 text-emerald-400" />
+              加入好友房间
+            </h2>
+            <p className="mt-1 text-xs text-amber-100/65">
+              输入房主分享的 6 位房间码即可上桌，开局后也可以作为观战者围观战局。
+            </p>
+
+            <label className="mt-5 block text-xs font-semibold text-amber-200/80">房间码</label>
+            <input
+              value={roomCodeInput}
+              onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+              maxLength={8}
+              placeholder="例如：AB3K9X"
+              className="mt-1.5 w-full rounded-xl border border-amber-500/30 bg-black/40 px-3.5 py-2.5 font-mono text-sm uppercase tracking-widest text-amber-50 outline-none focus:border-emerald-400"
+            />
+
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <button
+                disabled={!connected || !playerName.trim() || roomCodeInput.trim().length < 4}
+                onClick={() => joinRoom(roomCodeInput.trim(), playerName.trim(), false)}
+                className="rounded-xl bg-emerald-500 px-3 py-2.5 text-sm font-bold text-stone-950 transition hover:bg-emerald-400 disabled:opacity-45"
+              >
+                上桌参战
+              </button>
+              <button
+                disabled={!connected || !playerName.trim() || roomCodeInput.trim().length < 4}
+                onClick={() => joinRoom(roomCodeInput.trim(), playerName.trim(), true)}
+                className="rounded-xl border border-amber-400/30 bg-white/5 px-3 py-2.5 text-sm font-semibold text-amber-200 transition hover:bg-white/10 disabled:opacity-45"
+              >
+                观战围观
+              </button>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-rose-500/30 bg-rose-950/35 p-3 text-xs text-rose-200/90">
+              <div className="flex items-center gap-1.5 font-bold text-rose-300">
+                <ShieldAlert className="h-4 w-4" />
+                展博牌桌铁律提醒
+              </div>
+              <p className="mt-1 leading-relaxed">
+                游戏开始后，聊天室绝对禁止说出<strong>“为什么”</strong>三字！违者红警报响起并罚喝百加得冰锐（扣血+微醺）！
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 text-xs text-amber-100/50">
+          服务器连接状态：
+          <span className={connected ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
+            {connected ? '● 已连接权威游戏服' : '○ 正在连接服务器...'}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  // Waiting Lobby Inside Room
+  const myPublic = view.players.find((p) => p.id === view.me?.playerId);
+  const isHost = Boolean(myPublic?.isHost);
+
+  const copyCode = () => {
+    navigator.clipboard?.writeText(view.roomCode);
+    showToast(`房间码 ${view.roomCode} 已复制到剪贴板！`, 'info');
+  };
+
+  return (
+    <div className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center px-4 py-8">
+      <div className="wood-panel rounded-3xl p-6 sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-500/20 pb-5">
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
+              客厅等待大厅 · 6–8 人完整桌游
+            </div>
+            <h1 className="mt-1 text-2xl font-black text-amber-100 sm:text-3xl">
+              开天辟地之大地的裂变
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={copyCode}
+              className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-4 py-2 font-mono text-lg font-black tracking-widest text-amber-300 transition hover:bg-amber-500/25"
+            >
+              <span>{view.roomCode}</span>
+              <Copy className="h-4 w-4" />
+            </button>
+            <button
+              onClick={leaveRoom}
+              className="rounded-xl border border-stone-600 px-3 py-2 text-xs text-stone-300 hover:bg-stone-800"
+            >
+              离开房间
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-6 lg:grid-cols-3">
+          {/* Player Roster */}
+          <div className="lg:col-span-2">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-amber-200">
+                <Users className="h-4 w-4 text-amber-400" />
+                已入座玩家（{view.players.length} / {view.config.maxPlayers}）
+              </h2>
+              {isHost && (
+                <div className="flex gap-2">
+                  <button
+                    onClick={addBot}
+                    disabled={view.players.length >= view.config.maxPlayers}
+                    className="flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+                  >
+                    <Bot className="h-3.5 w-3.5" /> +1 AI
+                  </button>
+                  <button
+                    onClick={fillBots}
+                    disabled={view.players.length >= view.config.maxPlayers}
+                    className="rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-bold text-stone-950 hover:bg-cyan-400 disabled:opacity-40"
+                  >
+                    一键补满 AI
+                  </button>
+                  <button
+                    onClick={removeBot}
+                    className="rounded-lg border border-stone-600 px-2.5 py-1 text-xs text-stone-300 hover:bg-stone-800"
+                  >
+                    移走 AI
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {view.players.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between rounded-xl border border-amber-500/20 bg-black/35 px-4 py-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-black text-white shadow"
+                      style={{ backgroundColor: p.colorHex }}
+                    >
+                      {p.isBot ? '🤖' : p.name.slice(0, 1)}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5 text-sm font-bold text-amber-50">
+                        <span>{p.name}</span>
+                        {p.isHost && (
+                          <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-300">
+                            房主
+                          </span>
+                        )}
+                        {p.id === view.me?.playerId && (
+                          <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                            你
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-stone-400">
+                        {p.isBot ? 'AI 展博补位机器人' : p.isConnected ? '在线' : '断线重连中...'}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      p.isReady
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-stone-700/60 text-stone-400'
+                    }`}
+                  >
+                    {p.isReady ? '已准备' : '未准备'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Room Rules Config */}
+          <div className="flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-black/30 p-4">
+            <div className="space-y-4">
+              <h3 className="text-sm font-bold text-amber-200">房间规则设定</h3>
+
+              <div>
+                <label className="text-xs text-stone-300">人数上限</label>
+                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                  {[4, 6, 7, 8].map((n) => (
+                    <button
+                      key={n}
+                      disabled={!isHost}
+                      onClick={() => updateConfig({ maxPlayers: n })}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                        view.config.maxPlayers === n
+                          ? 'bg-amber-500 text-stone-950'
+                          : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
+                      } disabled:opacity-60`}
+                    >
+                      {n}人
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">
+                <div>
+                  <div className="text-xs font-bold text-amber-100">启用隐藏职业【昆仑奴】</div>
+                  <div className="text-[11px] text-stone-400">全局禁言免疫警报 + 免疫长老指认</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost}
+                  checked={view.config.enableKunlunSlave}
+                  onChange={(e) => updateConfig({ enableKunlunSlave: e.target.checked })}
+                  className="h-4 w-4 accent-amber-500"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">
+                <div>
+                  <div className="text-xs font-bold text-amber-100">聚会整活模式（真心话词库）</div>
+                  <div className="text-[11px] text-stone-400">机制情报暴露外，额外弹出聚会整活题</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost}
+                  checked={view.config.enablePartyTruthDare}
+                  onChange={(e) => updateConfig({ enablePartyTruthDare: e.target.checked })}
+                  className="h-4 w-4 accent-amber-500"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3">
+                <div>
+                  <div className="text-xs font-bold text-cyan-200">🛠️ 沙盒测试工具条（单人练手）</div>
+                  <div className="text-[11px] text-stone-400">房主可一键领元宝、切黑夜、直达终局小游戏</div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost}
+                  checked={view.config.enableSandbox}
+                  onChange={(e) => updateConfig({ enableSandbox: e.target.checked })}
+                  className="h-4 w-4 accent-cyan-400"
+                />
+              </label>
+
+              <div>
+                <label className="text-xs text-stone-300">创界山终局跨界小游戏</label>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      ['random', '🎲 随机惊喜'],
+                      ['showdown', '🃏 极速梭哈'],
+                      ['uno_bomb', '💣 UNO炸弹'],
+                      ['bacardi_guess', '🍾 冰锐盲猜'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      disabled={!isHost}
+                      onClick={() => updateConfig({ preferredFinale: id })}
+                      className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        view.config.preferredFinale === id
+                          ? 'bg-amber-500 text-stone-950'
+                          : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
+                      } disabled:opacity-60`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6">
+              {isHost ? (
+                <button
+                  onClick={startGame}
+                  disabled={view.players.length < 4}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 py-3 text-sm font-black text-stone-950 shadow-lg transition hover:brightness-110 disabled:opacity-45"
+                >
+                  <Play className="h-4 w-4" />
+                  开始大地的裂变！（需 ≥4 人）
+                </button>
+              ) : (
+                !view.isSpectator && (
+                  <button
+                    onClick={toggleReady}
+                    className={`w-full rounded-xl py-3 text-sm font-black transition ${
+                      myPublic?.isReady
+                        ? 'bg-stone-700 text-stone-200 hover:bg-stone-600'
+                        : 'bg-emerald-500 text-stone-950 hover:bg-emerald-400'
+                    }`}
+                  >
+                    {myPublic?.isReady ? '取消准备' : '点击准备'}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

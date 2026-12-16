@@ -1,0 +1,274 @@
+import type { DareContractId } from '../data/dares.js';
+import type { HiddenAttackId } from '../data/hiddenAttacks.js';
+import type { ClientFinaleView, FinaleMinigameId } from './minigame.js';
+
+export type RoleId =
+  | 'immortal_elder'
+  | 'mage'
+  | 'assassin'
+  | 'demon_ranger'
+  | 'thief'
+  | 'demon_lord'
+  | 'kunlun_slave';
+
+export type RaceId = 'human' | 'demon' | 'immortal' | 'fiend';
+
+export type GamePhase =
+  | 'LOBBY'
+  | 'SETUP_DEAL'
+  | 'DAY_NIGHT_FLIP'
+  | 'NIGHT_ACTION'
+  | 'NIGHT_RESOLVE'
+  | 'DAY_TURN_MAIN'
+  | 'INTERRUPT_RESPONSE'
+  | 'BRIBE_AND_PACT_WINDOW'
+  | 'FINALE_MINIGAME'
+  | 'GAME_OVER';
+
+export type TimeOfDay = 'DAY' | 'NIGHT';
+
+export type BribeDemand = 'CONTROL_MAZE' | 'PEEK_NEXT_PHASE' | 'RIG_DRAW';
+
+export type TileType =
+  | 'start'
+  | 'gold'
+  | 'draw'
+  | 'rent'
+  | 'event'
+  | 'maze_slot'
+  | 'altar'
+  | 'shop'
+  | 'hazard'
+  | 'summit';
+
+export type CardFamily = 'stratagem' | 'uno' | 'poker' | 'chaos';
+
+export type CardKind =
+  | 'poker_strike'
+  | 'stratagem_snatch'
+  | 'stratagem_divert'
+  | 'stratagem_deceive'
+  | 'stratagem_nullify'
+  | 'stratagem_borrow_knife'
+  | 'stratagem_lure'
+  | 'uno_plus2'
+  | 'uno_reverse'
+  | 'uno_skip'
+  | 'uno_wild'
+  | 'chaos_maze'
+  | 'chaos_why_trap'
+  | 'chaos_treasure';
+
+export interface CardInstance {
+  uid: string;
+  kind: CardKind;
+  family: CardFamily;
+  name: string;
+  description: string;
+  suit?: 'spade' | 'heart' | 'club' | 'diamond';
+  rank?: number;
+  unoColor?: 'red' | 'blue' | 'green' | 'yellow';
+  requiresTarget: boolean;
+  isAttack: boolean;
+  revealedUntilRound?: number;
+}
+
+export interface TruthDisclosure {
+  id: string;
+  tier: 1 | 2 | 3 | 4;
+  round: number;
+  summary: string;
+  isFake?: boolean; // Never leaked in public view; kept only for post-game debrief!
+}
+
+export interface BoardTile {
+  index: number; // 0..41
+  stepNumber: number; // 1..42
+  ring: 'outer' | 'middle' | 'mountain' | 'summit';
+  type: TileType;
+  label: string;
+  description: string;
+  gridX: number;
+  gridY: number;
+  elevation: number;
+  legoColor: number;
+}
+
+export interface TileDynamicState {
+  hasMazeWall: boolean;
+  ownerPlayerId: string | null;
+  hasDarkRift: boolean;
+}
+
+export type BotSpeedMode = 'paused' | 'slow' | 'normal' | 'fast';
+
+export interface RoomConfig {
+  maxPlayers: number;
+  enableKunlunSlave: boolean;
+  enablePartyTruthDare: boolean;
+  enableSandbox: boolean;
+  botSpeed: BotSpeedMode;
+  preferredFinale: FinaleMinigameId | 'random';
+  maxRounds: number;
+  turnTimeoutSec: number;
+  nightTimeoutSec: number;
+}
+
+export interface PlayerPublicView {
+  id: string;
+  name: string;
+  avatarSeed: string;
+  isHost: boolean;
+  isBot: boolean;
+  isConnected: boolean;
+  isReady: boolean;
+  isAlive: boolean;
+  isGhost: boolean;
+  hp: number;
+  maxHp: number;
+  gold: number;
+  position: number;
+  handCount: number;
+  revealedCards: CardInstance[];
+  truthDisclosures: Array<{ id: string; tier: 1 | 2 | 3 | 4; round: number; summary: string }>;
+  isTipsy: boolean;
+  isCursedDice: boolean; // 0/1/2 异种骰
+  isRooted: boolean; // 下回合无法移动
+  isSilencedCards: boolean; // 沉默誓言禁牌
+  hasShield: boolean;
+  hasPactReflect: boolean;
+  hasPactRevive: boolean;
+  hasSummitMark: boolean;
+  hasPact: boolean;
+  hiddenAttackCount: number;
+  hasSubmittedNight: boolean;
+  hasSkippedWindow: boolean;
+  revealedRoleId?: RoleId;
+  colorHex: string;
+}
+
+export interface PlayerPrivateView {
+  playerId: string;
+  roleId: RoleId;
+  raceId: RaceId;
+  hand: CardInstance[];
+  hiddenAttacks: HiddenAttackId[];
+  pendingPactChoices: HiddenAttackId[] | null;
+  kunlunEnergy: number; // 0..3
+  questProgress: number;
+  questTarget: number;
+  questCompleted: boolean;
+  inspectedRoles: Record<string, RoleId>;
+  peekedNextTimeOfDay: TimeOfDay | null;
+  myCurrentBribe: { amount: number; demand: BribeDemand; targetPlayerId?: string } | null;
+  isMutedByRole: boolean;
+  canPlayDayAction: boolean;
+  dayHasActedPrimary: boolean;
+  canActNight: boolean;
+  canSignPact: boolean;
+  hasDeceiveCard: boolean;
+  activePartyPrompt: string | null;
+}
+
+export interface DefendInterruptView {
+  kind: 'DEFEND_CHOICE';
+  attackerId: string;
+  attackerName: string;
+  defenderId: string;
+  defenderName: string;
+  sourceLabel: string;
+  damage: number;
+  remainingHits: number;
+  canDiscardAll: boolean;
+  canFakeTruth: boolean;
+  partyTruthQuestion?: string;
+  deadlineMs: number;
+}
+
+export interface WhyQteInterruptView {
+  kind: 'WHY_QTE';
+  attackerId: string;
+  attackerName: string;
+  targetId: string;
+  targetName: string;
+  prompt: string;
+  options: Array<{ id: string; text: string }>;
+  deadlineMs: number;
+}
+
+export type ActiveInterruptView = DefendInterruptView | WhyQteInterruptView;
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+  isSystem?: boolean;
+  triggeredAlarm?: boolean;
+}
+
+export interface GameLogEntry {
+  id: string;
+  round: number;
+  timestamp: number;
+  speaker: 'ZHANBO' | 'SYSTEM';
+  text: string;
+  tone: 'info' | 'danger' | 'alarm' | 'gold' | 'night' | 'victory';
+}
+
+export interface LastDiceRoll {
+  playerId: string;
+  playerName: string;
+  rawRoll: number;
+  steps: number;
+  isCrit: boolean;
+  isFumble: boolean;
+  isCursedDice?: boolean;
+  bonusGold: number;
+  timestamp: number;
+}
+
+export interface ClientGameView {
+  roomCode: string;
+  phase: GamePhase;
+  round: number;
+  maxRounds: number;
+  timeOfDay: TimeOfDay;
+  turnDirection: 1 | -1;
+  activePlayerId: string | null;
+  phaseDeadlineMs: number | null;
+  config: RoomConfig;
+  players: PlayerPublicView[];
+  me: PlayerPrivateView | null;
+  isSpectator: boolean;
+  tiles: Record<number, TileDynamicState>;
+  deckCount: number;
+  discardCount: number;
+  activeInterrupt: ActiveInterruptView | null;
+  alarmFlashUntilMs: number;
+  lastDiceRoll: LastDiceRoll | null;
+  lastZhanboLine: string;
+  availableDares: DareContractId[];
+  finale: ClientFinaleView | null;
+  winnerIds: string[];
+  winReason: string | null;
+  logs: GameLogEntry[];
+  chat: ChatMessage[];
+}
+
+export interface GameEvent {
+  type:
+    | 'DICE_ROLLED'
+    | 'PLAYER_MOVED'
+    | 'ALARM_FLASH'
+    | 'CARD_PLAYED'
+    | 'TRUTH_REVEALED'
+    | 'NIGHT_FALL'
+    | 'DAY_BREAK'
+    | 'MAZE_DROPPED'
+    | 'ZHANBO_SPEAK'
+    | 'GAME_WON';
+  payload: Record<string, unknown>;
+  timestamp: number;
+}

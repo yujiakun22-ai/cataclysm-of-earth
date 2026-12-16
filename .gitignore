@@ -1,0 +1,26 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.tsbuildinfo
+/.idea/
+/.vscode/
+
+# Node / Build / Local Caches (all kept on D drive)
+node_modules/
+dist/
+coverage/
+/.npm-cache/
+/data/
+.env
+.env.local
+
+# Release artifacts
+deploy/*.tar.gz
+
+# Local agent instructions & private remote-ops / playtest credentials (NEVER commit!)
+/agent.md
+/remote/
+/start_aliyun_queue.cmd
+/docs/friend-playtest-guide.md

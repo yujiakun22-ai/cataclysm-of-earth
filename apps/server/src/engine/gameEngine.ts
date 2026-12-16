@@ -1,0 +1,2382 @@
+import crypto from 'node:crypto';
+import {
+  ALL_DARE_IDS,
+  ALL_HIDDEN_ATTACK_IDS,
+  BOARD_TILES,
+  buildFakeTruthDisclosure,
+  buildNextTruthDisclosure,
+  canDiscardAllToDefend,
+  createStarterDeck,
+  DARE_CONTRACTS,
+  detectTabooWhy,
+  determineNextTimeOfDay,
+  HIDDEN_ATTACK_POOL,
+  mapD20Result,
+  PARTY_TRUTH_QUESTIONS,
+  PLAYER_COLORS,
+  ROLE_DEFINITIONS,
+  shuffleArray,
+  SUMMIT_TILE_INDEX,
+  WHY_QTE_PROMPTS,
+  ZHANBO_LINES,
+  type BribeDemand,
+  type CardInstance,
+  type DareContractId,
+  type GameActionPayload,
+  type GameLogEntry,
+  type HiddenAttackId,
+  type RaceId,
+  type RoleId,
+  type RoomConfig,
+  type RoomConfigUpdatePayload,
+} from '@cataclysm/shared';
+import type { ServerPlayerState, ServerRoomState } from './types.js';
+import { createFinaleSession } from '../minigames/index.js';
+import { logOps } from '../logger.js';
+
+const BOT_NAMES = [
+  'AI·诺澜学霸',
+  'AI·吕小布',
+  'AI·胡一菲',
+  'AI·关谷神奇',
+  'AI·陈美嘉',
+  'AI·唐悠悠',
+  'AI·曾小贤',
+];
+
+const ALL_RACES: RaceId[] = ['human', 'demon', 'immortal', 'fiend'];
+
+const BASE_6_ROLES: RoleId[] = [
+  'immortal_elder',
+  'mage',
+  'assassin',
+  'demon_ranger',
+  'thief',
+  'demon_lord',
+];
+
+export interface EngineActionResult {
+  ok: boolean;
+  error?: string;
+}
+
+export class GameRoomEngine {
+  public readonly state: ServerRoomState;
+  private rng: () => number;
+  private lastBotStepMs = 0;
+
+  constructor(roomCode: string, hostName: string, hostSocketId: string | null, rng: () => number = Math.random) {
+    this.rng = rng;
+    const defaultConfig: RoomConfig = {
+      maxPlayers: 6,
+      enableKunlunSlave: true,
+      enablePartyTruthDare: false,
+      enableSandbox: false,
+      botSpeed: 'normal',
+      preferredFinale: 'random',
+      maxRounds: 16,
+      turnTimeoutSec: 45,
+      nightTimeoutSec: 30,
+    };
+
+    const host = this.createPlayer(hostName, hostSocketId, true, false, 0);
+
+    const tiles: ServerRoomState['tiles'] = {};
+    for (const t of BOARD_TILES) {
+      tiles[t.index] = {
+        hasMazeWall: false,
+        ownerPlayerId: null,
+        hasDarkRift: false,
+      };
+    }
+
+    this.state = {
+      roomCode,
+      createdAt: Date.now(),
+      phase: 'LOBBY',
+      round: 0,
+      timeOfDay: 'DAY',
+      consecutiveDays: 0,
+      consecutiveNights: 0,
+      turnDirection: 1,
+      activePlayerIndex: 0,
+      dayPlayersActedThisRound: new Set(),
+      phaseDeadlineMs: null,
+      config: defaultConfig,
+      players: [host],
+      spectators: [],
+      tiles,
+      deck: [],
+      discard: [],
+      activeInterrupt: null,
+      alarmFlashUntilMs: 0,
+      lastDiceRoll: null,
+      lastZhanboLine: '房间已开启！凑齐 4–8 人（或点“一键补满 AI 机器人”）即可体验《开天辟地之大地的裂变》！',
+      bribeBids: {},
+      bribeMazeTargetId: null,
+      forcedNextTimeOfDay: null,
+      preRolledNextTimeOfDay: null,
+      availableDares: [...ALL_DARE_IDS],
+      finale: null,
+      winnerIds: [],
+      winReason: null,
+      logs: [],
+      chat: [],
+    };
+  }
+
+  private createPlayer(
+    name: string,
+    socketId: string | null,
+    isHost: boolean,
+    isBot: boolean,
+    colorIndex: number,
+  ): ServerPlayerState {
+    return {
+      id: `p_${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      avatarSeed: `${name}_${colorIndex}`,
+      reconnectToken: crypto.randomBytes(12).toString('hex'),
+      socketId,
+      isHost,
+      isBot,
+      isConnected: isBot || socketId !== null,
+      isReady: isHost || isBot,
+      isAlive: true,
+      isGhost: false,
+      roleId: 'immortal_elder',
+      raceId: 'human',
+      hp: 5,
+      maxHp: 5,
+      gold: 1,
+      position: 0,
+      hand: [],
+      hiddenAttacks: [],
+      pendingPactChoices: null,
+      kunlunEnergy: 0,
+      truthDisclosures: [],
+      inspectedRoles: {},
+      peekedNextTimeOfDay: null,
+      hasRiggedDraw: false,
+      hasVisitedAltar: false,
+      questProgress: 0,
+      questCompleted: false,
+      isTipsy: false,
+      isCursedDice: false,
+      isRooted: false,
+      isSilencedCards: false,
+      hasShield: false,
+      hasPactReflect: false,
+      hasPactRevive: false,
+      hasSummitMark: false,
+      hasPact: false,
+      usedElderAlarmImmunity: false,
+      usedDemonMazeImmunity: false,
+      roleExposedPublicly: false,
+      colorHex: PLAYER_COLORS[colorIndex % PLAYER_COLORS.length],
+      nightSubmission: null,
+      hasSkippedWindow: false,
+      dayHasActedPrimary: false,
+      cardsPlayedThisTurn: 0,
+      activePartyPrompt: null,
+    };
+  }
+
+  public addLog(text: string, tone: GameLogEntry['tone'] = 'info', speaker: 'ZHANBO' | 'SYSTEM' = 'ZHANBO'): void {
+    this.state.logs.push({
+      id: `log_${Date.now()}_${Math.floor(this.rng() * 100000)}`,
+      round: this.state.round,
+      timestamp: Date.now(),
+      speaker,
+      text,
+      tone,
+    });
+    if (this.state.logs.length > 90) {
+      this.state.logs.splice(0, this.state.logs.length - 90);
+    }
+    if (speaker === 'ZHANBO') {
+      this.state.lastZhanboLine = text;
+    }
+  }
+
+  public joinPlayer(
+    name: string,
+    socketId: string,
+    reconnectToken?: string,
+    asSpectator = false,
+  ): { ok: boolean; error?: string; player?: ServerPlayerState; isSpectator?: boolean } {
+    if (reconnectToken) {
+      const existing = this.state.players.find((p) => p.reconnectToken === reconnectToken);
+      if (existing) {
+        existing.socketId = socketId;
+        existing.isConnected = true;
+        this.addLog(`${existing.name} 断线重连回到了茶几旁！`, 'info', 'SYSTEM');
+        return { ok: true, player: existing, isSpectator: false };
+      }
+    }
+
+    if (asSpectator || this.state.phase !== 'LOBBY') {
+      const existingSpec = this.state.spectators.find((s) => s.socketId === socketId);
+      if (!existingSpec) {
+        this.state.spectators.push({
+          id: `spec_${crypto.randomBytes(3).toString('hex')}`,
+          name,
+          socketId,
+        });
+      }
+      return { ok: true, isSpectator: true };
+    }
+
+    if (this.state.players.length >= this.state.config.maxPlayers) {
+      return { ok: false, error: '房间已满，可以选择观战模式进入。' };
+    }
+    const cleanName = name.trim() || `玩家${this.state.players.length + 1}`;
+    const player = this.createPlayer(cleanName, socketId, false, false, this.state.players.length);
+    this.state.players.push(player);
+    this.addLog(`${player.name} 加入了客厅牌局！`, 'info', 'SYSTEM');
+    return { ok: true, player, isSpectator: false };
+  }
+
+  public handleDisconnect(socketId: string): void {
+    const specIdx = this.state.spectators.findIndex((s) => s.socketId === socketId);
+    if (specIdx >= 0) {
+      this.state.spectators.splice(specIdx, 1);
+      return;
+    }
+
+    const player = this.state.players.find((p) => p.socketId === socketId);
+    if (!player) return;
+    player.socketId = null;
+    player.isConnected = false;
+    this.addLog(`${player.name} 暂时断线，保留席位等待重连。`, 'info', 'SYSTEM');
+  }
+
+  public toggleReady(playerId: string): EngineActionResult {
+    if (this.state.phase !== 'LOBBY') return { ok: false, error: '游戏已开始' };
+    const p = this.state.players.find((x) => x.id === playerId);
+    if (!p) return { ok: false, error: '玩家不存在' };
+    p.isReady = !p.isReady;
+    return { ok: true };
+  }
+
+  public updateConfig(requesterId: string, patch: RoomConfigUpdatePayload): EngineActionResult {
+    if (this.state.phase !== 'LOBBY') return { ok: false, error: '开局后无法修改房间配置' };
+    const host = this.state.players.find((p) => p.id === requesterId);
+    if (!host?.isHost) return { ok: false, error: '仅房主可修改房间配置' };
+
+    if (patch.maxPlayers !== undefined) {
+      if (patch.maxPlayers < this.state.players.length) {
+        return { ok: false, error: '人数上限不能小于当前房间人数' };
+      }
+      this.state.config.maxPlayers = patch.maxPlayers;
+    }
+    if (patch.enableKunlunSlave !== undefined) {
+      this.state.config.enableKunlunSlave = patch.enableKunlunSlave;
+    }
+    if (patch.enablePartyTruthDare !== undefined) {
+      this.state.config.enablePartyTruthDare = patch.enablePartyTruthDare;
+    }
+    if (patch.enableSandbox !== undefined) {
+      this.state.config.enableSandbox = patch.enableSandbox;
+    }
+    if (patch.botSpeed !== undefined) {
+      this.state.config.botSpeed = patch.botSpeed;
+    }
+    if (patch.preferredFinale !== undefined) {
+      this.state.config.preferredFinale = patch.preferredFinale;
+    }
+    if (patch.maxRounds !== undefined) {
+      this.state.config.maxRounds = patch.maxRounds;
+    }
+    return { ok: true };
+  }
+
+  public addBot(requesterId: string): EngineActionResult {
+    if (this.state.phase !== 'LOBBY') return { ok: false, error: '游戏已开始' };
+    const host = this.state.players.find((p) => p.id === requesterId);
+    if (!host?.isHost) return { ok: false, error: '仅房主可添加 AI 机器人' };
+    if (this.state.players.length >= this.state.config.maxPlayers) {
+      return { ok: false, error: '房间人数已满' };
+    }
+    const usedNames = new Set(this.state.players.map((p) => p.name));
+    const botName =
+      BOT_NAMES.find((n) => !usedNames.has(n)) ?? `AI·展博分身${this.state.players.length}`;
+    const bot = this.createPlayer(botName, null, false, true, this.state.players.length);
+    this.state.players.push(bot);
+    return { ok: true };
+  }
+
+  public fillBots(requesterId: string): EngineActionResult {
+    const host = this.state.players.find((p) => p.id === requesterId);
+    if (!host?.isHost) return { ok: false, error: '仅房主可操作' };
+    while (this.state.players.length < this.state.config.maxPlayers) {
+      const res = this.addBot(requesterId);
+      if (!res.ok) break;
+    }
+    return { ok: true };
+  }
+
+  public removeBot(requesterId: string): EngineActionResult {
+    if (this.state.phase !== 'LOBBY') return { ok: false, error: '游戏已开始' };
+    const host = this.state.players.find((p) => p.id === requesterId);
+    if (!host?.isHost) return { ok: false, error: '仅房主可移除机器人' };
+    for (let i = this.state.players.length - 1; i >= 0; i--) {
+      if (this.state.players[i].isBot) {
+        this.state.players.splice(i, 1);
+        return { ok: true };
+      }
+    }
+    return { ok: false, error: '当前没有 AI 机器人' };
+  }
+
+  public startGame(requesterId: string): EngineActionResult {
+    if (this.state.phase !== 'LOBBY') return { ok: false, error: '游戏已在进行中' };
+    const host = this.state.players.find((p) => p.id === requesterId);
+    if (!host?.isHost) return { ok: false, error: '仅房主可开始游戏' };
+    if (this.state.players.length < 4) {
+      return { ok: false, error: '至少需要 4 名玩家（可点击“一键补满 AI”）才能开局！' };
+    }
+    const notReady = this.state.players.find((p) => !p.isReady && !p.isHost && !p.isBot);
+    if (notReady) {
+      return { ok: false, error: `玩家 ${notReady.name} 尚未准备` };
+    }
+
+    const count = this.state.players.length;
+    let rolePool: RoleId[] = [];
+    if (count === 4) {
+      rolePool = ['immortal_elder', 'assassin', 'demon_ranger', 'demon_lord'];
+    } else if (count === 5) {
+      rolePool = ['immortal_elder', 'mage', 'assassin', 'demon_ranger', 'demon_lord'];
+    } else if (count === 6) {
+      rolePool = this.state.config.enableKunlunSlave
+        ? ['immortal_elder', 'mage', 'assassin', 'demon_ranger', 'demon_lord', 'kunlun_slave']
+        : [...BASE_6_ROLES];
+    } else if (count === 7) {
+      rolePool = [...BASE_6_ROLES, 'kunlun_slave'];
+    } else {
+      rolePool = [...BASE_6_ROLES, 'kunlun_slave', 'assassin'];
+    }
+    rolePool = shuffleArray(rolePool, this.rng);
+
+    this.state.deck = createStarterDeck(this.rng);
+    this.state.discard = [];
+    this.state.round = 0;
+    this.state.consecutiveDays = 0;
+    this.state.consecutiveNights = 0;
+    this.state.turnDirection = 1;
+    this.state.winnerIds = [];
+    this.state.winReason = null;
+    this.state.activeInterrupt = null;
+    this.state.bribeBids = {};
+    this.state.bribeMazeTargetId = null;
+    this.state.forcedNextTimeOfDay = null;
+    this.state.preRolledNextTimeOfDay = null;
+    this.state.finale = null;
+    this.state.availableDares = shuffleArray([...ALL_DARE_IDS], this.rng).slice(0, 3);
+
+    for (const tileIdx of Object.keys(this.state.tiles)) {
+      this.state.tiles[Number(tileIdx)] = {
+        hasMazeWall: false,
+        ownerPlayerId: null,
+        hasDarkRift: false,
+      };
+    }
+
+    this.state.players.forEach((p, idx) => {
+      const roleId = rolePool[idx];
+      const roleDef = ROLE_DEFINITIONS[roleId];
+      const raceId = ALL_RACES[Math.floor(this.rng() * ALL_RACES.length)];
+      p.roleId = roleId;
+      p.raceId = raceId;
+      p.maxHp = roleDef.initialHp;
+      p.hp = roleDef.initialHp;
+      p.gold = raceId === 'human' ? 2 : 1;
+      p.position = 0;
+      p.isAlive = true;
+      p.isGhost = false;
+      p.hand = this.drawCards(6);
+      p.hiddenAttacks = [];
+      p.pendingPactChoices = null;
+      p.kunlunEnergy = roleId === 'kunlun_slave' ? 1 : 0;
+      p.truthDisclosures = [];
+      p.inspectedRoles = {};
+      p.peekedNextTimeOfDay = null;
+      p.hasRiggedDraw = false;
+      p.hasVisitedAltar = false;
+      p.questProgress = 0;
+      p.questCompleted = false;
+      p.isTipsy = false;
+      p.isCursedDice = false;
+      p.isRooted = false;
+      p.isSilencedCards = false;
+      p.hasShield = false;
+      p.hasPactReflect = false;
+      p.hasPactRevive = false;
+      p.hasSummitMark = false;
+      p.hasPact = false;
+      p.usedElderAlarmImmunity = false;
+      p.usedDemonMazeImmunity = false;
+      p.roleExposedPublicly = false;
+      p.nightSubmission = null;
+      p.hasSkippedWindow = false;
+      p.dayHasActedPrimary = false;
+      p.cardsPlayedThisTurn = 0;
+      p.activePartyPrompt = null;
+    });
+
+    this.addLog(ZHANBO_LINES.gameStart, 'gold', 'ZHANBO');
+    const humans = this.state.players.filter((p) => !p.isBot).length;
+    const bots = this.state.players.length - humans;
+    logOps('GAME:START', {
+      room: this.state.roomCode,
+      players: this.state.players.length,
+      humans,
+      bots,
+      sandbox: this.state.config.enableSandbox,
+      party: this.state.config.enablePartyTruthDare,
+    });
+    this.startNextRound();
+    return { ok: true };
+  }
+
+  public restartToLobby(requesterId: string): EngineActionResult {
+    const host = this.state.players.find((p) => p.id === requesterId);
+    if (!host?.isHost) return { ok: false, error: '仅房主可重开房间' };
+    this.state.phase = 'LOBBY';
+    this.state.round = 0;
+    this.state.activeInterrupt = null;
+    this.state.finale = null;
+    this.state.winnerIds = [];
+    this.state.winReason = null;
+    for (const p of this.state.players) {
+      p.isReady = p.isHost || p.isBot;
+    }
+    this.addLog('房主已重置牌桌，准备开启新一局！', 'info', 'SYSTEM');
+    return { ok: true };
+  }
+
+  private drawCards(count: number, preferStratagem = false): CardInstance[] {
+    const out: CardInstance[] = [];
+    for (let i = 0; i < count; i++) {
+      if (this.state.deck.length === 0) {
+        if (this.state.discard.length > 0) {
+          this.state.deck = shuffleArray(this.state.discard, this.rng);
+          this.state.discard = [];
+          this.addLog('公共牌堆摸空，AI 展博把弃牌堆重新洗成一摞！', 'info', 'ZHANBO');
+        } else {
+          this.state.deck = createStarterDeck(this.rng);
+        }
+      }
+      let c: CardInstance | undefined;
+      if (preferStratagem && i === 0) {
+        const idx = this.state.deck.findIndex(
+          (card) => card.family === 'stratagem' || card.kind === 'uno_wild' || card.kind === 'chaos_treasure',
+        );
+        if (idx >= 0) {
+          [c] = this.state.deck.splice(idx, 1);
+        }
+      }
+      if (!c) c = this.state.deck.pop();
+      if (c) {
+        delete c.revealedUntilRound;
+        out.push(c);
+      }
+    }
+    return out;
+  }
+
+  private getMaxHandSize(player: ServerPlayerState): number {
+    return player.raceId === 'immortal' ? 7 : 6;
+  }
+
+  private trimHandToMax(player: ServerPlayerState): void {
+    const max = this.getMaxHandSize(player);
+    while (player.hand.length > max) {
+      const removed = player.hand.pop();
+      if (removed) this.state.discard.push(removed);
+    }
+  }
+
+  private openBribeAndPactWindow(): void {
+    if (this.checkVictory()) return;
+
+    // Pre-compute next round's time of day so PEEK_NEXT_PHASE bribe gives 100% accurate secret intel!
+    const nextRoundNum = this.state.round + 1;
+    this.state.preRolledNextTimeOfDay =
+      this.state.forcedNextTimeOfDay ??
+      determineNextTimeOfDay(
+        nextRoundNum,
+        this.state.consecutiveDays,
+        this.state.consecutiveNights,
+        this.rng,
+      );
+
+    this.state.phase = 'BRIBE_AND_PACT_WINDOW';
+    this.state.phaseDeadlineMs = Date.now() + 15_000;
+    this.state.bribeBids = {};
+    for (const p of this.state.players) {
+      p.hasSkippedWindow = false;
+      p.peekedNextTimeOfDay = null;
+    }
+    this.addLog(`【暗拍贿赂 & 神鬼契约窗口】${ZHANBO_LINES.bribeOpen}`, 'gold', 'ZHANBO');
+  }
+
+  private resolveBribeWindowAndStartNextRound(): void {
+    // Resolve secret bribe auction
+    const entries = Object.entries(this.state.bribeBids);
+    if (entries.length > 0) {
+      entries.sort((a, b) => b[1].amount - a[1].amount);
+      const [winnerId, winBid] = entries[0];
+      const winner = this.state.players.find((p) => p.id === winnerId && p.isAlive);
+
+      // Refund half gold (rounded down) to losing bidders
+      for (let i = 1; i < entries.length; i++) {
+        const [loserId, loseBid] = entries[i];
+        const loser = this.state.players.find((p) => p.id === loserId);
+        if (loser) {
+          const refund = Math.floor(loseBid.amount / 2);
+          loser.gold += refund;
+        }
+      }
+
+      if (winner) {
+        if (winBid.demand === 'CONTROL_MAZE') {
+          this.state.bribeMazeTargetId =
+            winBid.targetPlayerId ?? this.pickLeadingOpponent(winner.id)?.id ?? null;
+        } else if (winBid.demand === 'PEEK_NEXT_PHASE') {
+          winner.peekedNextTimeOfDay =
+            this.state.forcedNextTimeOfDay ?? this.state.preRolledNextTimeOfDay ?? 'DAY';
+        } else if (winBid.demand === 'RIG_DRAW') {
+          winner.hasRiggedDraw = true;
+        }
+        this.addLog(ZHANBO_LINES.bribeWin, 'gold', 'ZHANBO');
+      }
+    }
+
+    this.state.bribeBids = {};
+    for (const p of this.state.players) {
+      p.pendingPactChoices = null;
+      p.hasSkippedWindow = false;
+    }
+
+    this.startNextRound();
+  }
+
+  private startNextRound(): void {
+    if (this.checkVictory()) return;
+
+    this.state.round += 1;
+    if (this.state.round > this.state.config.maxRounds) {
+      this.finishByMaxRounds();
+      return;
+    }
+
+    // Refresh 3 dare contract choices for this round
+    this.state.availableDares = shuffleArray([...ALL_DARE_IDS], this.rng).slice(0, 3);
+
+    const nextTime =
+      this.state.forcedNextTimeOfDay ??
+      this.state.preRolledNextTimeOfDay ??
+      determineNextTimeOfDay(
+        this.state.round,
+        this.state.consecutiveDays,
+        this.state.consecutiveNights,
+        this.rng,
+      );
+    this.state.forcedNextTimeOfDay = null;
+    this.state.preRolledNextTimeOfDay = null;
+    this.state.timeOfDay = nextTime;
+
+    if (nextTime === 'NIGHT') {
+      this.state.consecutiveNights += 1;
+      this.state.consecutiveDays = 0;
+      this.state.phase = 'NIGHT_ACTION';
+      this.state.phaseDeadlineMs = Date.now() + this.state.config.nightTimeoutSec * 1000;
+      for (const p of this.state.players) {
+        p.nightSubmission = null;
+      }
+      this.addLog(`【第 ${this.state.round} 轮 · 黑桃黑夜】${ZHANBO_LINES.nightFall}`, 'night', 'ZHANBO');
+    } else {
+      this.state.consecutiveDays += 1;
+      this.state.consecutiveNights = 0;
+      this.state.dayPlayersActedThisRound.clear();
+      this.state.activePlayerIndex = this.findFirstAliveIndex(0);
+      this.beginDayTurnForActivePlayer();
+      this.addLog(`【第 ${this.state.round} 轮 · 红桃白天】${ZHANBO_LINES.dayBreak}`, 'info', 'ZHANBO');
+    }
+  }
+
+  private findFirstAliveIndex(startIndex: number): number {
+    const n = this.state.players.length;
+    for (let offset = 0; offset < n; offset++) {
+      const idx = (startIndex + offset * this.state.turnDirection + n * 10) % n;
+      if (this.state.players[idx].isAlive) return idx;
+    }
+    return 0;
+  }
+
+  private beginDayTurnForActivePlayer(): void {
+    if (this.checkVictory()) return;
+    const p = this.state.players[this.state.activePlayerIndex];
+    if (!p || !p.isAlive) {
+      this.advanceDayTurn();
+      return;
+    }
+    this.state.phase = 'DAY_TURN_MAIN';
+    this.state.phaseDeadlineMs = Date.now() + this.state.config.turnTimeoutSec * 1000;
+    p.dayHasActedPrimary = false;
+    p.cardsPlayedThisTurn = 0;
+    p.activePartyPrompt = null;
+
+    // If player won RIG_DRAW bribe, silently reward 1 premium card at turn start!
+    if (p.hasRiggedDraw) {
+      p.hasRiggedDraw = false;
+      p.hand.push(...this.drawCards(1, true));
+    }
+  }
+
+  private advanceDayTurn(): void {
+    if (this.checkVictory()) return;
+    const current = this.state.players[this.state.activePlayerIndex];
+    if (current) {
+      current.isRooted = false;
+      current.isSilencedCards = false;
+      this.trimHandToMax(current);
+      this.state.dayPlayersActedThisRound.add(current.id);
+    }
+
+    const alivePlayers = this.state.players.filter((p) => p.isAlive);
+    const allActed = alivePlayers.every((p) => this.state.dayPlayersActedThisRound.has(p.id));
+    if (allActed) {
+      this.openBribeAndPactWindow();
+      return;
+    }
+
+    const n = this.state.players.length;
+    for (let step = 1; step <= n; step++) {
+      const nextIdx = (this.state.activePlayerIndex + step * this.state.turnDirection + n * 10) % n;
+      const cand = this.state.players[nextIdx];
+      if (cand.isAlive && !this.state.dayPlayersActedThisRound.has(cand.id)) {
+        this.state.activePlayerIndex = nextIdx;
+        this.beginDayTurnForActivePlayer();
+        return;
+      }
+    }
+    this.openBribeAndPactWindow();
+  }
+
+  public handleAction(playerId: string, action: GameActionPayload): EngineActionResult {
+    const player = this.state.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, error: '玩家不存在' };
+    if (this.state.phase === 'GAME_OVER') return { ok: false, error: '本局已结束' };
+
+    if (action.type === 'SET_BOT_SPEED') {
+      if (!player.isHost) return { ok: false, error: '仅房主可调节 AI 节奏' };
+      this.state.config.botSpeed = action.speed;
+      this.lastBotStepMs = 0;
+      return { ok: true };
+    }
+
+    if (action.type === 'SANDBOX_CMD') {
+      if (!this.state.config.enableSandbox || !player.isHost) {
+        return { ok: false, error: '仅沙盒测试模式的房主可使用调试指令' };
+      }
+      return this.handleSandboxCommand(player, action.cmd, action.finaleId);
+    }
+
+    if (this.state.phase === 'FINALE_MINIGAME' && this.state.finale) {
+      if (action.type === 'FINALE_ACTION') {
+        const res = this.state.finale.handleAction(player.id, action);
+        if (res.log) this.addLog(res.log, 'gold', 'ZHANBO');
+        this.checkFinaleCompletion(Date.now());
+        return { ok: res.ok, error: res.error };
+      }
+      if (action.type === 'GHOST_INTERFERE') {
+        const res = this.state.finale.handleGhostInterfere(player.id, action);
+        if (res.log) this.addLog(res.log, 'alarm', 'ZHANBO');
+        this.checkFinaleCompletion(Date.now());
+        return { ok: res.ok, error: res.error };
+      }
+      return { ok: false, error: '当前正在进行【飞跃创界山】跨界决胜小游戏！' };
+    }
+
+    if (this.state.phase === 'INTERRUPT_RESPONSE' && this.state.activeInterrupt) {
+      if (action.type === 'DEFEND_CHOICE') {
+        return this.resolveDefendChoice(player, action.choice);
+      }
+      if (action.type === 'WHY_QTE_ANSWER') {
+        return this.resolveWhyQte(player, action.optionId);
+      }
+      return { ok: false, error: '当前正在等待中断响应' };
+    }
+
+    if (this.state.phase === 'BRIBE_AND_PACT_WINDOW') {
+      if (action.type === 'BRIBE_BID') {
+        return this.handleBribeBid(player, action.amount, action.demand, action.targetPlayerId);
+      }
+      if (action.type === 'OPEN_PACT_ALTAR') {
+        return this.handleOpenPactAltar(player);
+      }
+      if (action.type === 'SIGN_PACT_PICK') {
+        return this.handleSignPactPick(player, action.chosenAttacks);
+      }
+      if (action.type === 'SKIP_WINDOW') {
+        return this.handleSkipWindow(player);
+      }
+      return { ok: false, error: '当前是暗拍贿赂与神鬼契约窗口' };
+    }
+
+    if (this.state.phase === 'NIGHT_ACTION') {
+      if (action.type !== 'NIGHT_SKILL') {
+        return { ok: false, error: '黑夜阶段仅能执行夜间身份行动' };
+      }
+      return this.submitNightSkill(player, action.skillAction, action.targetPlayerId, action.targetTileIndex);
+    }
+
+    if (this.state.phase === 'DAY_TURN_MAIN') {
+      const active = this.state.players[this.state.activePlayerIndex];
+      if (active?.id !== player.id) {
+        return { ok: false, error: '当前不是你的白天回合' };
+      }
+      if (!player.isAlive) return { ok: false, error: '你已化作场外幽灵' };
+
+      switch (action.type) {
+        case 'DAY_ROLL_D20':
+          return this.handleDayRollD20(player);
+        case 'DAY_DRAW_AND_PASS':
+          return this.handleDayDraw(player);
+        case 'PLAY_CARD':
+          return this.handlePlayCard(player, action.cardUid, action.targetPlayerId);
+        case 'PLAY_HIDDEN_ATTACK':
+          return this.handlePlayHiddenAttack(player, action.attackId, action.targetPlayerId);
+        case 'KUNLUN_CASH_POWER':
+          return this.handleKunlunCashPower(player, action.mode);
+        case 'TRIGGER_GOLD_DARE':
+          return this.handleTriggerGoldDare(player, action.targetPlayerId, action.dareId);
+        case 'END_DAY_TURN':
+          if (!player.dayHasActedPrimary) {
+            player.hand.push(...this.drawCards(2));
+            player.dayHasActedPrimary = true;
+            this.addLog(`${player.name} 放弃掷骰，摸取了 2 张混装手牌并结束回合。`, 'info', 'SYSTEM');
+          }
+          this.advanceDayTurn();
+          return { ok: true };
+        default:
+          return { ok: false, error: '当前阶段不允许此操作' };
+      }
+    }
+
+    return { ok: false, error: '无效的游戏阶段操作' };
+  }
+
+  private handleBribeBid(
+    player: ServerPlayerState,
+    amount: number,
+    demand: BribeDemand,
+    targetPlayerId?: string,
+  ): EngineActionResult {
+    if (!player.isAlive) return { ok: false, error: '阵亡玩家无法贿赂' };
+    if (this.state.bribeBids[player.id]) {
+      return { ok: false, error: '本轮你已经暗中塞过元宝了' };
+    }
+    const effectiveCost = player.roleId === 'thief' ? Math.max(1, Math.floor(amount * 0.7)) : amount;
+    if (player.gold < effectiveCost) {
+      return { ok: false, error: `你的金元宝不足（需 ${effectiveCost} 元宝）` };
+    }
+
+    player.gold -= effectiveCost;
+    this.state.bribeBids[player.id] = { amount, demand, targetPlayerId };
+    player.hasSkippedWindow = true;
+    this.checkAllSkippedWindow();
+    return { ok: true };
+  }
+
+  private handleOpenPactAltar(player: ServerPlayerState): EngineActionResult {
+    if (!player.isAlive) return { ok: false, error: '阵亡玩家无法签约' };
+    if (player.hasPact) return { ok: false, error: '你已经签署过神鬼契约了' };
+    const eligible = player.hasVisitedAltar || player.hp <= 3 || this.state.round >= 3;
+    if (!eligible) {
+      return { ok: false, error: '需踩过【神鬼祭坛】、血量 ≤ 3 或到达第 3 轮后才可开启契约祭坛' };
+    }
+    if (!player.pendingPactChoices) {
+      player.pendingPactChoices = shuffleArray([...ALL_HIDDEN_ATTACK_IDS], this.rng).slice(0, 4);
+    }
+    return { ok: true };
+  }
+
+  private handleSignPactPick(
+    player: ServerPlayerState,
+    chosenAttacks: HiddenAttackId[],
+  ): EngineActionResult {
+    if (!player.isAlive) return { ok: false, error: '阵亡玩家无法签约' };
+    if (player.hasPact) return { ok: false, error: '你已经签署过神鬼契约' };
+    if (!player.pendingPactChoices) {
+      return { ok: false, error: '请先开启神鬼祭坛抽取候选隐藏攻击' };
+    }
+    const unique = new Set(chosenAttacks);
+    if (unique.size !== 2) return { ok: false, error: '请选择 2 个不同的隐藏攻击技能' };
+    for (const id of unique) {
+      if (!player.pendingPactChoices.includes(id)) {
+        return { ok: false, error: '所选隐藏攻击不在候选列表中' };
+      }
+    }
+
+    player.hasPact = true;
+    player.hasPactRevive = true;
+    player.hiddenAttacks = [...unique];
+    player.pendingPactChoices = null;
+    player.hasSkippedWindow = true;
+    this.addLog(`${player.name} 踏入暗影祭坛！${ZHANBO_LINES.pactSigned}`, 'night', 'ZHANBO');
+    this.checkAllSkippedWindow();
+    return { ok: true };
+  }
+
+  private handleSkipWindow(player: ServerPlayerState): EngineActionResult {
+    if (!player.isAlive) return { ok: true };
+    player.hasSkippedWindow = true;
+    this.checkAllSkippedWindow();
+    return { ok: true };
+  }
+
+  private checkAllSkippedWindow(): void {
+    if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return;
+    const allDone = this.state.players
+      .filter((p) => p.isAlive)
+      .every((p) => p.hasSkippedWindow);
+    if (allDone) {
+      this.resolveBribeWindowAndStartNextRound();
+    }
+  }
+
+  private submitNightSkill(
+    player: ServerPlayerState,
+    skillAction: 'PRIMARY' | 'SECONDARY' | 'SKIP',
+    targetPlayerId?: string,
+    targetTileIndex?: number,
+  ): EngineActionResult {
+    if (!player.isAlive) return { ok: false, error: '阵亡玩家无法执行夜间技能' };
+    if (player.nightSubmission) return { ok: false, error: '你本夜已提交行动' };
+
+    player.nightSubmission = { skillAction, targetPlayerId, targetTileIndex };
+
+    const allSubmitted = this.state.players
+      .filter((p) => p.isAlive)
+      .every((p) => p.nightSubmission !== null);
+
+    if (allSubmitted) {
+      this.resolveNightPhase();
+    }
+    return { ok: true };
+  }
+
+  private resolveNightPhase(): void {
+    this.state.phase = 'NIGHT_RESOLVE';
+    const alive = this.state.players.filter((p) => p.isAlive);
+    const ordered = [...alive].sort(
+      (a, b) => ROLE_DEFINITIONS[a.roleId].nightOrder - ROLE_DEFINITIONS[b.roleId].nightOrder,
+    );
+
+    const dawnSummary: string[] = [];
+
+    // Pre-apply Mage shields first so shield protects against Assassin same night
+    for (const actor of ordered) {
+      if (actor.roleId === 'mage' && actor.nightSubmission?.skillAction === 'PRIMARY') {
+        const target =
+          this.state.players.find((p) => p.id === actor.nightSubmission?.targetPlayerId && p.isAlive) ?? actor;
+        target.hasShield = true;
+        actor.hand.push(...this.drawCards(1));
+        this.incrementQuest(actor, 1);
+        dawnSummary.push('黑夜中闪烁着奥术微光，有人获得了法力护盾。');
+      }
+    }
+
+    for (const actor of ordered) {
+      if (!actor.isAlive) continue;
+      const sub = actor.nightSubmission;
+      if (!sub || sub.skillAction === 'SKIP') continue;
+
+      const others = this.state.players.filter((p) => p.isAlive && p.id !== actor.id);
+      const target =
+        others.find((p) => p.id === sub.targetPlayerId) ??
+        others[Math.floor(this.rng() * others.length)];
+
+      let completedNightTask = true;
+
+      switch (actor.roleId) {
+        case 'assassin': {
+          if (target) {
+            if (target.hasShield) {
+              target.hasShield = false;
+              dawnSummary.push(`黑夜刀光一闪，${target.name} 的法力护盾挡下了致命暗杀！`);
+            } else {
+              this.applyDamage(target, 2, '黑夜杀手暗杀');
+              this.incrementQuest(actor, 1);
+              dawnSummary.push(`昨夜寒光乍现，${target.name} 在睡梦中惨遭暗袭（HP -2）！`);
+            }
+          }
+          break;
+        }
+        case 'demon_ranger': {
+          if (sub.skillAction === 'SECONDARY' && target) {
+            const tmp = actor.position;
+            actor.position = target.position;
+            target.position = tmp;
+            dawnSummary.push(`黑夜一阵疾风掠过，某位游侠悄悄与人互换了棋盘坐标！`);
+          } else {
+            const oldPos = actor.position;
+            actor.position = Math.min(SUMMIT_TILE_INDEX - 1, actor.position + 3);
+            dawnSummary.push(`黑夜传来轻盈脚步声，某位游侠悄悄向前潜行了 ${actor.position - oldPos} 格。`);
+          }
+          if (actor.position >= 30) this.incrementQuest(actor, 1);
+          break;
+        }
+        case 'mage': {
+          if (sub.skillAction === 'SECONDARY') {
+            actor.hand.push(...this.drawCards(2, true));
+            actor.gold += 1;
+            this.incrementQuest(actor, 1);
+            dawnSummary.push('法师在黑夜施展奥术洞察，悄悄储备了精选锦囊。');
+          }
+          break;
+        }
+        case 'thief': {
+          if (target) {
+            if (target.roleId === 'kunlun_slave') {
+              dawnSummary.push('某位盗贼试图摸黑顺手牵羊，却一脚踢到了铁板（目标免疫偷窃）！');
+            } else {
+              if (target.gold > 0) {
+                target.gold -= 1;
+                actor.gold += 1;
+              }
+              if (target.hand.length > 0) {
+                const stolenIdx = Math.floor(this.rng() * target.hand.length);
+                const [stolen] = target.hand.splice(stolenIdx, 1);
+                actor.hand.push(stolen);
+              }
+              if (actor.gold >= 6) this.incrementQuest(actor, 1);
+              dawnSummary.push('昨夜有人发现钱包和手牌变轻了……');
+            }
+          }
+          break;
+        }
+        case 'demon_lord': {
+          const leader = [...others].sort((a, b) => b.position - a.position)[0];
+          const riftIdx =
+            sub.targetTileIndex ??
+            Math.min(SUMMIT_TILE_INDEX - 1, Math.max(1, (leader?.position ?? 5) + 2));
+          if (this.state.tiles[riftIdx]) {
+            this.state.tiles[riftIdx].hasDarkRift = true;
+            this.incrementQuest(actor, 1);
+            dawnSummary.push(`大地裂变！第 ${riftIdx + 1} 格被魔王埋下了不祥的【暗黑裂隙】！`);
+          }
+          break;
+        }
+        case 'immortal_elder': {
+          if (target) {
+            if (sub.skillAction === 'SECONDARY') {
+              // High-stakes 天雷诛杀 (Show-faithful rule: miss or hit Mage -> lose ALL hand cards!)
+              if (target.roleId === 'assassin' || target.roleId === 'demon_lord') {
+                actor.inspectedRoles[target.id] = target.roleId;
+                target.roleExposedPublicly = true;
+                this.applyDamage(target, target.hp, '神仙长老【天雷诛杀】');
+                this.incrementQuest(actor, 1);
+                dawnSummary.push(`${ZHANBO_LINES.elderThunderHit} ${target.name} 当场伏诛！`);
+              } else {
+                // Missed or killed Mage! Lose all hand cards + tipsy!
+                this.state.discard.push(...actor.hand);
+                actor.hand = [];
+                actor.isTipsy = true;
+                completedNightTask = false;
+                dawnSummary.push(`${ZHANBO_LINES.elderThunderMiss}（长老手牌清空且微醺！）`);
+              }
+            } else if (target.roleId === 'kunlun_slave') {
+              dawnSummary.push('神仙长老施展了天眼，但目标周身迷雾笼罩无法看穿。');
+            } else {
+              actor.inspectedRoles[target.id] = target.roleId;
+              if (target.roleId === 'assassin' || target.roleId === 'demon_lord') {
+                this.incrementQuest(actor, 1);
+                this.applyDamage(target, 1, '神仙长老天雷震慑');
+                dawnSummary.push('夜空劈下一道正义天雷，邪道势力受到震慑（HP -1）！');
+              } else {
+                dawnSummary.push('神仙长老在夜色中悄然记下了一条情报。');
+              }
+            }
+          }
+          break;
+        }
+        case 'kunlun_slave': {
+          actor.gold += 2;
+          actor.kunlunEnergy = Math.min(3, actor.kunlunEnergy + 1);
+          dawnSummary.push('某位沉默者静坐冥想，暗中积蓄点卡能量。');
+          break;
+        }
+        default:
+          completedNightTask = false;
+      }
+
+      if (completedNightTask && actor.isAlive) {
+        actor.hand.push(...this.drawCards(2));
+        this.trimHandToMax(actor);
+      }
+    }
+
+    const report =
+      dawnSummary.length > 0
+        ? `黎明战报：${dawnSummary.join(' ')}`
+        : '昨夜平安无事，所有人安稳度过了停电之夜。';
+    this.addLog(report, 'night', 'ZHANBO');
+
+    for (const p of this.state.players) {
+      p.nightSubmission = null;
+    }
+
+    if (!this.checkVictory()) {
+      this.openBribeAndPactWindow();
+    }
+  }
+
+  private handleDayRollD20(player: ServerPlayerState): EngineActionResult {
+    if (player.dayHasActedPrimary) {
+      return { ok: false, error: '本回合已经掷过骰子或摸过牌了，可以继续出牌或结束回合' };
+    }
+    if (player.isRooted) {
+      return { ok: false, error: '你被【欲擒故纵 / 点卡封印】定身，本回合无法移动，请改选摸牌或出牌！' };
+    }
+    player.dayHasActedPrimary = true;
+
+    const rawRoll = Math.floor(this.rng() * 20) + 1;
+    const wasCursed = player.isCursedDice;
+    const wasTipsy = player.isTipsy;
+    const outcome = mapD20Result(rawRoll, player.roleId, wasTipsy, wasCursed);
+    player.isTipsy = false;
+    player.isCursedDice = false;
+
+    this.state.lastDiceRoll = {
+      playerId: player.id,
+      playerName: player.name,
+      rawRoll: outcome.rawRoll,
+      steps: outcome.steps,
+      isCrit: outcome.isCrit,
+      isFumble: outcome.isFumble,
+      isCursedDice: outcome.isCursedDice,
+      bonusGold: outcome.bonusGold,
+      timestamp: Date.now(),
+    };
+
+    if (outcome.isFumble) {
+      this.addLog(`${player.name} 掷出 1 点大失败！${ZHANBO_LINES.fumble1}`, 'danger', 'ZHANBO');
+      if (player.hand.length > 0) {
+        const lost = player.hand.pop()!;
+        this.state.discard.push(lost);
+      } else {
+        this.applyDamage(player, 1, '踩到乐高积木');
+      }
+      return { ok: true };
+    }
+
+    if (outcome.bonusGold > 0) {
+      player.gold += outcome.bonusGold;
+    }
+
+    const modNote = wasCursed
+      ? '（被降维成 0/1/2 异种骰！）'
+      : wasTipsy
+        ? '（受冰锐微醺影响点数 -3）'
+        : '';
+    this.addLog(
+      `${player.name} 掷出 ${wasCursed ? '异种骰' : 'D20'}=${outcome.rawRoll}${modNote}，向前推进 ${outcome.steps} 格！${
+        outcome.bonusGold ? '（幸运6点彩蛋 +1 元宝）' : ''
+      }`,
+      outcome.isCrit ? 'gold' : 'info',
+      'SYSTEM',
+    );
+
+    let movedTo = player.position;
+    for (let s = 1; s <= outcome.steps; s++) {
+      const nextPos = Math.min(SUMMIT_TILE_INDEX, movedTo + 1);
+      const dyn = this.state.tiles[nextPos];
+      movedTo = nextPos;
+
+      if (dyn?.hasMazeWall) {
+        dyn.hasMazeWall = false;
+        this.addLog(`${player.name} 一头撞上第 ${nextPos + 1} 格的乐高迷宫高墙，被迫停步！`, 'danger', 'ZHANBO');
+        if (player.raceId === 'demon' && !player.usedDemonMazeImmunity) {
+          player.usedDemonMazeImmunity = true;
+          this.addLog(`${player.name} 触发妖族被动，灵巧翻墙未弃牌！`, 'info', 'SYSTEM');
+        } else if (player.hand.length > 0) {
+          const lost = player.hand.pop()!;
+          this.state.discard.push(lost);
+        }
+        break;
+      }
+
+      if (dyn?.hasDarkRift) {
+        dyn.hasDarkRift = false;
+        this.applyDamage(player, 1, '踩中魔王暗黑裂隙');
+        this.addLog(`${player.name} 踩中第 ${nextPos + 1} 格的【暗黑裂隙】！HP -1 且被迫停步！`, 'danger', 'ZHANBO');
+        break;
+      }
+
+      if (movedTo === SUMMIT_TILE_INDEX) {
+        // Pact players cannot directly trigger early summit victory; they stop at 41 waiting for chaos/max-round!
+        if (player.hasPact) {
+          movedTo = SUMMIT_TILE_INDEX - 1;
+          this.addLog(
+            `${player.name} 冲至山巅门前，但因签署了【神鬼契约】失去直登优先权，被挡在第 41 格！`,
+            'night',
+            'ZHANBO',
+          );
+        }
+        break;
+      }
+    }
+
+    player.position = movedTo;
+    if (player.position >= 30 && player.roleId === 'demon_ranger') {
+      this.incrementQuest(player, 1);
+    }
+    if (player.position >= 30 && player.roleId === 'kunlun_slave' && player.hp >= 3) {
+      this.incrementQuest(player, 1);
+    }
+
+    this.resolveLandingTile(player);
+    if (this.checkVictory()) return { ok: true };
+
+    if (outcome.isCrit) {
+      this.addLog(ZHANBO_LINES.crit20, 'gold', 'ZHANBO');
+      const target = this.pickLeadingOpponent(player.id);
+      if (target) {
+        this.startDefendInterrupt(player, target, '20点暴击·连续攻击', 1, 2);
+      }
+    }
+
+    return { ok: true };
+  }
+
+  private resolveLandingTile(player: ServerPlayerState): void {
+    const tile = BOARD_TILES[player.position];
+    const dyn = this.state.tiles[player.position];
+    if (!tile || !dyn) return;
+
+    switch (tile.type) {
+      case 'gold': {
+        const minGold = Math.min(...this.state.players.filter((p) => p.isAlive).map((p) => p.gold));
+        const bonus = player.gold <= minGold ? 3 : 2;
+        player.gold += bonus;
+        if (player.roleId === 'thief' && player.gold >= 6) this.incrementQuest(player, 1);
+        this.addLog(`${player.name} 踩中【元宝金库】，喜提 +${bonus} 金元宝！`, 'gold', 'SYSTEM');
+        break;
+      }
+      case 'draw': {
+        const drawn = this.drawCards(2);
+        player.hand.push(...drawn);
+        this.addLog(`${player.name} 踩中【杂烩抽牌】，摸取 2 张牌！`, 'info', 'SYSTEM');
+        break;
+      }
+      case 'rent': {
+        if (!dyn.ownerPlayerId) {
+          if (player.gold >= 2) {
+            player.gold -= 2;
+            dyn.ownerPlayerId = player.id;
+            this.addLog(`${player.name} 花 2 元宝买下第 ${tile.stepNumber} 格成为公寓房东！`, 'gold', 'SYSTEM');
+          }
+        } else if (dyn.ownerPlayerId !== player.id) {
+          const landlord = this.state.players.find((p) => p.id === dyn.ownerPlayerId);
+          if (landlord && player.gold >= 1) {
+            player.gold -= 1;
+            landlord.gold += 1;
+            this.addLog(`${player.name} 路过 ${landlord.name} 的地盘，含泪交租 1 元宝！`, 'info', 'SYSTEM');
+          }
+        }
+        break;
+      }
+      case 'shop': {
+        if (player.gold >= 2 && !player.hasShield) {
+          player.gold -= 2;
+          player.hasShield = true;
+          this.addLog(`${player.name} 在【点卡杂货铺】花 2 元宝购入一件圣衣护盾！`, 'info', 'SYSTEM');
+        } else {
+          player.hand.push(...this.drawCards(1, true));
+          this.addLog(`${player.name} 逛了逛【点卡杂货铺】，顺走 1 张精选锦囊。`, 'info', 'SYSTEM');
+        }
+        break;
+      }
+      case 'altar': {
+        player.hasVisitedAltar = true;
+        player.gold += 1;
+        if (!player.hasShield) {
+          player.hasShield = true;
+          this.addLog(`${player.name} 参拜【神鬼祭坛】，解锁契约资格并获得 +1 元宝与护盾！`, 'night', 'ZHANBO');
+        } else {
+          this.addLog(`${player.name} 参拜【神鬼祭坛】，解锁契约资格并获得 +1 元宝！`, 'gold', 'ZHANBO');
+        }
+        break;
+      }
+      case 'event': {
+        const roll = Math.floor(this.rng() * 3);
+        if (roll === 0) {
+          player.gold += 2;
+          this.addLog(`展博事件：曾小贤电台抽奖！${player.name} 意外获得 +2 金元宝！`, 'gold', 'ZHANBO');
+        } else if (roll === 1) {
+          player.position = Math.min(SUMMIT_TILE_INDEX - 1, player.position + 2);
+          this.addLog(`展博事件：胡一菲一脚弹一闪把 ${player.name} 踹飞向前 2 格！`, 'info', 'ZHANBO');
+        } else {
+          player.hand.push(...this.drawCards(1));
+          this.addLog(`展博事件：吕子乔兜售神秘盲盒，${player.name} 摸到 1 张牌！`, 'info', 'ZHANBO');
+        }
+        break;
+      }
+      case 'hazard': {
+        if (this.rng() < 0.5) {
+          player.position = Math.max(0, player.position - 1);
+          this.addLog(`山腰落石！${player.name} 脚下一滑后退了 1 格！`, 'danger', 'ZHANBO');
+        } else {
+          player.position = Math.min(SUMMIT_TILE_INDEX - (player.hasPact ? 1 : 0), player.position + 2);
+          this.addLog(`山腰顺风！${player.name} 借助上升气流猛冲 2 格！`, 'gold', 'ZHANBO');
+        }
+        break;
+      }
+      case 'summit': {
+        this.addLog(`🎉 ${player.name} 率先踏上第 42 格【创界山巅】！！`, 'victory', 'ZHANBO');
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private handleDayDraw(player: ServerPlayerState): EngineActionResult {
+    if (player.dayHasActedPrimary) {
+      return { ok: false, error: '本回合已经执行过主要行动（掷骰或摸牌）' };
+    }
+    player.dayHasActedPrimary = true;
+    const drawn = this.drawCards(2);
+    player.hand.push(...drawn);
+    this.addLog(`${player.name} 选择稳健摸牌，从混装牌堆摸取 2 张牌。`, 'info', 'SYSTEM');
+    return { ok: true };
+  }
+
+  private handlePlayCard(
+    player: ServerPlayerState,
+    cardUid: string,
+    targetPlayerId?: string,
+  ): EngineActionResult {
+    if (player.isSilencedCards) {
+      return { ok: false, error: '你正受【沉默誓言】大冒险限制，本回合无法打出任何手牌！' };
+    }
+    if (player.cardsPlayedThisTurn >= 2) {
+      return { ok: false, error: '每回合最多打出 2 张手牌' };
+    }
+    const cardIdx = player.hand.findIndex((c) => c.uid === cardUid);
+    if (cardIdx < 0) return { ok: false, error: '手牌中找不到该卡牌' };
+
+    const card = player.hand[cardIdx];
+    let target: ServerPlayerState | undefined;
+    if (card.requiresTarget) {
+      target = this.state.players.find(
+        (p) => p.id === targetPlayerId && p.isAlive && p.id !== player.id,
+      );
+      if (!target) return { ok: false, error: '请选择有效的存活目标玩家' };
+    }
+
+    player.hand.splice(cardIdx, 1);
+    this.state.discard.push(card);
+    player.cardsPlayedThisTurn += 1;
+
+    if (player.roleId === 'mage' && card.family === 'stratagem') {
+      player.gold += 1;
+      this.incrementQuest(player, 1);
+    }
+
+    switch (card.kind) {
+      case 'poker_strike': {
+        this.addLog(`${player.name} 打出【${card.name}】猛攻 ${target!.name}！`, 'danger', 'SYSTEM');
+        this.startDefendInterrupt(player, target!, card.name, 1, 1);
+        break;
+      }
+      case 'uno_plus2': {
+        this.addLog(`${player.name} 扔出【UNO +2 炸弹】轰向 ${target!.name}！`, 'danger', 'SYSTEM');
+        this.startDefendInterrupt(player, target!, 'UNO +2 炸弹', 1, 1, 1);
+        break;
+      }
+      case 'uno_reverse': {
+        this.state.turnDirection = this.state.turnDirection === 1 ? -1 : 1;
+        player.hand.push(...this.drawCards(1));
+        this.addLog(`${player.name} 打出【UNO 反转方向】！行动顺序立刻反转，并摸 1 张牌！`, 'info', 'ZHANBO');
+        break;
+      }
+      case 'uno_skip': {
+        target!.isTipsy = true;
+        player.hand.push(...this.drawCards(1));
+        this.addLog(`${player.name} 对 ${target!.name} 打出【UNO 跳过禁令】，使其陷入减速微醺！`, 'info', 'SYSTEM');
+        break;
+      }
+      case 'uno_wild': {
+        player.gold += 2;
+        player.isTipsy = false;
+        player.isCursedDice = false;
+        player.isRooted = false;
+        player.hand.push(...this.drawCards(1));
+        this.addLog(`${player.name} 打出【UNO 变色万能牌】！净化负面状态、+2 元宝并摸 1 牌！`, 'gold', 'ZHANBO');
+        break;
+      }
+      case 'stratagem_snatch': {
+        if (target!.hand.length > 0) {
+          const i = Math.floor(this.rng() * target!.hand.length);
+          const [stolen] = target!.hand.splice(i, 1);
+          player.hand.push(stolen);
+        }
+        if (target!.gold > 0) {
+          target!.gold -= 1;
+          player.gold += 1;
+        }
+        this.addLog(`${player.name} 施展【顺手牵羊】，从 ${target!.name} 处摸走手牌和元宝！`, 'gold', 'SYSTEM');
+        break;
+      }
+      case 'stratagem_divert': {
+        target!.position = Math.max(0, target!.position - 3);
+        player.position = Math.min(SUMMIT_TILE_INDEX - (player.hasPact ? 1 : 0), player.position + 1);
+        this.addLog(
+          `${player.name} 施展【围魏救赵】！${target!.name} 被迫后退 3 格，自己前进 1 格！`,
+          'info',
+          'SYSTEM',
+        );
+        this.checkVictory();
+        break;
+      }
+      case 'stratagem_deceive': {
+        player.hand.push(...this.drawCards(2));
+        player.hasShield = true;
+        this.addLog(`${player.name} 施展【瞒天过海】，摸 2 张牌并开启法力护盾！`, 'info', 'SYSTEM');
+        break;
+      }
+      case 'stratagem_nullify': {
+        player.isTipsy = false;
+        player.isCursedDice = false;
+        player.isRooted = false;
+        player.hp = Math.min(player.maxHp, player.hp + 1);
+        player.gold += 1;
+        this.addLog(`${player.name} 打出【无懈可击】，解除全部负面状态并回 1 血 +1 元宝！`, 'gold', 'SYSTEM');
+        break;
+      }
+      case 'stratagem_borrow_knife': {
+        const bladeOwner = this.pickLeadingOpponent(target!.id) ?? player;
+        this.addLog(
+          `${player.name} 施展【借刀杀人】，借 ${bladeOwner.name} 之手强袭 ${target!.name}！`,
+          'danger',
+          'ZHANBO',
+        );
+        this.startDefendInterrupt(player, target!, '借刀杀人', 1, 1);
+        break;
+      }
+      case 'stratagem_lure': {
+        target!.hand.push(...this.drawCards(1));
+        target!.isRooted = true;
+        player.gold += 1;
+        this.addLog(
+          `${player.name} 施展【欲擒故纵】！大方送 ${target!.name} 1 张牌，但将其定身 1 回合！`,
+          'info',
+          'ZHANBO',
+        );
+        break;
+      }
+      case 'chaos_maze': {
+        const bribeTarget = this.state.bribeMazeTargetId
+          ? this.state.players.find((p) => p.id === this.state.bribeMazeTargetId && p.isAlive)
+          : null;
+        this.state.bribeMazeTargetId = null;
+        const victim = bribeTarget ?? this.pickLeadingOpponent(player.id) ?? player;
+        const wallIdx = Math.min(SUMMIT_TILE_INDEX - 1, Math.max(1, victim.position + 2));
+        this.state.tiles[wallIdx].hasMazeWall = true;
+        this.addLog(
+          `${player.name} 上交【乐高迷宫卡】！${ZHANBO_LINES.mazeDrop}（精准堵在 ${victim.name} 前方的第 ${wallIdx + 1} 格）`,
+          'danger',
+          'ZHANBO',
+        );
+        break;
+      }
+      case 'chaos_why_trap': {
+        this.startWhyQteInterrupt(player, target!);
+        break;
+      }
+      case 'chaos_treasure': {
+        player.gold += 2;
+        player.position = Math.min(SUMMIT_TILE_INDEX - (player.hasPact ? 1 : 0), player.position + 2);
+        this.addLog(`${player.name} 开启【圣衣宝箱】！获得 +2 元宝并冲刺 2 格！`, 'gold', 'ZHANBO');
+        this.checkVictory();
+        break;
+      }
+    }
+
+    return { ok: true };
+  }
+
+  private handlePlayHiddenAttack(
+    player: ServerPlayerState,
+    attackId: HiddenAttackId,
+    targetPlayerId?: string,
+  ): EngineActionResult {
+    const idx = player.hiddenAttacks.indexOf(attackId);
+    if (idx < 0) return { ok: false, error: '你未持有该神鬼契约隐藏攻击' };
+
+    const def = HIDDEN_ATTACK_POOL[attackId];
+    let target: ServerPlayerState | undefined;
+    if (def.requiresTarget) {
+      target = this.state.players.find(
+        (p) => p.id === targetPlayerId && p.isAlive && p.id !== player.id,
+      );
+      if (!target) return { ok: false, error: '请选择有效的存活目标玩家' };
+    }
+
+    // Consume hidden attack
+    player.hiddenAttacks.splice(idx, 1);
+
+    switch (attackId) {
+      case 'dim_strike': {
+        target!.isCursedDice = true;
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【01·降维打击】！${target!.name} 下回合被迫改掷 0/1/2 异种骰！`, 'night', 'ZHANBO');
+        break;
+      }
+      case 'swap_pos': {
+        const tmp = player.position;
+        player.position = Math.min(SUMMIT_TILE_INDEX - 1, target!.position);
+        target!.position = tmp;
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【02·偷梁换柱】，与 ${target!.name} 强行互换位置！`, 'night', 'ZHANBO');
+        break;
+      }
+      case 'sky_maze': {
+        const wallIdx = Math.min(SUMMIT_TILE_INDEX - 1, Math.max(1, target!.position + 1));
+        this.state.tiles[wallIdx].hasMazeWall = true;
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【03·天降迷宫】，在第 ${wallIdx + 1} 格直接竖起高墙！`, 'danger', 'ZHANBO');
+        break;
+      }
+      case 'steal_copy': {
+        if (target!.hand.length > 0) {
+          const picked = target!.hand[Math.floor(this.rng() * target!.hand.length)];
+          player.hand.push({ ...picked, uid: `copy_${Date.now()}_${Math.floor(this.rng() * 9999)}` });
+        }
+        if (target!.gold > 0) {
+          target!.gold -= 1;
+          player.gold += 1;
+        }
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【04·暗渡陈仓】，复制了 ${target!.name} 的底牌并顺走 1 元宝！`, 'night', 'ZHANBO');
+        break;
+      }
+      case 'double_why': {
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【05·连环逼问】，对 ${target!.name} 发动高压灵魂拷问！`, 'alarm', 'ZHANBO');
+        this.startWhyQteInterrupt(player, target!);
+        break;
+      }
+      case 'force_bacardi': {
+        const victims = this.state.players
+          .filter((p) => p.isAlive && p.id !== player.id)
+          .sort((a, b) => b.position - a.position)
+          .slice(0, 2);
+        for (const v of victims) {
+          v.isTipsy = true;
+          this.applyDamage(v, 1, '隐藏攻击·强制冰锐', player);
+        }
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【06·强制冰锐】，领跑对手被迫干杯（HP -1 且微醺）！`, 'alarm', 'ZHANBO');
+        break;
+      }
+      case 'extend_night': {
+        this.state.forcedNextTimeOfDay = 'NIGHT';
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【07·黑夜延长】，强行锁定下一轮为【黑桃黑夜】！`, 'night', 'ZHANBO');
+        break;
+      }
+      case 'gold_siphon': {
+        const richest = this.state.players
+          .filter((p) => p.isAlive && p.id !== player.id)
+          .sort((a, b) => b.gold - a.gold)[0];
+        if (richest) {
+          const stolen = Math.min(2, richest.gold);
+          richest.gold -= stolen;
+          player.gold += stolen;
+          this.addLog(`🌑 ${player.name} 释放隐藏攻击【08·元宝虹吸】，从 ${richest.name} 吸走 ${stolen} 个金元宝！`, 'gold', 'ZHANBO');
+        }
+        break;
+      }
+      case 'pact_reflect': {
+        player.hasPactReflect = true;
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【09·契约反噬】，周身浮现诡异反伤暗印！`, 'night', 'ZHANBO');
+        break;
+      }
+      case 'uno_storm': {
+        this.state.turnDirection = this.state.turnDirection === 1 ? -1 : 1;
+        for (const p of this.state.players) {
+          if (p.isAlive && p.id !== player.id) {
+            p.position = Math.max(0, p.position - 1);
+            if (p.hand.length > 0) this.state.discard.push(p.hand.pop()!);
+          }
+        }
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【10·UNO 逆转风暴】！顺位反转，其余人全员退 1 格弃 1 牌！`, 'danger', 'ZHANBO');
+        break;
+      }
+      case 'card_seal': {
+        target!.hasShield = false;
+        target!.isRooted = true;
+        this.applyDamage(target!, 1, '隐藏攻击·点卡封印', player);
+        this.addLog(`🌑 ${player.name} 释放隐藏攻击【11·点卡封印】，破除 ${target!.name} 护盾并定身扣 1 血！`, 'danger', 'ZHANBO');
+        break;
+      }
+      case 'earth_cataclysm': {
+        const ringFloor = target!.position >= 30 ? 20 : target!.position >= 16 ? 6 : 0;
+        const nextPos = Math.max(ringFloor, target!.position - 10);
+        const drop = target!.position - nextPos;
+        target!.position = nextPos;
+        this.addLog(
+          `🌋 ${player.name} 释放终极隐藏攻击【12·大地裂变】！！撕裂乐高底板，${target!.name} 暴退 ${drop} 格！`,
+          'alarm',
+          'ZHANBO',
+        );
+        break;
+      }
+    }
+
+    this.checkVictory();
+    return { ok: true };
+  }
+
+  private handleKunlunCashPower(
+    player: ServerPlayerState,
+    mode: 'BOOST_SELF' | 'KNOCK_LEADER',
+  ): EngineActionResult {
+    if (player.roleId !== 'kunlun_slave') return { ok: false, error: '仅【昆仑奴】可发动点卡钞能力' };
+    if (player.kunlunEnergy < 3) return { ok: false, error: '需攒满 3 点点卡能量方可发动（当前 ' + player.kunlunEnergy + '/3）' };
+
+    player.kunlunEnergy = 0;
+    this.incrementQuest(player, 1);
+
+    if (mode === 'BOOST_SELF') {
+      player.position = Math.min(SUMMIT_TILE_INDEX - (player.hasPact ? 1 : 0), player.position + 4);
+      player.hand.push(...this.drawCards(1, true));
+      this.addLog(`${ZHANBO_LINES.kunlunCash} ${player.name} 怒冲 4 格并摸取 1 张神卡！`, 'gold', 'ZHANBO');
+    } else {
+      const leader = this.pickLeadingOpponent(player.id);
+      if (leader) {
+        leader.position = Math.max(0, leader.position - 4);
+        leader.hasShield = false;
+        this.addLog(`${ZHANBO_LINES.kunlunCash} ${leader.name} 被钞能力强行打退 4 格并碎盾！`, 'danger', 'ZHANBO');
+      }
+    }
+
+    this.checkVictory();
+    return { ok: true };
+  }
+
+  private handleTriggerGoldDare(
+    player: ServerPlayerState,
+    targetPlayerId: string,
+    dareId?: DareContractId,
+  ): EngineActionResult {
+    const cost = player.roleId === 'thief' ? 4 : 5;
+    if (player.gold < cost) {
+      return { ok: false, error: `发动强制大冒险需要 ${cost} 个金元宝` };
+    }
+    const target = this.state.players.find(
+      (p) => p.id === targetPlayerId && p.isAlive && p.id !== player.id,
+    );
+    if (!target) return { ok: false, error: '请选择有效的目标玩家' };
+
+    const pickedId: DareContractId =
+      dareId && DARE_CONTRACTS[dareId] ? dareId : this.state.availableDares[0] ?? 'heavy_burden';
+    const dare = DARE_CONTRACTS[pickedId];
+
+    player.gold -= cost;
+    if (player.roleId === 'thief') this.incrementQuest(player, 1);
+
+    this.addLog(
+      `${player.name} 豪掷 ${cost} 颗金元宝对 ${target.name} 下达【大冒险合约·${dare.name}】！${ZHANBO_LINES.goldDare}`,
+      'gold',
+      'ZHANBO',
+    );
+
+    if (this.state.config.enablePartyTruthDare) {
+      target.activePartyPrompt = `${dare.partyPrompt}`;
+    }
+
+    if (target.hasShield) {
+      target.hasShield = false;
+      this.addLog(`${target.name} 消耗护盾硬扛下了【${dare.name}】！`, 'info', 'SYSTEM');
+      return { ok: true };
+    }
+
+    switch (pickedId) {
+      case 'heavy_burden': {
+        target.position = Math.max(0, target.position - 2);
+        target.isCursedDice = true;
+        this.addLog(`${target.name} 接下【负重前行】：后退 2 格且下回合只能掷 0/1/2 异种骰！`, 'danger', 'SYSTEM');
+        break;
+      }
+      case 'open_hand': {
+        for (const c of target.hand) {
+          c.revealedUntilRound = this.state.round + 2;
+        }
+        this.applyDamage(target, 1, '大冒险·明牌裸奔', player);
+        this.addLog(`${target.name} 接下【明牌裸奔】：全部手牌向全场公开 2 轮且 HP -1！`, 'danger', 'SYSTEM');
+        break;
+      }
+      case 'duel_showdown': {
+        const pScore = Math.floor(this.rng() * 13) + 1;
+        const tScore = Math.floor(this.rng() * 13) + 1;
+        if (tScore > pScore) {
+          target.gold += 2;
+          this.addLog(`【背水单挑】${target.name}(${tScore}点) 反杀 ${player.name}(${pScore}点)！反赢 +2 金元宝！`, 'gold', 'ZHANBO');
+        } else {
+          target.position = Math.max(0, target.position - 3);
+          if (target.hand.length > 0) this.state.discard.push(target.hand.pop()!);
+          this.applyDamage(target, 1, '大冒险·背水单挑落败', player);
+          this.addLog(`【背水单挑】${player.name}(${pScore}点) 碾压 ${target.name}(${tScore}点)！目标退 3 格弃 1 牌 HP -1！`, 'danger', 'ZHANBO');
+        }
+        break;
+      }
+      case 'vow_of_silence': {
+        target.isTipsy = true;
+        target.isSilencedCards = true;
+        for (let i = 0; i < 2 && target.hand.length > 0; i++) {
+          this.state.discard.push(target.hand.pop()!);
+        }
+        this.addLog(`${target.name} 接下【沉默誓言】：弃 2 牌、微醺且下回合禁止出牌！`, 'danger', 'SYSTEM');
+        break;
+      }
+    }
+
+    this.checkVictory();
+    return { ok: true };
+  }
+
+  private startDefendInterrupt(
+    attacker: ServerPlayerState,
+    defender: ServerPlayerState,
+    sourceLabel: string,
+    damage: number,
+    hits: number,
+    retreatOnResolve?: number,
+  ): void {
+    // Pact Reflect check!
+    if (defender.hasPactReflect) {
+      defender.hasPactReflect = false;
+      this.applyDamage(attacker, 2, '契约反噬反弹', defender);
+      this.addLog(
+        `💥 ${defender.name} 触发【契约反噬】！免疫【${sourceLabel}】并反弹 ${attacker.name} 2 点血量！`,
+        'alarm',
+        'ZHANBO',
+      );
+      this.checkVictory();
+      return;
+    }
+
+    if (defender.hasShield) {
+      defender.hasShield = false;
+      this.addLog(`${defender.name} 的护盾完美挡住了来自 ${attacker.name} 的【${sourceLabel}】！`, 'info', 'SYSTEM');
+      return;
+    }
+
+    const partyQuestion = this.state.config.enablePartyTruthDare
+      ? PARTY_TRUTH_QUESTIONS[Math.floor(this.rng() * PARTY_TRUTH_QUESTIONS.length)]
+      : undefined;
+
+    this.state.phase = 'INTERRUPT_RESPONSE';
+    this.state.activeInterrupt = {
+      kind: 'DEFEND_CHOICE',
+      attackerId: attacker.id,
+      defenderId: defender.id,
+      sourceLabel,
+      damage,
+      remainingHits: hits,
+      deadlineMs: Date.now() + 18_000,
+      resumePhase: 'DAY_TURN_MAIN',
+      retreatOnResolve,
+      partyTruthQuestion: partyQuestion,
+    };
+    this.state.phaseDeadlineMs = this.state.activeInterrupt.deadlineMs;
+  }
+
+  private resolveDefendChoice(
+    player: ServerPlayerState,
+    choice: 'DISCARD_ALL' | 'TRUTH' | 'FAKE_TRUTH',
+  ): EngineActionResult {
+    const intr = this.state.activeInterrupt;
+    if (!intr || intr.kind !== 'DEFEND_CHOICE') {
+      return { ok: false, error: '当前没有防御二选一请求' };
+    }
+    if (intr.defenderId !== player.id) {
+      return { ok: false, error: '只有被攻击的玩家才能做出防御抉择' };
+    }
+
+    const attacker = this.state.players.find((p) => p.id === intr.attackerId);
+
+    if (choice === 'DISCARD_ALL') {
+      if (!canDiscardAllToDefend(player.hand.length)) {
+        return { ok: false, error: '手牌少于 2 张时无法选择“弃光手牌”，必须说出真心话！' };
+      }
+      const discardedCount = player.hand.length;
+      this.state.discard.push(...player.hand);
+      player.hand = [];
+      this.addLog(
+        `${player.name} 狠心弃光了全部 ${discardedCount} 张手牌，死守秘密并抵消了【${intr.sourceLabel}】！`,
+        'info',
+        'ZHANBO',
+      );
+    } else if (choice === 'FAKE_TRUTH') {
+      const deceiveIdx = player.hand.findIndex((c) => c.kind === 'stratagem_deceive');
+      if (deceiveIdx < 0) {
+        return { ok: false, error: '手牌中没有【瞒天过海】，无法伪造假真心话！' };
+      }
+      const [used] = player.hand.splice(deceiveIdx, 1);
+      this.state.discard.push(used);
+      player.gold += 2;
+      if (player.roleId === 'mage') this.incrementQuest(player, 1);
+
+      const fakeDisclosure = buildFakeTruthDisclosure({
+        roleId: player.roleId,
+        raceId: player.raceId,
+        gold: player.gold,
+        hand: player.hand,
+        round: this.state.round,
+        existingDisclosures: player.truthDisclosures,
+        allActiveRoleIds: this.state.players.map((p) => p.roleId),
+        rng: this.rng,
+      });
+      player.truthDisclosures.push(fakeDisclosure);
+      // Notice: log looks IDENTICAL to a real Truth disclosure so nobody knows they bluffed!
+      this.addLog(
+        `${player.name} 选择说出真心话（免伤 +2 金元宝）！${fakeDisclosure.summary}`,
+        'gold',
+        'ZHANBO',
+      );
+    } else {
+      player.gold += 2;
+      if (attacker?.raceId === 'fiend') {
+        attacker.gold += 1;
+      }
+      const { disclosure, revealedCardUids } = buildNextTruthDisclosure({
+        roleId: player.roleId,
+        raceId: player.raceId,
+        gold: player.gold,
+        hand: player.hand,
+        round: this.state.round,
+        existingDisclosures: player.truthDisclosures,
+        allActiveRoleIds: this.state.players.map((p) => p.roleId),
+        rng: this.rng,
+      });
+      player.truthDisclosures.push(disclosure);
+      for (const card of player.hand) {
+        if (revealedCardUids.includes(card.uid)) {
+          card.revealedUntilRound = this.state.round + 2;
+        }
+      }
+      this.addLog(
+        `${player.name} 选择说出真心话（免伤 +2 金元宝）！${disclosure.summary}`,
+        'gold',
+        'ZHANBO',
+      );
+    }
+
+    if (intr.retreatOnResolve) {
+      player.position = Math.max(0, player.position - intr.retreatOnResolve);
+    }
+
+    if (intr.remainingHits > 1 && player.isAlive) {
+      intr.remainingHits -= 1;
+      intr.deadlineMs = Date.now() + 18_000;
+      this.state.phaseDeadlineMs = intr.deadlineMs;
+      this.addLog(`暴击连击尚未结束！${player.name} 必须继续应对第 2 发攻击！`, 'danger', 'ZHANBO');
+      return { ok: true };
+    }
+
+    const resumePhase = intr.resumePhase;
+    this.state.activeInterrupt = null;
+    this.state.phase = resumePhase;
+    this.state.phaseDeadlineMs = Date.now() + this.state.config.turnTimeoutSec * 1000;
+    this.checkVictory();
+    return { ok: true };
+  }
+
+  private startWhyQteInterrupt(attacker: ServerPlayerState, target: ServerPlayerState): void {
+    const template = WHY_QTE_PROMPTS[Math.floor(this.rng() * WHY_QTE_PROMPTS.length)];
+    const rawOptions = shuffleArray(
+      [
+        { id: 'opt_trap', text: template.trapText, isTrap: true },
+        { id: 'opt_safe_1', text: template.safeOptions[0], isTrap: false },
+        { id: 'opt_safe_2', text: template.safeOptions[1], isTrap: false },
+      ],
+      this.rng,
+    );
+
+    const trapOpt = rawOptions.find((o) => o.isTrap)!;
+
+    this.state.phase = 'INTERRUPT_RESPONSE';
+    this.state.activeInterrupt = {
+      kind: 'WHY_QTE',
+      attackerId: attacker.id,
+      targetId: target.id,
+      prompt: template.prompt,
+      options: rawOptions.map((o) => ({ id: o.id, text: o.text })),
+      trapOptionId: trapOpt.id,
+      deadlineMs: Date.now() + 8_000,
+      resumePhase: 'DAY_TURN_MAIN',
+    };
+    this.state.phaseDeadlineMs = this.state.activeInterrupt.deadlineMs;
+    this.addLog(
+      `${attacker.name} 对 ${target.name} 打出【灵魂拷问】！千万别手滑点到“为什么”！`,
+      'alarm',
+      'ZHANBO',
+    );
+  }
+
+  private resolveWhyQte(player: ServerPlayerState, optionId: string): EngineActionResult {
+    const intr = this.state.activeInterrupt;
+    if (!intr || intr.kind !== 'WHY_QTE') return { ok: false, error: '当前没有灵魂拷问' };
+    if (intr.targetId !== player.id) return { ok: false, error: '不是你被拷问' };
+
+    const hitTrap = optionId === intr.trapOptionId;
+    const resumePhase = intr.resumePhase;
+    this.state.activeInterrupt = null;
+    this.state.phase = resumePhase;
+    this.state.phaseDeadlineMs = Date.now() + this.state.config.turnTimeoutSec * 1000;
+
+    if (hitTrap) {
+      this.triggerWhyAlarm(player, '手滑点中灵魂拷问里的“为什么”');
+    } else {
+      this.addLog(`${player.name} 冷静躲过了灵魂拷问陷阱，稳如老狗！`, 'info', 'SYSTEM');
+    }
+    this.checkVictory();
+    return { ok: true };
+  }
+
+  public handleChat(playerId: string, text: string): EngineActionResult {
+    const player = this.state.players.find((p) => p.id === playerId);
+    if (!player) return { ok: false, error: '仅房间内玩家可发言' };
+
+    const isEmojiOnly = /^[\p{Emoji}\s]+$/u.test(text);
+    if (
+      this.state.phase !== 'LOBBY' &&
+      this.state.phase !== 'GAME_OVER' &&
+      player.isAlive &&
+      player.roleId === 'kunlun_slave' &&
+      !isEmojiOnly
+    ) {
+      return { ok: false, error: '【昆仑奴哑巴铁律】对局中无法发送文字，只能发送表情符号！' };
+    }
+
+    const hitTaboo =
+      this.state.phase !== 'LOBBY' &&
+      this.state.phase !== 'GAME_OVER' &&
+      player.isAlive &&
+      detectTabooWhy(text);
+
+    this.state.chat.push({
+      id: `chat_${Date.now()}_${Math.floor(this.rng() * 10000)}`,
+      senderId: player.id,
+      senderName: player.name,
+      text,
+      timestamp: Date.now(),
+      triggeredAlarm: hitTaboo,
+    });
+    if (this.state.chat.length > 60) {
+      this.state.chat.splice(0, this.state.chat.length - 60);
+    }
+
+    if (hitTaboo) {
+      this.triggerWhyAlarm(player, `在聊天室脱口而出「${text}」`);
+      this.checkVictory();
+    }
+
+    return { ok: true };
+  }
+
+  public triggerWhyAlarm(offender: ServerPlayerState, reason: string): void {
+    this.state.alarmFlashUntilMs = Date.now() + 3500;
+    logOps('GAME:WHY_ALARM', {
+      room: this.state.roomCode,
+      round: this.state.round,
+      offender: offender.name,
+    });
+
+    if (offender.roleId === 'immortal_elder' && !offender.usedElderAlarmImmunity) {
+      offender.usedElderAlarmImmunity = true;
+      this.addLog(
+        `🚨 警报响起！${offender.name} ${reason}，但凭借【神仙长老】道心免疫了首次冰锐扣血！`,
+        'alarm',
+        'ZHANBO',
+      );
+    } else {
+      offender.isTipsy = true;
+      this.applyDamage(offender, 1, '触发“为什么”红警报罚冰锐');
+      this.addLog(
+        `🚨 ${ZHANBO_LINES.alarmWhy} ${offender.name} ${reason}，被迫灌下一瓶百加得冰锐（HP -1，下轮微醺）！`,
+        'alarm',
+        'ZHANBO',
+      );
+    }
+
+    for (const p of this.state.players) {
+      if (p.isAlive && p.roleId === 'demon_lord' && p.id !== offender.id) {
+        p.hp = Math.min(p.maxHp, p.hp + 1);
+        p.hand.push(...this.drawCards(1));
+        this.incrementQuest(p, 1);
+      }
+    }
+  }
+
+  private applyDamage(
+    target: ServerPlayerState,
+    amount: number,
+    source: string,
+    attacker?: ServerPlayerState,
+  ): void {
+    target.hp = Math.max(0, target.hp - amount);
+    if (target.hp === 0 && target.isAlive) {
+      // Demon-God Pact lethal immunity!
+      if (target.hasPactRevive) {
+        target.hasPactRevive = false;
+        target.hp = 2;
+        this.addLog(
+          `⛩️ ${target.name} 濒死之际触发【神鬼契约·上帝庇护】！免于阵亡并恢复至 2 点血量！`,
+          'night',
+          'ZHANBO',
+        );
+        return;
+      }
+
+      target.isAlive = false;
+      target.isGhost = true;
+      target.roleExposedPublicly = true;
+
+      // Assassin daytime kill rule: exposes assassin identity!
+      if (attacker && attacker.roleId === 'assassin' && this.state.timeOfDay === 'DAY') {
+        attacker.roleExposedPublicly = true;
+        this.addLog(
+          `⚠️ ${attacker.name} 违反【白天禁杀铁律】，其【杀手】身份已向全场曝光！`,
+          'alarm',
+          'ZHANBO',
+        );
+      }
+
+      this.addLog(
+        `💀 ${target.name}（真实身份：${ROLE_DEFINITIONS[target.roleId].name}）因「${source}」血量归零，化作场外幽灵！`,
+        'danger',
+        'ZHANBO',
+      );
+      for (const p of this.state.players) {
+        if (p.isAlive && p.roleId === 'demon_lord') {
+          p.hp = Math.min(p.maxHp, p.hp + 1);
+          this.incrementQuest(p, 1);
+        }
+      }
+    }
+  }
+
+  private incrementQuest(player: ServerPlayerState, delta: number): void {
+    const target = ROLE_DEFINITIONS[player.roleId].questTarget;
+    player.questProgress = Math.min(target, player.questProgress + delta);
+    if (!player.questCompleted && player.questProgress >= target) {
+      player.questCompleted = true;
+      player.hasSummitMark = true;
+      player.gold += 2;
+    }
+  }
+
+  private pickLeadingOpponent(excludePlayerId: string): ServerPlayerState | null {
+    const candidates = this.state.players
+      .filter((p) => p.isAlive && p.id !== excludePlayerId)
+      .sort((a, b) => b.position - a.position || b.gold - a.gold);
+    return candidates[0] ?? null;
+  }
+
+  private handleSandboxCommand(
+    player: ServerPlayerState,
+    cmd: 'ADD_GOLD' | 'FORCE_NIGHT' | 'OPEN_BRIBE_PACT' | 'TRIGGER_FINALE',
+    finaleId?: 'random' | 'showdown' | 'uno_bomb' | 'bacardi_guess',
+  ): EngineActionResult {
+    if (cmd === 'ADD_GOLD') {
+      player.gold += 5;
+      this.addLog(`🛠️ 沙盒测试：${player.name} 领取了 +5 颗测试金元宝！`, 'gold', 'SYSTEM');
+      return { ok: true };
+    }
+    if (cmd === 'FORCE_NIGHT') {
+      this.state.activeInterrupt = null;
+      this.state.finale = null;
+      this.state.timeOfDay = 'NIGHT';
+      this.state.phase = 'NIGHT_ACTION';
+      this.state.phaseDeadlineMs = Date.now() + this.state.config.nightTimeoutSec * 1000;
+      for (const p of this.state.players) p.nightSubmission = null;
+      this.addLog('🛠️ 沙盒测试：立刻切入【黑桃黑夜】体验夜间身份技能！', 'night', 'ZHANBO');
+      return { ok: true };
+    }
+    if (cmd === 'OPEN_BRIBE_PACT') {
+      this.state.activeInterrupt = null;
+      this.state.finale = null;
+      player.hasVisitedAltar = true;
+      this.openBribeAndPactWindow();
+      return { ok: true };
+    }
+    if (cmd === 'TRIGGER_FINALE') {
+      if (finaleId) this.state.config.preferredFinale = finaleId;
+      const ok = this.triggerChuangjieFinale(player.id, '🛠️ 沙盒模式一键触发创界山决胜');
+      return ok ? { ok: true } : { ok: false, error: '至少需要 2 名存活玩家才能开启终局' };
+    }
+    return { ok: false, error: '未知沙盒指令' };
+  }
+
+  public triggerChuangjieFinale(summitLeaderId: string | null, reason: string): boolean {
+    const alive = this.state.players.filter((p) => p.isAlive);
+    if (alive.length <= 1) return false;
+
+    // Pick 2..4 finalists: summit leader first, then non-pact leaders, then pact players if needed
+    const sorted = [...alive].sort((a, b) => {
+      if (a.id === summitLeaderId) return -1;
+      if (b.id === summitLeaderId) return 1;
+      if (a.hasPact !== b.hasPact) return a.hasPact ? 1 : -1;
+      return b.position - a.position || b.gold - a.gold;
+    });
+
+    const maxFinalists = Math.min(4, Math.max(2, Math.min(alive.length, Math.ceil(this.state.players.length / 2))));
+    const finalists = sorted.slice(0, maxFinalists);
+    const finalistSet = new Set(finalists.map((f) => f.id));
+    const ghosts = this.state.players.filter((p) => !finalistSet.has(p.id));
+
+    for (const g of ghosts) {
+      g.isGhost = true;
+    }
+
+    const session = createFinaleSession(
+      this.state.config.preferredFinale,
+      finalists,
+      ghosts,
+      summitLeaderId,
+      this.rng,
+    );
+    this.state.finale = session;
+    this.state.phase = 'FINALE_MINIGAME';
+    this.state.activeInterrupt = null;
+    this.state.phaseDeadlineMs = null;
+
+    const names = finalists.map((f) => f.name).join('、');
+    logOps('GAME:FINALE_START', {
+      room: this.state.roomCode,
+      round: this.state.round,
+      minigame: session.id,
+      finalists: finalists.length,
+      ghosts: ghosts.length,
+    });
+    this.addLog(
+      `🏔️ ${reason}！画风突变——【飞跃创界山】跨界终局开启！晋级决赛圈：${names}；其余 ${ghosts.length} 人化作场外捣乱幽灵！`,
+      'victory',
+      'ZHANBO',
+    );
+    return true;
+  }
+
+  private checkFinaleCompletion(now: number): boolean {
+    if (!this.state.finale) return false;
+    const comp = this.state.finale.getCompletion(now);
+    if (!comp?.done) return false;
+
+    this.state.phase = 'GAME_OVER';
+    this.state.winnerIds = comp.winnerIds;
+    this.state.winReason = comp.summary;
+    this.state.phaseDeadlineMs = null;
+    this.state.activeInterrupt = null;
+    const winnerNames = this.state.players
+      .filter((p) => comp.winnerIds.includes(p.id))
+      .map((p) => p.name)
+      .join(',');
+    logOps('GAME:OVER', {
+      room: this.state.roomCode,
+      round: this.state.round,
+      mode: this.state.finale.id,
+      winners: winnerNames || 'none',
+    });
+    this.addLog(`🏆 ${comp.summary}`, 'victory', 'ZHANBO');
+    return true;
+  }
+
+  private checkVictory(): boolean {
+    if (
+      this.state.phase === 'GAME_OVER' ||
+      this.state.phase === 'LOBBY' ||
+      this.state.phase === 'FINALE_MINIGAME'
+    ) {
+      return false;
+    }
+
+    const alive = this.state.players.filter((p) => p.isAlive);
+    if (alive.length <= 1) {
+      this.state.phase = 'GAME_OVER';
+      this.state.winnerIds = alive.map((p) => p.id);
+      this.state.winReason =
+        alive.length === 1
+          ? `${alive[0].name}（${ROLE_DEFINITIONS[alive[0].roleId].name}）笑到最后，成为全场唯一存活者夺冠！`
+          : '全员同归于尽，AI 展博上帝宣布本局大裂变无人生还！';
+      this.state.phaseDeadlineMs = null;
+      this.state.activeInterrupt = null;
+      logOps('GAME:OVER', {
+        room: this.state.roomCode,
+        round: this.state.round,
+        mode: 'survivor',
+        winners: alive.map((p) => p.name).join(',') || 'none',
+      });
+      this.addLog(`🏆 ${this.state.winReason}`, 'victory', 'ZHANBO');
+      return true;
+    }
+
+    const summitWinner = alive.find((p) => !p.hasPact && p.position >= SUMMIT_TILE_INDEX);
+    if (summitWinner) {
+      return this.triggerChuangjieFinale(
+        summitWinner.id,
+        `${summitWinner.name} 率先踏上第 42 格【创界山巅】`,
+      );
+    }
+
+    return false;
+  }
+
+  private finishByMaxRounds(): void {
+    const alive = this.state.players.filter((p) => p.isAlive);
+    if (alive.length >= 2) {
+      const top = [...alive].sort((a, b) => b.position - a.position)[0];
+      this.triggerChuangjieFinale(
+        top?.id ?? null,
+        `达到第 ${this.state.config.maxRounds} 轮上限，直接触发创界山最终大乱斗`,
+      );
+      return;
+    }
+
+    const champ = alive[0];
+    this.state.phase = 'GAME_OVER';
+    this.state.winnerIds = champ ? [champ.id] : [];
+    this.state.winReason = champ
+      ? `达到 ${this.state.config.maxRounds} 轮上限，${champ.name} 加冕创界山冠军！`
+      : '回合上限到达，本局平局。';
+    this.state.phaseDeadlineMs = null;
+    this.state.activeInterrupt = null;
+    this.addLog(`🏆 ${this.state.winReason}`, 'victory', 'ZHANBO');
+  }
+
+  private canRunBotStep(now: number): boolean {
+    const mode = this.state.config.botSpeed;
+    if (mode === 'paused') return false;
+    const interval = mode === 'slow' ? 2500 : mode === 'fast' ? 300 : 1200;
+    if (now - this.lastBotStepMs < interval) return false;
+    this.lastBotStepMs = now;
+    return true;
+  }
+
+  public tick(now: number = Date.now()): boolean {
+    if (this.state.phase === 'LOBBY' || this.state.phase === 'GAME_OVER') return false;
+
+    // 0. Finale Minigame tick
+    if (this.state.phase === 'FINALE_MINIGAME' && this.state.finale) {
+      if (this.state.config.botSpeed === 'paused') {
+        return this.checkFinaleCompletion(now);
+      }
+      const playersMap = new Map(this.state.players.map((p) => [p.id, p]));
+      const { changed, logs } = this.state.finale.tick(now, playersMap);
+      for (const l of logs) this.addLog(l, 'gold', 'ZHANBO');
+      const done = this.checkFinaleCompletion(now);
+      return changed || done;
+    }
+
+    // 1. Interrupts
+    if (this.state.phase === 'INTERRUPT_RESPONSE' && this.state.activeInterrupt) {
+      const intr = this.state.activeInterrupt;
+      if (intr.kind === 'DEFEND_CHOICE') {
+        const defender = this.state.players.find((p) => p.id === intr.defenderId);
+        if (defender && (defender.isBot || !defender.isConnected)) {
+          if (!this.canRunBotStep(now)) return false;
+          if (defender.hand.some((c) => c.kind === 'stratagem_deceive') && this.rng() < 0.7) {
+            this.resolveDefendChoice(defender, 'FAKE_TRUTH');
+          } else {
+            const preferTruth =
+              !canDiscardAllToDefend(defender.hand.length) ||
+              defender.truthDisclosures.length < 2 ||
+              defender.hand.length >= 4;
+            this.resolveDefendChoice(defender, preferTruth ? 'TRUTH' : 'DISCARD_ALL');
+          }
+          return true;
+        }
+        if (now >= intr.deadlineMs && defender) {
+          const attacker = this.state.players.find((p) => p.id === intr.attackerId);
+          this.applyDamage(defender, intr.damage, `${intr.sourceLabel}（响应超时）`, attacker);
+          const resumePhase = intr.resumePhase;
+          this.state.activeInterrupt = null;
+          this.state.phase = resumePhase;
+          this.state.phaseDeadlineMs = now + this.state.config.turnTimeoutSec * 1000;
+          this.addLog(`${defender.name} 犹豫超时，硬吃 ${intr.damage} 点伤害！`, 'danger', 'SYSTEM');
+          this.checkVictory();
+          return true;
+        }
+      } else if (intr.kind === 'WHY_QTE') {
+        const target = this.state.players.find((p) => p.id === intr.targetId);
+        if (target && (target.isBot || !target.isConnected)) {
+          if (!this.canRunBotStep(now)) return false;
+          const hitTrap = this.rng() < 0.25;
+          const picked = hitTrap
+            ? intr.trapOptionId
+            : intr.options.find((o) => o.id !== intr.trapOptionId)!.id;
+          this.resolveWhyQte(target, picked);
+          return true;
+        }
+        if (now >= intr.deadlineMs && target) {
+          this.resolveWhyQte(target, intr.trapOptionId);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 2. Bribe & Pact Window
+    if (this.state.phase === 'BRIBE_AND_PACT_WINDOW') {
+      let changed = false;
+      for (const p of this.state.players) {
+        if (!p.isAlive || p.hasSkippedWindow) continue;
+        if (p.isBot || !p.isConnected) {
+          if (!this.canRunBotStep(now)) return false;
+          if (!p.hasPact && (p.hp <= 2 || (p.hasVisitedAltar && this.rng() < 0.35))) {
+            this.handleOpenPactAltar(p);
+            if (p.pendingPactChoices && p.pendingPactChoices.length >= 2) {
+              this.handleSignPactPick(p, [p.pendingPactChoices[0], p.pendingPactChoices[1]]);
+              changed = true;
+              if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
+              continue;
+            }
+          }
+          if (p.gold >= 4 && this.rng() < 0.35) {
+            const demands: BribeDemand[] = ['CONTROL_MAZE', 'PEEK_NEXT_PHASE', 'RIG_DRAW'];
+            const d = demands[Math.floor(this.rng() * demands.length)];
+            this.handleBribeBid(p, Math.min(3, Math.floor(p.gold / 2)), d, this.pickLeadingOpponent(p.id)?.id);
+            changed = true;
+            if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
+            continue;
+          }
+          this.handleSkipWindow(p);
+          changed = true;
+          if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
+        }
+      }
+      if (this.state.phaseDeadlineMs && now >= this.state.phaseDeadlineMs) {
+        this.resolveBribeWindowAndStartNextRound();
+        return true;
+      }
+      return changed;
+    }
+
+    // 3. Night phase
+    if (this.state.phase === 'NIGHT_ACTION') {
+      let changed = false;
+      for (const p of this.state.players) {
+        if (!p.isAlive || p.nightSubmission) continue;
+        if (p.isBot || !p.isConnected) {
+          const target = this.pickLeadingOpponent(p.id);
+          let actionType: 'PRIMARY' | 'SECONDARY' = 'PRIMARY';
+          let pickedTarget = target?.id;
+          if (p.roleId === 'immortal_elder') {
+            const knownVillain = Object.entries(p.inspectedRoles).find(
+              ([id, r]) =>
+                (r === 'assassin' || r === 'demon_lord') &&
+                this.state.players.some((pl) => pl.id === id && pl.isAlive),
+            );
+            if (knownVillain) {
+              actionType = 'SECONDARY';
+              pickedTarget = knownVillain[0];
+            }
+          }
+          this.submitNightSkill(p, actionType, pickedTarget);
+          changed = true;
+          if (this.state.phase !== 'NIGHT_ACTION') return true;
+        }
+      }
+      if (this.state.phaseDeadlineMs && now >= this.state.phaseDeadlineMs) {
+        for (const p of this.state.players) {
+          if (p.isAlive && !p.nightSubmission) {
+            p.nightSubmission = { skillAction: 'SKIP' };
+          }
+        }
+        this.resolveNightPhase();
+        return true;
+      }
+      return changed;
+    }
+
+    // 4. Day phase
+    if (this.state.phase === 'DAY_TURN_MAIN') {
+      const active = this.state.players[this.state.activePlayerIndex];
+      if (!active || !active.isAlive) {
+        this.advanceDayTurn();
+        return true;
+      }
+
+      if (active.isBot || !active.isConnected) {
+        if (!this.canRunBotStep(now)) return false;
+        return this.executeBotDayStep(active);
+      }
+
+      if (this.state.phaseDeadlineMs && now >= this.state.phaseDeadlineMs) {
+        if (!active.dayHasActedPrimary) {
+          if (active.isRooted) {
+            this.handleDayDraw(active);
+          } else {
+            this.handleDayRollD20(active);
+          }
+          if (this.state.phase !== 'DAY_TURN_MAIN') return true;
+        }
+        this.advanceDayTurn();
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private executeBotDayStep(bot: ServerPlayerState): boolean {
+    const rival = this.pickLeadingOpponent(bot.id);
+
+    // 1. Fire Kunlun Cash Power if charged!
+    if (bot.roleId === 'kunlun_slave' && bot.kunlunEnergy >= 3) {
+      this.handleKunlunCashPower(bot, rival && rival.position > bot.position + 5 ? 'KNOCK_LEADER' : 'BOOST_SELF');
+      return true;
+    }
+
+    // 2. Fire Pact Hidden Attack if holding one!
+    if (bot.hiddenAttacks.length > 0 && this.rng() < 0.45) {
+      const atk = bot.hiddenAttacks[0];
+      const def = HIDDEN_ATTACK_POOL[atk];
+      if (!def.requiresTarget || rival) {
+        this.handlePlayHiddenAttack(bot, atk, rival?.id);
+        return true;
+      }
+    }
+
+    // 3. Trigger Gold Dare if affordable
+    const dareCost = bot.roleId === 'thief' ? 4 : 5;
+    if (bot.gold >= dareCost && rival && this.rng() < 0.7) {
+      const dareId = this.state.availableDares[Math.floor(this.rng() * this.state.availableDares.length)];
+      this.handleTriggerGoldDare(bot, rival.id, dareId);
+      return true;
+    }
+
+    // 4. Primary action
+    if (!bot.dayHasActedPrimary) {
+      if (bot.isRooted || (bot.hand.length <= 1 && this.rng() < 0.5)) {
+        this.handleDayDraw(bot);
+      } else {
+        this.handleDayRollD20(bot);
+      }
+      return true;
+    }
+
+    // 5. Play 1 useful card
+    if (!bot.isSilencedCards && bot.cardsPlayedThisTurn < 1 && bot.hand.length > 0 && this.rng() < 0.65) {
+      const playable = bot.hand.find((c) => !c.requiresTarget || rival !== null);
+      if (playable) {
+        this.handlePlayCard(bot, playable.uid, rival?.id);
+        return true;
+      }
+    }
+
+    this.advanceDayTurn();
+    return true;
+  }
+}

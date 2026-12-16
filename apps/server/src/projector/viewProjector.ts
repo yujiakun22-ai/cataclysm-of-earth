@@ -1,0 +1,196 @@
+import {
+  canDiscardAllToDefend,
+  ROLE_DEFINITIONS,
+  type ActiveInterruptView,
+  type ClientGameView,
+  type PlayerPrivateView,
+  type PlayerPublicView,
+} from '@cataclysm/shared';
+import type { ServerPlayerState, ServerRoomState } from '../engine/types.js';
+
+function projectPlayerPublic(
+  player: ServerPlayerState,
+  room: ServerRoomState,
+): PlayerPublicView {
+  const revealedCards = player.hand.filter(
+    (c) => c.revealedUntilRound !== undefined && c.revealedUntilRound >= room.round,
+  );
+  const showRole = room.phase === 'GAME_OVER' || player.roleExposedPublicly;
+
+  return {
+    id: player.id,
+    name: player.name,
+    avatarSeed: player.avatarSeed,
+    isHost: player.isHost,
+    isBot: player.isBot,
+    isConnected: player.isConnected,
+    isReady: player.isReady,
+    isAlive: player.isAlive,
+    isGhost: player.isGhost,
+    hp: player.hp,
+    maxHp: player.maxHp,
+    gold: player.gold,
+    position: player.position,
+    handCount: player.hand.length,
+    revealedCards,
+    // Strip `isFake` from public truth disclosures so【瞒天过海】cannot be spotted via DevTools!
+    truthDisclosures: player.truthDisclosures.map((d) => ({
+      id: d.id,
+      tier: d.tier,
+      round: d.round,
+      summary: d.summary,
+    })),
+    isTipsy: player.isTipsy,
+    isCursedDice: player.isCursedDice,
+    isRooted: player.isRooted,
+    isSilencedCards: player.isSilencedCards,
+    hasShield: player.hasShield,
+    hasPactReflect: player.hasPactReflect,
+    hasPactRevive: player.hasPactRevive,
+    hasSummitMark: player.hasSummitMark,
+    hasPact: player.hasPact,
+    hiddenAttackCount: player.hiddenAttacks.length,
+    hasSubmittedNight: player.nightSubmission !== null,
+    hasSkippedWindow: player.hasSkippedWindow,
+    revealedRoleId: showRole ? player.roleId : undefined,
+    colorHex: player.colorHex,
+  };
+}
+
+function projectInterrupt(
+  room: ServerRoomState,
+  viewerPlayerId: string | null,
+): ActiveInterruptView | null {
+  const intr = room.activeInterrupt;
+  if (!intr) return null;
+
+  if (intr.kind === 'DEFEND_CHOICE') {
+    const attacker = room.players.find((p) => p.id === intr.attackerId);
+    const defender = room.players.find((p) => p.id === intr.defenderId);
+    const isDefenderViewer = viewerPlayerId === intr.defenderId;
+    const defenderHasDeceive =
+      isDefenderViewer && Boolean(defender?.hand.some((c) => c.kind === 'stratagem_deceive'));
+
+    return {
+      kind: 'DEFEND_CHOICE',
+      attackerId: intr.attackerId,
+      attackerName: attacker?.name ?? '神秘玩家',
+      defenderId: intr.defenderId,
+      defenderName: defender?.name ?? '玩家',
+      sourceLabel: intr.sourceLabel,
+      damage: intr.damage,
+      remainingHits: intr.remainingHits,
+      canDiscardAll: canDiscardAllToDefend(defender?.hand.length ?? 0),
+      canFakeTruth: defenderHasDeceive,
+      partyTruthQuestion: intr.partyTruthQuestion,
+      deadlineMs: intr.deadlineMs,
+    };
+  }
+
+  // WHY_QTE: NEVER leak trapOptionId to the client!
+  const attacker = room.players.find((p) => p.id === intr.attackerId);
+  const target = room.players.find((p) => p.id === intr.targetId);
+  return {
+    kind: 'WHY_QTE',
+    attackerId: intr.attackerId,
+    attackerName: attacker?.name ?? '神秘玩家',
+    targetId: intr.targetId,
+    targetName: target?.name ?? '玩家',
+    prompt: intr.prompt,
+    options: intr.options.map((o) => ({ id: o.id, text: o.text })),
+    deadlineMs: intr.deadlineMs,
+  };
+}
+
+/**
+ * Anti-cheat View Projector: generates a sanitized, per-connection ClientGameView.
+ * Guarantees no hidden role, deck order, other player's hand, hidden attacks,
+ * secret bribe bids, peeked next phase, fake truth flag, or QTE answer leaks over the wire.
+ */
+export function projectRoomForViewer(
+  room: ServerRoomState,
+  viewerPlayerId: string | null,
+  isSpectator: boolean,
+): ClientGameView {
+  const activePlayer =
+    room.phase === 'DAY_TURN_MAIN' && room.players[room.activePlayerIndex]
+      ? room.players[room.activePlayerIndex]
+      : null;
+
+  const selfPlayer =
+    !isSpectator && viewerPlayerId
+      ? room.players.find((p) => p.id === viewerPlayerId) ?? null
+      : null;
+
+  let me: PlayerPrivateView | null = null;
+  if (selfPlayer) {
+    const roleDef = ROLE_DEFINITIONS[selfPlayer.roleId];
+    const myBribe = room.bribeBids[selfPlayer.id] ?? null;
+    const canSignPact =
+      room.phase === 'BRIBE_AND_PACT_WINDOW' &&
+      selfPlayer.isAlive &&
+      !selfPlayer.hasPact &&
+      (selfPlayer.hasVisitedAltar || selfPlayer.hp <= 3 || room.round >= 3);
+
+    me = {
+      playerId: selfPlayer.id,
+      roleId: selfPlayer.roleId,
+      raceId: selfPlayer.raceId,
+      hand: selfPlayer.hand,
+      hiddenAttacks: [...selfPlayer.hiddenAttacks],
+      pendingPactChoices: selfPlayer.pendingPactChoices ? [...selfPlayer.pendingPactChoices] : null,
+      kunlunEnergy: selfPlayer.kunlunEnergy,
+      questProgress: selfPlayer.questProgress,
+      questTarget: roleDef.questTarget,
+      questCompleted: selfPlayer.questCompleted,
+      inspectedRoles: { ...selfPlayer.inspectedRoles },
+      peekedNextTimeOfDay: selfPlayer.peekedNextTimeOfDay,
+      myCurrentBribe: myBribe ? { ...myBribe } : null,
+      isMutedByRole:
+        room.phase !== 'LOBBY' &&
+        room.phase !== 'GAME_OVER' &&
+        selfPlayer.isAlive &&
+        selfPlayer.roleId === 'kunlun_slave',
+      canPlayDayAction:
+        room.phase === 'DAY_TURN_MAIN' &&
+        activePlayer?.id === selfPlayer.id &&
+        selfPlayer.isAlive,
+      dayHasActedPrimary: selfPlayer.dayHasActedPrimary,
+      canActNight:
+        room.phase === 'NIGHT_ACTION' &&
+        selfPlayer.isAlive &&
+        selfPlayer.nightSubmission === null,
+      canSignPact,
+      hasDeceiveCard: selfPlayer.hand.some((c) => c.kind === 'stratagem_deceive'),
+      activePartyPrompt: selfPlayer.activePartyPrompt,
+    };
+  }
+
+  return {
+    roomCode: room.roomCode,
+    phase: room.phase,
+    round: room.round,
+    maxRounds: room.config.maxRounds,
+    timeOfDay: room.timeOfDay,
+    turnDirection: room.turnDirection,
+    activePlayerId: activePlayer?.id ?? null,
+    phaseDeadlineMs: room.phaseDeadlineMs,
+    config: { ...room.config },
+    players: room.players.map((p) => projectPlayerPublic(p, room)),
+    me,
+    isSpectator,
+    tiles: { ...room.tiles },
+    deckCount: room.deck.length,
+    discardCount: room.discard.length,
+    activeInterrupt: projectInterrupt(room, isSpectator ? null : viewerPlayerId),
+    alarmFlashUntilMs: room.alarmFlashUntilMs,
+    lastDiceRoll: room.lastDiceRoll,
+    lastZhanboLine: room.lastZhanboLine,
+    availableDares: [...room.availableDares],
+    finale: room.finale ? room.finale.projectView(viewerPlayerId, isSpectator) : null,
+    winnerIds: [...room.winnerIds],
+    winReason: room.winReason,
+    logs: room.logs.slice(-45),
+    chat: room.chat.slice(-45),
+  };
+}
