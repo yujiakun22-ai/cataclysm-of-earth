@@ -77,6 +77,13 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
                 </p>
               </div>
 
+              <div className="rounded-2xl border border-teal-300/25 bg-teal-950/40 p-4">
+                <h3 className="font-black text-teal-200">身份指认 · 点对手头像查看情报</h3>
+                <p className="mt-1">所有职业开局 5 血。对手只显示健康、受伤、重伤或濒死。每个白天自己的回合可花 2 元宝指认一次，不占出牌次数。已查明或公开身份不能再指认。</p>
+                <p className="mt-1">猜对后仅你得知身份，并获得一枚碎片。两枚合成登顶印记，与职业任务印记不叠加。猜错则公开你下一层真实情报，无法伪造。</p>
+                <p className="mt-1">印记只在晋级后生效。梭哈增加 10 筹码，换牌上限变为 2 次。UNO 起手 4 张，盲猜可偷看 2 次。</p>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-2xl border border-cyan-500/30 bg-black/35 p-3.5">
                   <div className="text-sm font-black text-cyan-300">第 1 步 · 白天行动</div>

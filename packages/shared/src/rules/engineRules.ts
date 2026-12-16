@@ -173,18 +173,17 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
 export function buildFakeTruthDisclosure(ctx: TruthContext): TruthDisclosure {
   const rng = ctx.rng ?? Math.random;
   const count = ctx.existingDisclosures.length;
-  const id = `truth_fake_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
+  const id = `truth_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
 
   const otherRaces = (Object.keys(RACE_DEFINITIONS) as RaceId[]).filter((r) => r !== ctx.raceId);
   const fakeRace = RACE_DEFINITIONS[otherRaces[Math.floor(rng() * otherRaces.length)]].name;
-  const fakeGold = Math.max(0, ctx.gold + (rng() < 0.5 ? 2 : -1));
 
   if (count === 0) {
     return {
       id,
       tier: 1,
       round: ctx.round,
-      summary: `【真心话①】种族为「${fakeRace}」，当前精确持有 ${fakeGold} 个金元宝`,
+      summary: `【真心话①】种族为「${fakeRace}」，当前精确持有 ${ctx.gold} 个金元宝`,
       isFake: true,
     };
   }

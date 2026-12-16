@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import {
+  ACCUSATION_COST,
+  FRAGMENTS_PER_MARK,
   ALL_DARE_IDS,
   ALL_HIDDEN_ATTACK_IDS,
   BOARD_TILES,
@@ -159,6 +161,9 @@ export class GameRoomEngine {
       peekedNextTimeOfDay: null,
       hasRiggedDraw: false,
       hasVisitedAltar: false,
+      markFragments: 0,
+      accusedThisTurn: false,
+      nightArmorReady: false,
       questProgress: 0,
       questCompleted: false,
       isTipsy: false,
@@ -191,9 +196,6 @@ export class GameRoomEngine {
       text,
       tone,
     });
-    if (this.state.logs.length > 90) {
-      this.state.logs.splice(0, this.state.logs.length - 90);
-    }
     if (speaker === 'ZHANBO') {
       this.state.lastZhanboLine = text;
     }
@@ -358,8 +360,11 @@ export class GameRoomEngine {
     }
     rolePool = shuffleArray(rolePool, this.rng);
 
+    this.state.logs = [];
+    this.state.chat = [];
     this.state.deck = createStarterDeck(this.rng);
     this.state.discard = [];
+    this.state.lastDiceRoll = null;
     this.state.round = 0;
     this.state.consecutiveDays = 0;
     this.state.consecutiveNights = 0;
@@ -403,6 +408,9 @@ export class GameRoomEngine {
       p.peekedNextTimeOfDay = null;
       p.hasRiggedDraw = false;
       p.hasVisitedAltar = false;
+      p.markFragments = 0;
+      p.accusedThisTurn = false;
+      p.nightArmorReady = roleId === 'demon_lord';
       p.questProgress = 0;
       p.questCompleted = false;
       p.isTipsy = false;
@@ -442,6 +450,8 @@ export class GameRoomEngine {
   public restartToLobby(requesterId: string): EngineActionResult {
     const host = this.state.players.find((p) => p.id === requesterId);
     if (!host?.isHost) return { ok: false, error: '仅房主可重开房间' };
+    this.state.logs = [];
+    this.state.chat = [];
     this.state.phase = 'LOBBY';
     this.state.round = 0;
     this.state.activeInterrupt = null;
@@ -625,6 +635,7 @@ export class GameRoomEngine {
     this.state.phase = 'DAY_TURN_MAIN';
     this.state.phaseDeadlineMs = Date.now() + this.state.config.turnTimeoutSec * 1000;
     p.dayHasActedPrimary = false;
+    p.accusedThisTurn = false;
     p.cardsPlayedThisTurn = 0;
     p.activePartyPrompt = null;
 
@@ -741,6 +752,8 @@ export class GameRoomEngine {
       if (!player.isAlive) return { ok: false, error: '你已化作场外幽灵' };
 
       switch (action.type) {
+        case 'ACCUSE_ROLE':
+          return this.accuseRole(player, action.targetPlayerId, action.roleId);
         case 'DAY_ROLL_D20':
           return this.handleDayRollD20(player);
         case 'DAY_DRAW_AND_PASS':
@@ -909,9 +922,11 @@ export class GameRoomEngine {
               target.hasShield = false;
               dawnSummary.push(`黑夜刀光一闪，${target.name} 的法力护盾挡下了致命暗杀！`);
             } else {
-              this.applyDamage(target, 2, '黑夜杀手暗杀');
+              const damage = target.nightArmorReady ? 1 : 2;
+              target.nightArmorReady = false;
+              this.applyDamage(target, damage, '黑夜杀手暗杀');
               this.incrementQuest(actor, 1);
-              dawnSummary.push(`昨夜寒光乍现，${target.name} 在睡梦中惨遭暗袭（HP -2）！`);
+              dawnSummary.push(`昨夜寒光乍现，${target.name} 在睡梦中惨遭暗袭！`);
             }
           }
           break;
@@ -1645,6 +1660,51 @@ export class GameRoomEngine {
     return { ok: true };
   }
 
+  private discloseTruth(player: ServerPlayerState) {
+    const { disclosure, revealedCardUids } = buildNextTruthDisclosure({
+      roleId: player.roleId,
+      raceId: player.raceId,
+      gold: player.gold,
+      hand: player.hand,
+      round: this.state.round,
+      existingDisclosures: player.truthDisclosures,
+      allActiveRoleIds: this.state.players.map((p) => p.roleId),
+      rng: this.rng,
+    });
+    player.truthDisclosures.push(disclosure);
+    for (const card of player.hand) {
+      if (revealedCardUids.includes(card.uid)) {
+        card.revealedUntilRound = this.state.round + 2;
+      }
+    }
+    return disclosure;
+  }
+
+  private accuseRole(player: ServerPlayerState, targetId: string, role: RoleId): EngineActionResult {
+    if (player.accusedThisTurn) return { ok: false, error: '本回合已经指认过了' };
+    if (player.gold < ACCUSATION_COST) return { ok: false, error: '指认需要 2 元宝' };
+    const target = this.state.players.find((p) => p.id === targetId && p.isAlive && p !== player);
+    if (!target || target.roleExposedPublicly || player.inspectedRoles[targetId]) {
+      return { ok: false, error: '只能指认尚未确认身份的存活对手' };
+    }
+    if (!this.state.players.some((p) => p.roleId === role)) {
+      return { ok: false, error: '本局未启用该职业' };
+    }
+
+    player.gold -= ACCUSATION_COST;
+    player.accusedThisTurn = true;
+    if (target.roleId === role) {
+      player.inspectedRoles[target.id] = role;
+      player.markFragments = Math.min(FRAGMENTS_PER_MARK, player.markFragments + 1);
+      if (player.markFragments === FRAGMENTS_PER_MARK) player.hasSummitMark = true;
+      this.addLog(`${player.name} 成功指认了 ${target.name}，身份仅指认者可见。`, 'gold');
+    } else {
+      const truth = this.discloseTruth(player);
+      this.addLog(`${player.name} 指认失误，公开自己的情报！${truth.summary}`, 'danger');
+    }
+    return { ok: true };
+  }
+
   private startDefendInterrupt(
     attacker: ServerPlayerState,
     defender: ServerPlayerState,
@@ -1750,22 +1810,7 @@ export class GameRoomEngine {
       if (attacker?.raceId === 'fiend') {
         attacker.gold += 1;
       }
-      const { disclosure, revealedCardUids } = buildNextTruthDisclosure({
-        roleId: player.roleId,
-        raceId: player.raceId,
-        gold: player.gold,
-        hand: player.hand,
-        round: this.state.round,
-        existingDisclosures: player.truthDisclosures,
-        allActiveRoleIds: this.state.players.map((p) => p.roleId),
-        rng: this.rng,
-      });
-      player.truthDisclosures.push(disclosure);
-      for (const card of player.hand) {
-        if (revealedCardUids.includes(card.uid)) {
-          card.revealedUntilRound = this.state.round + 2;
-        }
-      }
+      const disclosure = this.discloseTruth(player);
       this.addLog(
         `${player.name} 选择说出真心话（免伤 +2 金元宝）！${disclosure.summary}`,
         'gold',
@@ -1874,9 +1919,6 @@ export class GameRoomEngine {
       timestamp: Date.now(),
       triggeredAlarm: hitTaboo,
     });
-    if (this.state.chat.length > 60) {
-      this.state.chat.splice(0, this.state.chat.length - 60);
-    }
 
     if (hitTaboo) {
       this.triggerWhyAlarm(player, `在聊天室脱口而出「${text}」`);

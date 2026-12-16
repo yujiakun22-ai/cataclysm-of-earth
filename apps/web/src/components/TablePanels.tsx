@@ -1,0 +1,270 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { BookOpen, Check, ChevronRight, Coins, Crown, Eye, Heart, History, Menu, MessageCircle, ScrollText, Send, X } from 'lucide-react';
+import {
+  ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS,
+  type ClientGameView, type PlayerPublicView, type RoleId,
+} from '@cataclysm/shared';
+import { useGameStore } from '../stores/gameStore';
+import { TABLE_THEMES, type TableTheme } from '../canvas/themes';
+
+type ViewProps = { view: ClientGameView };
+
+function Drawer({ title, close, children, left }: {
+  title: string; close: () => void; children: ReactNode; left?: boolean;
+}) {
+  const dismiss = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    dismiss.current?.focus();
+    return () => { if (previous instanceof HTMLElement) previous.focus(); };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-[35] bg-black/40" onMouseDown={(e) => {
+      if (e.target === e.currentTarget) close();
+    }} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+      <section role="dialog" aria-label={title} aria-modal="true"
+        className={`wood-panel absolute inset-y-0 w-[380px] max-w-full overflow-y-auto p-5 text-sm text-stone-200 shadow-2xl ${left ? 'left-0' : 'right-0'}`}>
+        <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+          <h2 className="font-black text-amber-200">{title}</h2>
+          <button ref={dismiss} aria-label="关闭" className="p-1" onClick={close}><X size={18}/></button>
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function status(p: PlayerPublicView) {
+  return [
+    !p.isConnected && '离线', !p.isAlive && '幽灵', p.hasShield && '护盾', p.hasPact && '契约',
+    p.hasPactReflect && '反噬', p.isTipsy && '微醺', p.isRooted && '定身', p.isCursedDice && '异种骰',
+    p.isSilencedCards && '禁牌', p.hasSummitMark && '印记',
+  ].filter(Boolean).join(' · ');
+}
+
+function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: () => void }) {
+  const { playerNotes, setPlayerNote, sendAction, showToast } = useGameStore();
+  const [guess, setGuess] = useState<RoleId | ''>('');
+  const [pending, setPending] = useState(false);
+  const me = view.me;
+  const self = view.players.find((v) => v.id === me?.playerId);
+  const known = p.revealedRoleId ?? me?.inspectedRoles[p.id];
+  const blocked = !me?.canPlayDayAction ? '仅限自己的白天回合' : me.accusedThisTurn
+    ? '本回合已指认' : (self?.gold ?? 0) < ACCUSATION_COST ? '元宝不足' : '';
+  const submit = async () => {
+    if (!guess || pending || blocked) return;
+    setPending(true);
+    const ok = await sendAction({ type: 'ACCUSE_ROLE', targetPlayerId: p.id, roleId: guess });
+    setPending(false);
+    if (ok) {
+      const after = useGameStore.getState().view?.me;
+      showToast(after?.inspectedRoles[p.id] === guess
+        ? `指认正确 · ${p.name} 是${ROLE_DEFINITIONS[guess].name}，印记碎片 ${after.markFragments}/${FRAGMENTS_PER_MARK}`
+        : '指认失误，已公开你的一条真实情报');
+      close();
+    }
+  };
+  return (
+    <Drawer left title={`${p.name} · 情报档案`} close={close}>
+      <div className="space-y-4 text-xs leading-relaxed">
+        <p>第 {p.position + 1} 格　{p.health}　{p.gold} 元宝　{p.handCount} 手牌　{p.hiddenAttackCount} 暗牌</p>
+        {status(p) && <p className="text-sky-200">{status(p)}</p>}
+        {known && <strong className="block text-teal-300">{p.revealedRoleId ? '公开身份' : '仅你确认'} · {ROLE_DEFINITIONS[known].name}</strong>}
+        <div>
+          <h3 className="mb-2 text-amber-300">公开情报</h3>
+          {!p.truthDisclosures.length && !p.revealedCards.length && '暂无公开线索'}
+          {p.truthDisclosures.map((d) => <p className="mb-2" key={d.id}>第 {d.round} 轮 {d.summary}</p>)}
+          {p.revealedCards.length > 0 && <p>明牌 · {p.revealedCards.map(c => c.name).join('、')}</p>}
+        </div>
+        <label className="block text-amber-300">私人推理笔记
+          <textarea className="mt-2 block w-full rounded-lg border border-white/15 bg-black/30 p-3 text-stone-100"
+            rows={3} maxLength={240} placeholder="记下可疑行为，仅本机可见" value={playerNotes[p.id] ?? ''}
+            onChange={e => setPlayerNote(p.id, e.target.value)} />
+        </label>
+        {me && self?.isAlive && p.id !== me.playerId && p.isAlive && !known && (
+          <div className="space-y-3 rounded-xl border border-amber-300/20 bg-black/20 p-4">
+            <div className="flex justify-between font-bold text-amber-200">
+              <span>身份指认</span><span>{self.hasSummitMark ? '已获登顶印记' : `碎片 ${me.markFragments}/${FRAGMENTS_PER_MARK}`}</span>
+            </div>
+            <p>猜对后仅你确认身份，集齐两枚碎片获得登顶印记，印记不叠加。猜错会公开你的下一条真实情报。</p>
+            <div className="grid grid-cols-2 gap-2">
+              {me.availableRoles.map(id => <button key={id} aria-pressed={guess === id}
+                className="rounded-lg border border-white/15 p-2 hover:bg-white/10 aria-pressed:bg-amber-200 aria-pressed:text-stone-900"
+                onClick={() => setGuess(id)}>{ROLE_DEFINITIONS[id].name}</button>)}
+            </div>
+            <button className="w-full rounded-lg bg-amber-300 p-2.5 font-bold text-stone-950 disabled:opacity-50"
+              disabled={pending || !guess || !!blocked} onClick={submit}>
+              {blocked || `花 ${ACCUSATION_COST} 元宝确认指认`}
+            </button>
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}
+
+export function Roster({ view, pick, prompt }: ViewProps & {
+  pick: (p: PlayerPublicView) => void; prompt: string | null;
+}) {
+  const [opened, setOpened] = useState('');
+  const detail = view.players.find(p => p.id === opened);
+  const me = view.me;
+  return (
+    <aside className="roster flex min-w-0 gap-2 overflow-auto lg:flex-col">
+      <div className="hidden items-center justify-between px-1 py-1 text-xs font-bold text-amber-100 lg:flex">
+        <span>在座玩家 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
+        <Eye size={14}/>
+      </div>
+      {prompt && <div className="rounded-xl bg-rose-950 p-2 text-xs text-rose-100">{prompt} · 选择对手</div>}
+      {view.players.map(p => {
+        const mine = me?.playerId === p.id;
+        const active = p.id === view.activePlayerId;
+        const eligible = !!prompt && !mine && p.isAlive;
+        return (
+          <button key={p.id} title={eligible ? '选择目标' : '查看情报、推理笔记与身份指认'}
+            disabled={!!prompt && !eligible}
+            className={`seat flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs ${eligible ? 'border-rose-400 bg-rose-950/60' : active ? 'border-amber-300 bg-amber-500/15' : 'border-white/10 bg-white/[.04]'} ${p.isAlive ? '' : 'opacity-60'}`}
+            onClick={() => eligible ? pick(p) : setOpened(p.id)}>
+            <span className="avatar relative shrink-0" style={{ backgroundColor: p.colorHex }}>
+              {p.name.replace(/^AI·/, '').slice(0, 1)}
+              {p.isHost && <Crown className="absolute -top-2 -left-1 fill-amber-400 text-amber-200" size={13}/>}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-bold text-stone-100">{p.name}{mine ? ' · 我' : p.isBot && !p.name.startsWith('AI') ? ' · AI' : ''}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-stone-300">
+                <span className="inline-flex items-center gap-1 text-rose-300"><Heart size={11} fill="currentColor"/>{mine ? `${p.hp}/${p.maxHp}` : p.health}</span>
+                <span>{p.position + 1} 格</span>
+                {mine && <span className="inline-flex items-center gap-1 text-amber-200"><Coins size={11}/>{p.gold}</span>}
+              </span>
+              {status(p) && <span className="block text-[10px] text-sky-200">{status(p)}</span>}
+            </span>
+            <ChevronRight size={13} className="shrink-0 text-stone-400"/>
+          </button>
+        );
+      })}
+      <span className="hidden px-1 text-[11px] text-stone-400 lg:block">点头像查看情报或指认身份</span>
+      {detail && <Dossier key={detail.id} view={view} p={detail} close={() => setOpened('')}/>}
+    </aside>
+  );
+}
+
+type HistoryData = Pick<ClientGameView, 'logs' | 'chat'>;
+
+function Archive({ view, close, initial }: ViewProps & { close: () => void; initial: keyof HistoryData }) {
+  const socket = useGameStore(s => s.socket);
+  const [tab, setTab] = useState(initial);
+  const [history, setHistory] = useState<HistoryData | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    socket?.timeout(5000).emit('room:history', {}, (err: Error | null, data: HistoryData | null) => {
+      if (!active) return;
+      if (err || !data) setError(true);
+      else setHistory(data);
+    });
+    return () => { active = false; };
+  }, [socket]);
+  const entries = new Map([...(history?.[tab] ?? []), ...view[tab]].map(item => [item.id, item]));
+  return (
+    <Drawer title="本局历史" close={close}>
+      <div className="mb-3 flex gap-3">
+        {(['logs', 'chat'] as const).map(t => <button key={t} className="rounded-lg px-3 py-1 aria-pressed:bg-amber-300/20 aria-pressed:text-amber-200"
+          aria-pressed={tab === t} onClick={() => setTab(t)}>{t === 'logs' ? '展博战报' : '客厅聊天'}</button>)}
+      </div>
+      {error && <p>历史加载失败，暂时仅显示最近记录。</p>}
+      {[...entries.values()].reverse().map(item => <p key={item.id} className="border-b border-white/10 py-3 text-xs leading-relaxed wrap-anywhere">
+        <b className="text-amber-200">{'round' in item ? `第 ${item.round} 轮` : item.senderName}　</b>{item.text}
+      </p>)}
+    </Drawer>
+  );
+}
+
+export function Feed({ view }: ViewProps) {
+  const [tab, setTab] = useState<keyof HistoryData | null>(null);
+  const [text, setText] = useState('');
+  const sendChat = useGameStore(s => s.sendChat);
+  const chat = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
+  }, [view.chat.at(-1)?.id]);
+  return (
+    <aside className="wood-panel feed flex min-w-0 flex-col rounded-2xl text-xs text-stone-200">
+      <button onClick={() => setTab('logs')} className="feed-heading">
+        <ScrollText size={15}/> 展博战报 <History className="ml-auto" size={14}/> 全部
+      </button>
+      <div className="max-h-[42%] overflow-auto px-3">
+        {view.logs.slice(-3).reverse().map(l => <p key={l.id} title={l.text}
+          className="mb-2 line-clamp-3 border-l-2 border-amber-300/40 pl-2 text-[11px] leading-relaxed wrap-anywhere">
+          {l.text}
+        </p>)}
+      </div>
+      <button className="feed-heading mt-1 border-t border-white/10" onClick={() => setTab('chat')}>
+        <MessageCircle size={15}/> 客厅聊天 <History className="ml-auto" size={14}/> 历史
+      </button>
+      <div ref={chat} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-2 leading-relaxed wrap-anywhere">
+        {!view.chat.length && <span className="text-stone-400">聊聊谁最可疑？</span>}
+        {view.chat.map(c => <p key={c.id} className={c.triggeredAlarm ? 'text-rose-300' : ''}>
+          <b style={{ color: view.players.find(p => p.id === c.senderId)?.colorHex }}>{c.senderName}　</b>{c.text}
+        </p>)}
+      </div>
+      {!view.isSpectator && <form className="flex gap-1 p-2" onSubmit={async e => {
+        e.preventDefault();
+        if (text.trim() && await sendChat(text.trim())) setText('');
+      }}>
+        <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
+          placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
+          className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2"/>
+        <button aria-label="发送消息" className="rounded-lg bg-amber-300 p-2 text-stone-900"><Send size={14}/></button>
+      </form>}
+      {tab && <Archive initial={tab} close={() => setTab(null)} view={view}/>}
+    </aside>
+  );
+}
+
+export function TableMenu({ view, theme, setTheme }: ViewProps & {
+  theme: TableTheme; setTheme: (value: TableTheme) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const { sendAction, setShowGuideModal } = useGameStore();
+  const host = view.players.find(p => p.id === view.me?.playerId)?.isHost;
+  return (
+    <>
+      <button className="flex items-center gap-1 rounded-lg border border-amber-200/30 px-3 py-1.5 text-xs text-amber-100"
+        onClick={() => setOpen(true)}><Menu size={16}/> 菜单</button>
+      {open && <Drawer title="牌桌菜单" close={() => setOpen(false)}>
+        <button onClick={() => { setOpen(false); setShowGuideModal(true); }} className="flex items-center gap-2 font-bold text-amber-200">
+          <BookOpen size={16}/> 玩法图鉴
+        </button>
+        <h3 className="mt-6 mb-2">棋盘主题</h3>
+        {Object.values(TABLE_THEMES).map(t => <button key={t.id}
+          onClick={() => setTheme(t.id)} aria-pressed={theme === t.id}
+          className="mb-2 flex w-full items-center gap-2 rounded-xl border border-white/10 p-3 aria-pressed:border-amber-300">
+          <span className="size-4 rounded-full" style={{ backgroundColor: t.accent }}/>{t.name}
+          {theme === t.id && <Check size={16} className="ml-auto text-amber-200"/>}
+        </button>)}
+        {host && view.players.some(p => p.isBot) && <>
+          <h3 className="mt-6 mb-2">AI 调速</h3>
+          <div className="grid grid-cols-4 gap-2">
+            {(['paused','slow','normal','fast'] as const).map((speed, i) => <button key={speed}
+              aria-pressed={speed === view.config.botSpeed}
+              className="rounded-lg bg-white/10 py-2 aria-pressed:bg-amber-300 aria-pressed:text-stone-950"
+              onClick={() => { sendAction({ type: 'SET_BOT_SPEED', speed }); setOpen(false); }}>
+              {['暂停', '慢速', '标准', '极速'][i]}
+            </button>)}
+          </div>
+        </>}
+        {host && view.config.enableSandbox && <>
+          <h3 className="mt-6 mb-2">沙盒工具</h3>
+          <div className="grid grid-cols-2 gap-2">
+            {(['ADD_GOLD','FORCE_NIGHT','OPEN_BRIBE_PACT','showdown','uno_bomb','bacardi_guess'] as const).map((cmd, i) =>
+              <button key={cmd} className="rounded-lg border border-white/20 py-2 hover:bg-white/10" onClick={() => {
+                sendAction(cmd === 'ADD_GOLD' || cmd === 'FORCE_NIGHT' || cmd === 'OPEN_BRIBE_PACT'
+                  ? { type: 'SANDBOX_CMD', cmd } : { type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: cmd });
+                setOpen(false);
+              }}>{['+5 元宝','进入黑夜','暗拍与契约','极速梭哈','UNO 炸弹','冰锐盲猜'][i]}</button>)}
+          </div>
+        </>}
+      </Drawer>}
+    </>
+  );
+}

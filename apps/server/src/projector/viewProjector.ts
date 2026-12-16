@@ -1,6 +1,7 @@
 import {
   canDiscardAllToDefend,
   ROLE_DEFINITIONS,
+  ROLE_IDS,
   type ActiveInterruptView,
   type ClientGameView,
   type PlayerPrivateView,
@@ -11,6 +12,7 @@ import type { ServerPlayerState, ServerRoomState } from '../engine/types.js';
 function projectPlayerPublic(
   player: ServerPlayerState,
   room: ServerRoomState,
+  viewer: ServerPlayerState | null,
 ): PlayerPublicView {
   const revealedCards = player.hand.filter(
     (c) => c.revealedUntilRound !== undefined && c.revealedUntilRound >= room.round,
@@ -27,8 +29,8 @@ function projectPlayerPublic(
     isReady: player.isReady,
     isAlive: player.isAlive,
     isGhost: player.isGhost,
-    hp: player.hp,
-    maxHp: player.maxHp,
+    health: !player.isAlive ? '阵亡' : player.hp === 1 ? '濒死' : player.hp === 2 ? '重伤' : player.hp < 5 ? '受伤' : '健康',
+    ...(player === viewer || room.phase === 'GAME_OVER' ? { hp: player.hp, maxHp: player.maxHp } : {}),
     gold: player.gold,
     position: player.position,
     handCount: player.hand.length,
@@ -140,6 +142,11 @@ export function projectRoomForViewer(
       hiddenAttacks: [...selfPlayer.hiddenAttacks],
       pendingPactChoices: selfPlayer.pendingPactChoices ? [...selfPlayer.pendingPactChoices] : null,
       kunlunEnergy: selfPlayer.kunlunEnergy,
+      markFragments: selfPlayer.markFragments,
+      accusedThisTurn: selfPlayer.accusedThisTurn,
+      availableRoles: ROLE_IDS.filter((role) => room.players.some((p) => p.roleId === role)),
+      cardsPlayedThisTurn: selfPlayer.cardsPlayedThisTurn,
+      nightArmorReady: selfPlayer.nightArmorReady,
       questProgress: selfPlayer.questProgress,
       questTarget: roleDef.questTarget,
       questCompleted: selfPlayer.questCompleted,
@@ -176,7 +183,7 @@ export function projectRoomForViewer(
     activePlayerId: activePlayer?.id ?? null,
     phaseDeadlineMs: room.phaseDeadlineMs,
     config: { ...room.config },
-    players: room.players.map((p) => projectPlayerPublic(p, room)),
+    players: room.players.map((p) => projectPlayerPublic(p, room, selfPlayer)),
     me,
     isSpectator,
     tiles: { ...room.tiles },

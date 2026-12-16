@@ -104,6 +104,14 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     expect(hView.me?.hand[0].uid).not.toBe(p2View.me?.hand[0].uid);
     expect(hView.players.every((p) => p.revealedRoleId === undefined)).toBe(true);
 
+    expect(hView.players[0].hp).toBe(5);
+    expect(p2View.players[0]).not.toHaveProperty('hp');
+    expect(p2View.players[0].health).toBe('健康');
+    const history = await emitAck<Pick<ClientGameView, 'logs' | 'chat'>>(hostSock, 'room:history');
+    expect(history.logs).toEqual(hView.logs);
+    expect(history.chat).toEqual(hView.chat);
+    expect(Object.keys(history).sort()).toEqual(['chat', 'logs']);
+
     // Host rolls D20 on turn 1
     const afterRollPromise = waitForSnapshot(hostSock, (v) => v.lastDiceRoll !== null);
     const rollRes = await emitAck<{ ok: boolean }>(hostSock, 'game:action', {

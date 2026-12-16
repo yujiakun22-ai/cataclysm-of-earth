@@ -21,6 +21,7 @@ deploy/*.tar.gz
 
 # Local agent instructions & private remote-ops / playtest credentials (NEVER commit!)
 /agent.md
+/.handoff/
 /remote/
 /start_aliyun_queue.cmd
 /docs/friend-playtest-guide.md

@@ -49,7 +49,7 @@ export function LobbyView() {
               className="flex items-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 px-6 py-3 text-sm font-black text-slate-950 shadow-[0_0_28px_rgba(52,211,153,0.4)] transition hover:scale-[1.02] hover:brightness-110 disabled:opacity-45"
             >
               <GraduationCap className="h-5 w-5" />
-              🎓 一键开玩：单人新手教学局（1人 + 3 AI · 含教练指引与沙盒条）
+              🎓 一键开玩：单人新手教学局（1人 + 3 AI · 含教练指引与沙盒工具）
             </button>
             <button
               onClick={() => setShowGuideModal(true)}
@@ -334,7 +334,7 @@ export function LobbyView() {
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3">
                 <div>
-                  <div className="text-xs font-bold text-cyan-200">🛠️ 沙盒测试工具条（单人练手）</div>
+                  <div className="text-xs font-bold text-cyan-200">🛠️ 沙盒工具（单人练手）</div>
                   <div className="text-[11px] text-stone-400">房主可一键领元宝、切黑夜、直达终局小游戏</div>
                 </div>
                 <input

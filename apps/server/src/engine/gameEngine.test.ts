@@ -207,6 +207,8 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const publicCheck = projectRoomForViewer(engine.state, attacker.id, false);
     const pubDefender = publicCheck.players.find((p) => p.id === defender.id)!;
     expect('isFake' in pubDefender.truthDisclosures[0]).toBe(false);
+    expect(pubDefender.truthDisclosures[0].id).not.toContain('fake');
+    expect(pubDefender.truthDisclosures[0].summary).toContain(`持有 ${defender.gold} 个金元宝`);
   });
 
   it('supports Kunlun Slave 3-energy Cash Power and 5-gold Dare contracts', () => {

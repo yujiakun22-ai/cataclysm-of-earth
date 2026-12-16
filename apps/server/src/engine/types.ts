@@ -56,6 +56,9 @@ export interface ServerPlayerState {
   peekedNextTimeOfDay: TimeOfDay | null;
   hasRiggedDraw: boolean;
   hasVisitedAltar: boolean;
+  markFragments: number;
+  accusedThisTurn: boolean;
+  nightArmorReady: boolean;
   questProgress: number;
   questCompleted: boolean;
   isTipsy: boolean;

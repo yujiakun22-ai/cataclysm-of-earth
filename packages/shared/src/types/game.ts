@@ -2,14 +2,13 @@ import type { DareContractId } from '../data/dares.js';
 import type { HiddenAttackId } from '../data/hiddenAttacks.js';
 import type { ClientFinaleView, FinaleMinigameId } from './minigame.js';
 
-export type RoleId =
-  | 'immortal_elder'
-  | 'mage'
-  | 'assassin'
-  | 'demon_ranger'
-  | 'thief'
-  | 'demon_lord'
-  | 'kunlun_slave';
+export const ROLE_IDS = [
+  'immortal_elder', 'mage', 'assassin', 'demon_ranger', 'thief', 'demon_lord', 'kunlun_slave',
+] as const;
+export type RoleId = typeof ROLE_IDS[number];
+export const ACCUSATION_COST = 2;
+export const FRAGMENTS_PER_MARK = 2;
+export type HealthStatus = '健康' | '受伤' | '重伤' | '濒死' | '阵亡';
 
 export type RaceId = 'human' | 'demon' | 'immortal' | 'fiend';
 
@@ -124,8 +123,9 @@ export interface PlayerPublicView {
   isReady: boolean;
   isAlive: boolean;
   isGhost: boolean;
-  hp: number;
-  maxHp: number;
+  health: HealthStatus;
+  hp?: number;
+  maxHp?: number;
   gold: number;
   position: number;
   handCount: number;
@@ -155,6 +155,11 @@ export interface PlayerPrivateView {
   hiddenAttacks: HiddenAttackId[];
   pendingPactChoices: HiddenAttackId[] | null;
   kunlunEnergy: number; // 0..3
+  markFragments: number;
+  accusedThisTurn: boolean;
+  availableRoles: RoleId[];
+  cardsPlayedThisTurn: number;
+  nightArmorReady: boolean;
   questProgress: number;
   questTarget: number;
   questCompleted: boolean;

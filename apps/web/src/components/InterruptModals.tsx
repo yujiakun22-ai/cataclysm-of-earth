@@ -194,7 +194,7 @@ export function InterruptModals({ view }: InterruptModalsProps) {
                     <span>
                       {p.name} {p.id === me.playerId ? '(自己)' : ''}
                     </span>
-                    <span className="text-[10px] text-amber-300">格{p.position + 1} · ❤️{p.hp}</span>
+                    <span className="text-[10px] text-amber-300">格{p.position + 1} · ♥ {p.hp ?? p.health}</span>
                   </button>
                 ))}
               </div>

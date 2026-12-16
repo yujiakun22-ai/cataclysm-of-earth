@@ -1,3 +1,4 @@
+import { ROLE_IDS } from './game.js';
 import { z } from 'zod';
 
 export const RoomCreateSchema = z.object({
@@ -77,6 +78,11 @@ export const GameActionSchema = z.discriminatedUnion('type', [
     cardUid: z.string().min(1),
     targetPlayerId: z.string().optional(),
     secondaryTargetId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal('ACCUSE_ROLE'),
+    targetPlayerId: z.string().min(1),
+    roleId: z.enum(ROLE_IDS),
   }),
   z.object({
     type: z.literal('END_DAY_TURN'),

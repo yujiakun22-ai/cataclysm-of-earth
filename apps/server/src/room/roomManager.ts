@@ -234,6 +234,14 @@ export class RoomManager {
     return this.withPlayerRoom(socket, (engine, playerId) => engine.handleAction(playerId, action));
   }
 
+  public getHistory(socket: Socket) {
+    const session = this.sessions.get(socket.id);
+    const state = session && this.rooms.get(session.roomCode)?.state;
+    if (!state) return null;
+    // Only public events, requested on demand instead of rebroadcast on every action.
+    return { logs: state.logs, chat: state.chat };
+  }
+
   public handleChat(socket: Socket, text: string) {
     return this.withPlayerRoom(socket, (engine, playerId) => engine.handleChat(playerId, text));
   }

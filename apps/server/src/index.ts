@@ -208,6 +208,10 @@ export async function createAppServer() {
       ack?.(roomManager.handleGameAction(socket, parsed.data));
     });
 
+    socket.on('room:history', (_raw, ack?: (res: unknown) => void) => {
+      if (typeof ack === 'function') ack(allowEvent() ? roomManager.getHistory(socket) : null);
+    });
+
     socket.on('chat:send', (raw, ack?: (res: unknown) => void) => {
       if (!allowEvent()) {
         ack?.({ ok: false, error: '发言太快啦，缓一缓' });

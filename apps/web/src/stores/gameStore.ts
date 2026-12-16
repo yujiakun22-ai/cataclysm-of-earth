@@ -111,6 +111,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         get().showToast('🚨 哔——哔——！有人触发了“为什么”红警报，百加得冰锐伺候！', 'alarm');
       }
       set({
+        ...(snapshot.phase === 'LOBBY' || prev?.roomCode !== snapshot.roomCode
+          ? { playerNotes: {}, selectedCardUid: null, selectedHiddenAttack: null, selectingGoldDare: false, selectedDareId: null }
+          : {}),
         view: snapshot,
         playerId: snapshot.me?.playerId ?? get().playerId,
       });
