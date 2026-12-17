@@ -9,6 +9,7 @@ import type { BoardPickHit, BoardPickerHandle } from './ThreeLegoBoard';
 
 interface LiteBoard25DProps {
   view: ClientGameView;
+  operatingPlayerId?: string | null;
   canPickPlayer: boolean;
   hoveredTargetId?: string | null;
   activeFx?: ActiveActionFx | null;
@@ -20,6 +21,7 @@ interface LiteBoard25DProps {
 export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(function LiteBoard25D(
   {
     view,
+    operatingPlayerId = null,
     canPickPlayer,
     hoveredTargetId = null,
     activeFx = null,
@@ -30,11 +32,13 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
   ref,
 ) {
   const beamGradId = useId();
+  const activeBeamGradId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pawnCoordsRef = useRef<Array<{ player: PlayerPublicView; x: number; y: number }>>([]);
   const goalIdx = view.config.goalTileIndex ?? 41;
   const mePriv = view.me;
   const myPlayerId = mePriv?.playerId ?? null;
+  const activeId = operatingPlayerId ?? view.activePlayerId;
   const myPub = mePriv ? view.players.find((p) => p.id === mePriv.playerId) : null;
   const styleMap = buildPawnStyleMap(view.players);
 
@@ -99,6 +103,11 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
             <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.42" />
             <stop offset="45%" stopColor="#22d3ee" stopOpacity="0.16" />
             <stop offset="100%" stopColor="#22d3ee" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id={activeBeamGradId} x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#fde047" stopOpacity="0.46" />
+            <stop offset="45%" stopColor="#facc15" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#fde047" stopOpacity="0" />
           </linearGradient>
         </defs>
         {/* Night dim overlay */}
@@ -194,19 +203,20 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
         {[...byTile.entries()].map(([tileIdx, rawGroup]) => {
           const base = tilePoint(tileIdx);
           const sorted = [...rawGroup].sort((a, b) => {
-            const aRank = a.id === myPlayerId ? 2 : a.id === view.activePlayerId ? 1 : 0;
-            const bRank = b.id === myPlayerId ? 2 : b.id === view.activePlayerId ? 1 : 0;
+            const aRank = a.id === myPlayerId ? 2 : a.id === activeId ? 1 : 0;
+            const bRank = b.id === myPlayerId ? 2 : b.id === activeId ? 1 : 0;
             return bRank - aRank;
           });
           const slots = computeTileSlots25D(sorted.length);
           const isCrowded = sorted.length >= 2;
-          // Paint back-to-front so the local player (and front row) renders on top in SVG order
+          const tileHasMe = Boolean(myPlayerId && sorted.some((p) => p.id === myPlayerId));
+          // Paint back-to-front so the local player & active operator (and front row) render on top in SVG order
           const items = sorted
             .map((player, idx) => ({ player, slot: slots[idx] }))
             .sort((a, b) => {
-              const aMe = a.player.id === myPlayerId ? 1 : 0;
-              const bMe = b.player.id === myPlayerId ? 1 : 0;
-              if (aMe !== bMe) return aMe - bMe;
+              const aPrio = a.player.id === myPlayerId ? 2 : a.player.id === activeId ? 1 : 0;
+              const bPrio = b.player.id === myPlayerId ? 2 : b.player.id === activeId ? 1 : 0;
+              if (aPrio !== bPrio) return aPrio - bPrio;
               return a.slot.dy - b.slot.dy;
             });
 
@@ -215,20 +225,26 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
             const py = base.y - 12 + slot.dy;
             pawnCoords.push({ player, x: px, y: py });
             const isMe = player.id === myPlayerId;
-            const isActive = view.activePlayerId === player.id;
+            const isActive = activeId === player.id;
             const pickable = canPickPlayer && player.id !== myPlayerId && player.isAlive;
             const isHovered = pickable && hoveredTargetId === player.id;
             const styleDef = styleMap.get(player.id)!;
-            const figScale = slot.scale * 0.84 * (isMe ? 1.18 : isActive ? 1.07 : 1);
+            const figScale = slot.scale * 0.84 * (isMe ? 1.18 : isActive ? 1.09 : 1);
             const labelText = isMe
-              ? isCrowded
-                ? `我·${styleDef.label}`
-                : `我·${shortPawnName(player.name, 4)}`
-              : isCrowded
-                ? shortPawnName(player.name, pickable || isActive ? 3 : sorted.length >= 4 ? 1 : 2)
-                : shortPawnName(player.name, 5);
+              ? `${isActive ? '⚡ ' : ''}我·${isCrowded ? styleDef.label : shortPawnName(player.name, 4)}`
+              : isActive
+                ? `⚡ ${shortPawnName(player.name, isCrowded ? 3 : 4)}·操作中`
+                : isCrowded
+                  ? shortPawnName(player.name, pickable ? 3 : sorted.length >= 4 ? 1 : 2)
+                  : shortPawnName(player.name, 5);
             const labelW = Math.max(26, labelText.length * 9 + 14);
-            const labelY = isMe ? -58 : -44 - slot.labelLift;
+            const labelY = isMe
+              ? -58
+              : isActive
+                ? tileHasMe
+                  ? -78
+                  : Math.min(-56, -44 - slot.labelLift)
+                : -44 - slot.labelLift;
 
             return (
               <g
@@ -245,7 +261,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                   <>
                     <polygon
                       points="-14,3 14,3 9,-72 -9,-72"
-                      fill={`url(#${beamGradId})`}
+                      fill={`url(#${isActive ? activeBeamGradId : beamGradId})`}
                       pointerEvents="none"
                     />
                     <ellipse
@@ -284,15 +300,54 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                   </>
                 )}
                 {isActive && (
-                  <ellipse
-                    cy="3"
-                    rx={(isMe ? 24 : 18) * figScale}
-                    ry={(isMe ? 11.5 : 8.5) * figScale}
-                    fill="#facc15"
-                    fillOpacity={isMe ? '0.16' : '0.35'}
-                    stroke="#fef08a"
-                    strokeWidth="2.5"
-                  />
+                  <>
+                    {!isMe && (
+                      <polygon
+                        points="-13,3 13,3 8,-70 -8,-70"
+                        fill={`url(#${activeBeamGradId})`}
+                        pointerEvents="none"
+                      />
+                    )}
+                    <ellipse
+                      cy="3"
+                      rx={(isMe ? 24 : 19) * figScale}
+                      ry={(isMe ? 11.5 : 9) * figScale}
+                      fill="#facc15"
+                      fillOpacity={isMe ? '0.18' : '0.38'}
+                      stroke="#fef08a"
+                      strokeWidth="2.8"
+                    />
+                    <ellipse
+                      cy="3"
+                      rx={(isMe ? 24 : 19) * figScale}
+                      ry={(isMe ? 11.5 : 9) * figScale}
+                      fill="none"
+                      stroke="#fde047"
+                      strokeWidth="2.2"
+                    >
+                      <animate
+                        attributeName="rx"
+                        from={(isMe ? 22 : 18) * figScale}
+                        to={(isMe ? 36 : 31) * figScale}
+                        dur="1.25s"
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="ry"
+                        from={(isMe ? 10.5 : 8.5) * figScale}
+                        to={(isMe ? 17.5 : 15) * figScale}
+                        dur="1.25s"
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="stroke-opacity"
+                        from="0.9"
+                        to="0"
+                        dur="1.25s"
+                        repeatCount="indefinite"
+                      />
+                    </ellipse>
+                  </>
                 )}
                 <ellipse cy="3" rx={11 * figScale} ry={5 * figScale} fill="#000" fillOpacity="0.48" />
                 <g transform={`scale(${figScale})`}>
@@ -301,12 +356,12 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 {player.hasShield && (
                   <circle cy={-16 * figScale} r={18 * figScale} fill="none" stroke="#38bdf8" strokeWidth="2.2" strokeOpacity="0.88" />
                 )}
-                {isMe && (
+                {(isMe || isActive) && (
                   <polygon
                     className="pawn-beacon-25d"
                     points="0,-46 -6,-55 6,-55"
                     fill={isActive ? '#fef08a' : '#67e8f9'}
-                    stroke="#083344"
+                    stroke={isActive ? '#422006' : '#083344'}
                     strokeWidth="1.4"
                   />
                 )}
@@ -339,7 +394,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                             ? '#fde047'
                             : 'rgba(255,255,255,0.3)'
                     }
-                    strokeWidth={isMe ? '1.6' : '1'}
+                    strokeWidth={isMe || isActive ? '1.7' : '1'}
                   />
                   <circle cx={-labelW / 2 + 6} cy="-4.5" r="2.6" fill={player.colorHex} />
                   <text

@@ -522,10 +522,9 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(engine.joinPlayer('原房主', 'sock_h1_re', host.reconnectToken).ok).toBe(true);
     expect(host.isConnected).toBe(true);
 
-    // 2. Interrupt restores paused turn remaining ms instead of resetting full turn timeout
+    // 2. Player operations have no turn/interrupt countdown (deadlines remain null) and still never force-timeout
     engine.state.activePlayerIndex = 0;
-    const nowBefore = Date.now();
-    engine.state.phaseDeadlineMs = nowBefore + 13_000;
+    expect(engine.state.phaseDeadlineMs).toBeNull();
     host.hand.unshift({
       uid: 'stk_timer',
       kind: 'poker_strike',
@@ -547,10 +546,13 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'stk_timer', targetPlayerId: p2.id }).ok).toBe(true);
     expect(engine.state.lastActionBeam?.fromPlayerId).toBe(host.id);
     expect(engine.state.lastActionBeam?.toPlayerId).toBe(p2.id);
+    expect(engine.state.phaseDeadlineMs).toBeNull();
+    expect(engine.state.activeInterrupt?.deadlineMs).toBeNull();
+    // Advancing wall clock far into the future must not auto-damage connected human defender
+    expect(engine.tick(Date.now() + 600_000)).toBe(false);
+    expect(engine.state.phase).toBe('INTERRUPT_RESPONSE');
     expect(engine.handleAction(p2.id, { type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' }).ok).toBe(true);
-    const restoredRemaining = (engine.state.phaseDeadlineMs ?? 0) - Date.now();
-    expect(restoredRemaining).toBeLessThanOrEqual(15_000);
-    expect(restoredRemaining).toBeGreaterThanOrEqual(8_000);
+    expect(engine.state.phaseDeadlineMs).toBeNull();
 
     // 3. Mid-game debrief is empty; GAME_OVER debrief exposes the fake truth!
     expect(projectRoomForViewer(engine.state, host.id, false).debrief).toHaveLength(0);
@@ -748,5 +750,66 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(afterResolveSnap.lastActionBeam!.outcomeText).not.toContain('瞒天过海');
     expect(afterResolveSnap.lastActionBeam!.outcomeText).not.toContain('伪造');
     expect(beforeResolveSnap.lastActionBeam!.outcomeText).toBeUndefined();
+  });
+
+  it('never times out connected human players in day, night, QTE, or chamber phases, while still auto-acting for disconnected players', () => {
+    const engine = new GameRoomEngine('NOTM01', '房主', 'sock_nt1', createSeededRng(909));
+    const host = engine.state.players[0];
+    engine.updateConfig(host.id, { maxPlayers: 4, enableSandbox: true });
+    engine.fillBots(host.id);
+    engine.startGame(host.id);
+
+    const farFuture = Date.now() + 3_600_000;
+    // Day turn: connected host stays active indefinitely
+    engine.state.activePlayerIndex = 0;
+    expect(engine.state.phaseDeadlineMs).toBeNull();
+    expect(engine.tick(farFuture)).toBe(false);
+    expect(engine.state.phase).toBe('DAY_TURN_MAIN');
+    expect(engine.state.activePlayerIndex).toBe(0);
+
+    // Night action: bots auto-submit, connected host does NOT get auto-skipped
+    expect(engine.handleAction(host.id, { type: 'SANDBOX_CMD', cmd: 'FORCE_NIGHT' }).ok).toBe(true);
+    expect(engine.state.phaseDeadlineMs).toBeNull();
+    engine.tick(farFuture + 10_000);
+    expect(engine.tick(farFuture + 60_000)).toBe(false);
+    expect(engine.state.phase).toBe('NIGHT_ACTION');
+    expect(host.nightSubmission).toBeNull();
+
+    // Bribe & Pact window: bots skip/act even when botSpeed is paused (no modal soft-lock), while connected host stays waiting
+    host.gold = 3;
+    expect(engine.handleAction(host.id, { type: 'SET_BOT_SPEED', speed: 'paused' }).ok).toBe(true);
+    expect(engine.handleAction(host.id, { type: 'SANDBOX_CMD', cmd: 'OPEN_BRIBE_PACT' }).ok).toBe(true);
+    expect(engine.state.phaseDeadlineMs).toBeNull();
+    expect(engine.tick(farFuture + 100_000)).toBe(true);
+    expect(engine.state.phase).toBe('BRIBE_AND_PACT_WINDOW');
+    expect(host.hasSkippedWindow).toBe(false);
+    expect(engine.state.players.slice(1).every((p) => p.hasSkippedWindow)).toBe(true);
+    expect(engine.handleAction(host.id, { type: 'SKIP_WINDOW' }).ok).toBe(true);
+    expect(engine.state.phase).not.toBe('BRIBE_AND_PACT_WINDOW');
+
+    // WHY_QTE interrupt: connected host is not auto-failed
+    engine.state.phase = 'DAY_TURN_MAIN';
+    const bot = engine.state.players[1];
+    engine.state.activePlayerIndex = 1;
+    bot.hand.unshift({
+      uid: 'why_nt',
+      kind: 'chaos_why_trap',
+      family: 'chaos',
+      name: '灵魂拷问',
+      description: 'qte',
+      requiresTarget: true,
+      isAttack: false,
+    });
+    expect(engine.handleAction(bot.id, { type: 'PLAY_CARD', cardUid: 'why_nt', targetPlayerId: host.id }).ok).toBe(true);
+    expect(engine.state.phase).toBe('INTERRUPT_RESPONSE');
+    expect(engine.state.activeInterrupt?.deadlineMs).toBeNull();
+    expect(engine.tick(farFuture + 200_000)).toBe(false);
+    expect(engine.state.phase).toBe('INTERRUPT_RESPONSE');
+
+    // Disconnected human is auto-handled even while botSpeed is paused so rooms never deadlock
+    engine.handleDisconnect('sock_nt1');
+    expect(host.isConnected).toBe(false);
+    expect(engine.tick(farFuture + 210_000)).toBe(true);
+    expect(engine.state.phase).not.toBe('INTERRUPT_RESPONSE');
   });
 });

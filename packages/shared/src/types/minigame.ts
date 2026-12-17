@@ -43,7 +43,7 @@ export interface ShowdownView {
   subtitle: string;
   stage: 'BET_AND_SWAP' | 'REVEAL';
   pot: number;
-  deadlineMs: number;
+  deadlineMs: number | null;
   finalists: ShowdownPlayerView[];
   ghostBanner: string | null;
 }
@@ -76,7 +76,7 @@ export interface UnoBombView {
   bombStack: number;
   direction: 1 | -1;
   activeFinalistId: string;
-  turnDeadlineMs: number;
+  turnDeadlineMs: number | null;
   finalists: UnoBombPlayerView[];
   ghostBanner: string | null;
 }
@@ -101,13 +101,14 @@ export interface BacardiGuessView {
   title: string;
   subtitle: string;
   stage: 'PEEK_AND_BLUFF' | 'CLAIM_BOTTLE' | 'REVEAL';
-  deadlineMs: number;
+  deadlineMs: number | null;
   peeksLeftForMe: number;
   bottles: BacardiBottleView[];
   finalists: Array<{
     playerId: string;
     name: string;
     colorHex: string;
+    hasFinishedPeek: boolean;
     claimedBottleIndex: number | null;
     bluffNote: string | null;
     score?: number;
@@ -131,7 +132,7 @@ export const FINALE_META: Record<FinaleMinigameId, { name: string; tagline: stri
   },
   uno_bomb: {
     name: 'UNO 炸弹大逃杀',
-    tagline: '6 秒极限出牌！叠加 +2/+4 定时炸弹，清手牌夺冠、满 9 张爆仓出局！',
+    tagline: '轮流叠加 +2/+4 定时炸弹，不限时思考，清手牌夺冠、满 9 张爆仓出局！',
   },
   bacardi_guess: {
     name: '百加得冰锐盲猜局',

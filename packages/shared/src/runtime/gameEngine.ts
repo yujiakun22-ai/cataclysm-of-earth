@@ -96,8 +96,8 @@ export class GameRoomEngine {
       botSpeed: 'normal',
       preferredFinale: 'random',
       maxRounds: 16,
-      turnTimeoutSec: 45,
-      nightTimeoutSec: 30,
+      turnTimeoutSec: 0,
+      nightTimeoutSec: 0,
       tutorialLesson: null,
       goalTileIndex: SUMMIT_TILE_INDEX,
       progressivePacing: true,
@@ -218,23 +218,6 @@ export class GameRoomEngine {
 
   private getGoalTileIndex(): number {
     return Math.max(10, Math.min(SUMMIT_TILE_INDEX, this.state.config.goalTileIndex ?? SUMMIT_TILE_INDEX));
-  }
-
-  private getDayTurnDurationMs(): number {
-    if (this.state.players.length >= 6 && !this.state.config.tutorialLesson) {
-      return 28_000;
-    }
-    return this.state.config.turnTimeoutSec * 1000;
-  }
-
-  private extendDayTurnBuffer(): void {
-    if (this.state.phase !== 'DAY_TURN_MAIN' || !this.state.phaseDeadlineMs) return;
-    if (this.state.players.length < 6 || this.state.config.tutorialLesson) return;
-    const now = Date.now();
-    const remaining = this.state.phaseDeadlineMs - now;
-    if (remaining > 0 && remaining < 12_000) {
-      this.state.phaseDeadlineMs = Math.min(now + 28_000, this.state.phaseDeadlineMs + 5_000);
-    }
   }
 
   private recordActionBeam(opts: {
@@ -774,7 +757,7 @@ export class GameRoomEngine {
           );
 
     this.state.phase = 'BRIBE_AND_PACT_WINDOW';
-    this.state.phaseDeadlineMs = Date.now() + 15_000;
+    this.state.phaseDeadlineMs = null;
     this.state.bribeBids = {};
     for (const p of this.state.players) {
       p.peekedNextTimeOfDay = null;
@@ -884,7 +867,7 @@ export class GameRoomEngine {
       this.state.consecutiveNights += 1;
       this.state.consecutiveDays = 0;
       this.state.phase = 'NIGHT_ACTION';
-      this.state.phaseDeadlineMs = Date.now() + this.state.config.nightTimeoutSec * 1000;
+      this.state.phaseDeadlineMs = null;
       for (const p of this.state.players) {
         p.nightSubmission = null;
       }
@@ -925,7 +908,7 @@ export class GameRoomEngine {
     }
     this.state.phase = 'DAY_TURN_MAIN';
     this.state.pausedTurnRemainingMs = null;
-    this.state.phaseDeadlineMs = Date.now() + this.getDayTurnDurationMs();
+    this.state.phaseDeadlineMs = null;
     p.dayHasActedPrimary = false;
     p.accusedThisTurn = false;
     p.cardsPlayedThisTurn = 0;
@@ -1500,7 +1483,6 @@ export class GameRoomEngine {
     }
 
     player.position = movedTo;
-    this.extendDayTurnBuffer();
     this.logger.logMatchAudit?.(this.state.roomCode, 'GAME:MOVE', {
       r: this.state.round,
       player: player.name,
@@ -1708,7 +1690,6 @@ export class GameRoomEngine {
     player.hand.splice(cardIdx, 1);
     this.state.discard.push(card);
     player.cardsPlayedThisTurn += 1;
-    this.extendDayTurnBuffer();
 
     if (player.roleId === 'mage' && card.family === 'stratagem') {
       player.gold += 1;
@@ -2080,8 +2061,8 @@ export class GameRoomEngine {
           icon: '🚨',
           accentHex: '#d946ef',
           actionVerb: '发起拷问',
-          effectSummary: '触发 8 秒禁词“为什么”QTE 陷阱！',
-          detailText: `若 ${target!.name} 手滑点中含“为什么”的选项或超时，立刻拉响红警报并罚喝冰锐！`,
+          effectSummary: '触发禁词“为什么”QTE 陷阱！',
+          detailText: `若 ${target!.name} 手滑点中含“为什么”的选项，立刻拉响红警报并罚喝冰锐！`,
         });
         if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
@@ -2246,8 +2227,8 @@ export class GameRoomEngine {
           icon: '🚨',
           accentHex: '#ec4899',
           actionVerb: '连环逼问',
-          effectSummary: '发动高压 8 秒“为什么”QTE 陷阱！',
-          detailText: `${target!.name} 必须立刻作答，点中禁忌词或超时将触发红警报并罚喝冰锐！`,
+          effectSummary: '发动高压“为什么”QTE 陷阱！',
+          detailText: `${target!.name} 必须谨慎作答，点中禁忌词将触发红警报并罚喝冰锐！`,
         });
         if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
@@ -2753,13 +2734,10 @@ export class GameRoomEngine {
       : undefined;
 
     const now = Date.now();
-    if (this.state.phase === 'DAY_TURN_MAIN' && this.state.phaseDeadlineMs) {
-      this.state.pausedTurnRemainingMs = Math.max(10_000, this.state.phaseDeadlineMs - now);
-    }
+    this.state.pausedTurnRemainingMs = null;
     if (this.state.config.botSpeed !== 'fast') {
       this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
-    const interruptMs = this.state.players.length >= 6 ? 14_000 : 18_000;
 
     this.state.phase = 'INTERRUPT_RESPONSE';
     this.state.activeInterrupt = {
@@ -2769,12 +2747,12 @@ export class GameRoomEngine {
       sourceLabel,
       damage,
       remainingHits: hits,
-      deadlineMs: now + interruptMs,
+      deadlineMs: null,
       resumePhase: 'DAY_TURN_MAIN',
       retreatOnResolve,
       partyTruthQuestion: partyQuestion,
     };
-    this.state.phaseDeadlineMs = this.state.activeInterrupt.deadlineMs;
+    this.state.phaseDeadlineMs = null;
     return 'pending';
   }
 
@@ -2861,8 +2839,8 @@ export class GameRoomEngine {
 
     if (intr.remainingHits > 1 && player.isAlive) {
       intr.remainingHits -= 1;
-      intr.deadlineMs = Date.now() + (this.state.players.length >= 6 ? 14_000 : 18_000);
-      this.state.phaseDeadlineMs = intr.deadlineMs;
+      intr.deadlineMs = null;
+      this.state.phaseDeadlineMs = null;
       this.addLog(`暴击连击尚未结束！${player.name} 必须继续应对第 2 发攻击！`, 'danger', 'ZHANBO');
       return { ok: true };
     }
@@ -2870,18 +2848,15 @@ export class GameRoomEngine {
     const resumePhase = intr.resumePhase;
     this.state.activeInterrupt = null;
     this.state.phase = resumePhase;
-    const restoredMs = this.state.pausedTurnRemainingMs ?? this.getDayTurnDurationMs();
     this.state.pausedTurnRemainingMs = null;
-    this.state.phaseDeadlineMs = Date.now() + restoredMs;
+    this.state.phaseDeadlineMs = null;
     this.checkVictory();
     return { ok: true };
   }
 
   private startWhyQteInterrupt(attacker: ServerPlayerState, target: ServerPlayerState): void {
     const now = Date.now();
-    if (this.state.phase === 'DAY_TURN_MAIN' && this.state.phaseDeadlineMs) {
-      this.state.pausedTurnRemainingMs = Math.max(10_000, this.state.phaseDeadlineMs - now);
-    }
+    this.state.pausedTurnRemainingMs = null;
     if (this.state.config.botSpeed !== 'fast') {
       this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
@@ -2905,10 +2880,10 @@ export class GameRoomEngine {
       prompt: template.prompt,
       options: rawOptions.map((o) => ({ id: o.id, text: o.text })),
       trapOptionId: trapOpt.id,
-      deadlineMs: Date.now() + 8_000,
+      deadlineMs: null,
       resumePhase: 'DAY_TURN_MAIN',
     };
-    this.state.phaseDeadlineMs = this.state.activeInterrupt.deadlineMs;
+    this.state.phaseDeadlineMs = null;
     this.addLog(
       `${attacker.name} 对 ${target.name} 打出【灵魂拷问】！千万别手滑点到“为什么”！`,
       'alarm',
@@ -2925,9 +2900,8 @@ export class GameRoomEngine {
     const resumePhase = intr.resumePhase;
     this.state.activeInterrupt = null;
     this.state.phase = resumePhase;
-    const restoredMs = this.state.pausedTurnRemainingMs ?? this.getDayTurnDurationMs();
     this.state.pausedTurnRemainingMs = null;
-    this.state.phaseDeadlineMs = Date.now() + restoredMs;
+    this.state.phaseDeadlineMs = null;
 
     if (hitTrap) {
       this.triggerWhyAlarm(player, '手滑点中灵魂拷问里的“为什么”');
@@ -3212,7 +3186,7 @@ export class GameRoomEngine {
       this.state.finale = null;
       this.state.timeOfDay = 'NIGHT';
       this.state.phase = 'NIGHT_ACTION';
-      this.state.phaseDeadlineMs = Date.now() + this.state.config.nightTimeoutSec * 1000;
+      this.state.phaseDeadlineMs = null;
       for (const p of this.state.players) p.nightSubmission = null;
       this.addLog('🛠️ 沙盒测试：立刻切入【黑桃黑夜】体验夜间身份技能！', 'night', 'ZHANBO');
       return { ok: true };
@@ -3368,9 +3342,9 @@ export class GameRoomEngine {
     this.addLog(`🏆 ${this.state.winReason}`, 'victory', 'ZHANBO');
   }
 
-  private canRunBotStep(now: number): boolean {
+  private canRunBotStep(now: number, allowWhenPaused = false): boolean {
     const mode = this.state.config.botSpeed;
-    if (mode === 'paused') return false;
+    if (mode === 'paused' && !allowWhenPaused) return false;
     const interval = mode === 'slow' ? 2500 : mode === 'fast' ? 300 : 1200;
     if (now - this.lastBotStepMs < interval) return false;
     this.lastBotStepMs = now;
@@ -3398,7 +3372,7 @@ export class GameRoomEngine {
       if (intr.kind === 'DEFEND_CHOICE') {
         const defender = this.state.players.find((p) => p.id === intr.defenderId);
         if (defender && (defender.isBot || !defender.isConnected)) {
-          if (!this.canRunBotStep(now)) return false;
+          if (!this.canRunBotStep(now, !defender.isConnected)) return false;
           if (defender.hand.some((c) => c.kind === 'stratagem_deceive') && this.rng() < 0.7) {
             this.resolveDefendChoice(defender, 'FAKE_TRUTH');
           } else {
@@ -3410,28 +3384,10 @@ export class GameRoomEngine {
           }
           return true;
         }
-        if (now >= intr.deadlineMs && defender) {
-          const attacker = this.state.players.find((p) => p.id === intr.attackerId);
-          this.applyDamage(defender, intr.damage, `${intr.sourceLabel}（响应超时）`, attacker);
-          this.attachBeamOutcome(
-            intr.beamId,
-            `${defender.name} 犹豫超时，硬吃 ${intr.damage} 点伤害！`,
-            'danger',
-          );
-          const resumePhase = intr.resumePhase;
-          this.state.activeInterrupt = null;
-          this.state.phase = resumePhase;
-          const restoredMs = this.state.pausedTurnRemainingMs ?? this.getDayTurnDurationMs();
-          this.state.pausedTurnRemainingMs = null;
-          this.state.phaseDeadlineMs = now + restoredMs;
-          this.addLog(`${defender.name} 犹豫超时，硬吃 ${intr.damage} 点伤害！`, 'danger', 'SYSTEM');
-          this.checkVictory();
-          return true;
-        }
       } else if (intr.kind === 'WHY_QTE') {
         const target = this.state.players.find((p) => p.id === intr.targetId);
         if (target && (target.isBot || !target.isConnected)) {
-          if (!this.canRunBotStep(now)) return false;
+          if (!this.canRunBotStep(now, !target.isConnected)) return false;
           const hitTrap = this.rng() < 0.25;
           const picked = hitTrap
             ? intr.trapOptionId
@@ -3439,21 +3395,16 @@ export class GameRoomEngine {
           this.resolveWhyQte(target, picked);
           return true;
         }
-        if (now >= intr.deadlineMs && target) {
-          this.resolveWhyQte(target, intr.trapOptionId);
-          return true;
-        }
       }
       return false;
     }
 
-    // 2. Bribe & Pact Window
+    // 2. Bribe & Pact Window (simultaneous hidden chamber — resolve bots immediately like NIGHT_ACTION so paused AI never soft-locks the modal)
     if (this.state.phase === 'BRIBE_AND_PACT_WINDOW') {
       let changed = false;
       for (const p of this.state.players) {
         if (!p.isAlive || p.hasSkippedWindow) continue;
         if (p.isBot || !p.isConnected) {
-          if (!this.canRunBotStep(now)) return false;
           if (!p.hasPact && (p.hp <= 2 || (p.hasVisitedAltar && this.rng() < 0.35))) {
             this.handleOpenPactAltar(p);
             if (p.pendingPactChoices && p.pendingPactChoices.length >= 2) {
@@ -3475,10 +3426,6 @@ export class GameRoomEngine {
           changed = true;
           if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
         }
-      }
-      if (this.state.phaseDeadlineMs && now >= this.state.phaseDeadlineMs) {
-        this.resolveBribeWindowAndStartNextRound();
-        return true;
       }
       return changed;
     }
@@ -3508,15 +3455,6 @@ export class GameRoomEngine {
           if (this.state.phase !== 'NIGHT_ACTION') return true;
         }
       }
-      if (this.state.phaseDeadlineMs && now >= this.state.phaseDeadlineMs) {
-        for (const p of this.state.players) {
-          if (p.isAlive && !p.nightSubmission) {
-            p.nightSubmission = { skillAction: 'SKIP' };
-          }
-        }
-        this.resolveNightPhase();
-        return true;
-      }
       return changed;
     }
 
@@ -3529,21 +3467,8 @@ export class GameRoomEngine {
       }
 
       if (active.isBot || !active.isConnected) {
-        if (!this.canRunBotStep(now)) return false;
+        if (!this.canRunBotStep(now, !active.isConnected)) return false;
         return this.executeBotDayStep(active);
-      }
-
-      if (this.state.phaseDeadlineMs && now >= this.state.phaseDeadlineMs) {
-        if (!active.dayHasActedPrimary) {
-          if (active.isRooted) {
-            this.handleDayDraw(active);
-          } else {
-            this.handleDayRollD20(active);
-          }
-          if (this.state.phase !== 'DAY_TURN_MAIN') return true;
-        }
-        this.advanceDayTurn();
-        return true;
       }
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ChevronRight, Coins, Crown, Eye, Heart, History, Menu, MessageCircle, ScrollText, Send, X } from 'lucide-react';
+import { BookOpen, ChevronRight, Coins, Crown, Eye, Heart, History, Menu, MessageCircle, ScrollText, Send, X, Zap } from 'lucide-react';
 import {
   ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS,
   type ClientGameView, type PlayerPublicView, type RoleId,
@@ -8,6 +8,7 @@ import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
 import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import type { ActiveActionFx } from './cardActionMeta';
+import { getTurnHighlight } from './turnStatus';
 
 type ViewProps = { view: ClientGameView };
 
@@ -181,8 +182,29 @@ export function Roster({
   const me = view.me;
   const styleMap = buildPawnStyleMap(view.players);
   const fxBeam = activeFx?.beam ?? null;
+  const turn = getTurnHighlight(view);
+  const isSingleActor = turn.operatingIds.length === 1;
+  const seatRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const prevPrimaryRef = useRef<string | null | undefined>(undefined);
+  const primaryId = turn.primaryOperator?.id ?? null;
+
+  useEffect(() => {
+    if (prevPrimaryRef.current === undefined) {
+      prevPrimaryRef.current = primaryId;
+      return;
+    }
+    if (primaryId && prevPrimaryRef.current !== primaryId) {
+      seatRefs.current.get(primaryId)?.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      });
+    }
+    prevPrimaryRef.current = primaryId;
+  }, [primaryId]);
+
   return (
-    <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 lg:flex-col">
+    <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 pt-3 lg:flex-col lg:gap-2.5 lg:pt-2">
       <div className="hidden items-center justify-between border-b border-amber-300/20 px-1.5 pb-1.5 text-xs font-black text-amber-200 lg:flex">
         <span>在座玩家 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
         <Eye size={14}/>
@@ -194,7 +216,8 @@ export function Roster({
       )}
       {view.players.map(p => {
         const mine = me?.playerId === p.id;
-        const active = p.id === view.activePlayerId;
+        const operating = turn.operatingSet.has(p.id);
+        const opBadge = turn.seatBadge(p.id);
         const eligible = !!prompt && !mine && p.isAlive;
         const isLocked = eligible && hoveredTargetId === p.id;
         const isFxCaster = Boolean(fxBeam && fxBeam.fromPlayerId === p.id);
@@ -210,10 +233,19 @@ export function Roster({
         const knownRole = p.revealedRoleId ?? me?.inspectedRoles[p.id];
         const excludedCount = !mine && !knownRole ? collectExcludedRoles(p).size : 0;
         const pawnStyle = styleMap.get(p.id)!;
+        const soften = p.isAlive && isSingleActor && !operating && !eligible && !isFxCaster && !isFxTarget;
+        const opIcon =
+          opBadge === '防御中' ? '🛡️' : opBadge === '作答中' ? '🚨' : opBadge === '思考中' ? '🌙' : opBadge === '决策中' ? '⛩️' : null;
         return (
           <button key={p.id}
+            ref={(el) => {
+              if (el) seatRefs.current.set(p.id, el);
+              else seatRefs.current.delete(p.id);
+            }}
             data-drop-player-id={eligible ? p.id : undefined}
-            title={eligible ? `选择目标（${pawnStyle.label}）` : `查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
+            data-operating={operating ? 'true' : undefined}
+            aria-current={operating ? 'step' : undefined}
+            title={eligible ? `选择目标（${pawnStyle.label}）` : `${operating && opBadge ? `【${opBadge}】` : ''}查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
             disabled={!!prompt && !eligible}
             onMouseEnter={() => { if (eligible && !isDraggingCard) onHoverTarget?.(p.id); }}
             onMouseLeave={() => { if (!isDraggingCard && hoveredTargetId === p.id) onHoverTarget?.(null); }}
@@ -226,13 +258,22 @@ export function Roster({
                     ? 'border-rose-400 bg-rose-950/65 ring-2 ring-rose-400/80'
                     : isFxCaster
                       ? 'border-amber-300 bg-amber-900/45 ring-2 ring-amber-300/75'
-                      : active
-                        ? 'border-amber-300 bg-gradient-to-r from-amber-500/25 to-amber-950/35 ring-1 ring-amber-300/60'
-                        : mine
-                          ? 'border-cyan-400/55 bg-gradient-to-r from-cyan-500/20 to-cyan-950/30 ring-1 ring-cyan-300/40'
-                          : 'border-amber-200/15 bg-black/30'
-            } ${p.isAlive ? '' : 'opacity-60'}`}
+                      : operating && mine
+                        ? 'seat-operating-me z-[2] scale-[1.02] border-2 border-yellow-200 bg-gradient-to-r from-amber-400/40 via-amber-500/25 to-cyan-900/35'
+                        : operating
+                          ? 'seat-operating-other z-[2] scale-[1.02] border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-amber-700/20 to-amber-950/45'
+                          : mine
+                            ? 'border-cyan-400/55 bg-gradient-to-r from-cyan-500/20 to-cyan-950/30 ring-1 ring-cyan-300/40'
+                            : 'border-amber-200/15 bg-black/30'
+            } ${!p.isAlive ? 'opacity-55' : soften ? 'opacity-75' : ''}`}
             onClick={() => eligible ? pick(p) : setOpened(p.id)}>
+            {operating && !isLocked && (
+              <span
+                className="pointer-events-none absolute inset-y-1.5 left-0.5 w-1 rounded-full"
+                style={{ backgroundColor: mine ? '#fef08a' : p.colorHex }}
+                aria-hidden="true"
+              />
+            )}
             {isLocked && (
               <span className="absolute -top-2 right-2 rounded-full bg-amber-300 px-1.5 py-[1px] text-[9px] font-black text-stone-950 shadow">
                 {isDraggingCard ? '松手释放' : '锁定'}
@@ -248,6 +289,24 @@ export function Roster({
                   : isFxCaster
                     ? `${fxBeam.icon} 出牌`
                     : `${fxBeam.icon} 目标`}
+              </span>
+            )}
+            {!isLocked && !(isFxCaster || isFxTarget) && operating && opBadge && (
+              <span
+                className={`absolute -top-2.5 right-2 inline-flex items-center gap-1 rounded-full border px-2 py-[1px] text-[10px] font-black shadow-md ${
+                  mine
+                    ? 'border-stone-950/60 bg-gradient-to-r from-yellow-200 to-amber-400 text-stone-950'
+                    : opBadge === '防御中' || opBadge === '作答中'
+                      ? 'border-rose-200/80 bg-rose-600 text-white'
+                      : opBadge === '思考中'
+                        ? 'border-indigo-200/80 bg-indigo-500 text-white'
+                        : opBadge === '决策中'
+                          ? 'border-purple-200/80 bg-purple-600 text-white'
+                          : 'border-amber-100/80 bg-amber-400 text-stone-950'
+                }`}
+              >
+                <span className="operator-ping inline-block h-1.5 w-1.5 rounded-full bg-current" />
+                {opIcon ?? <Zap className="h-2.5 w-2.5 fill-current" />} {opBadge}
               </span>
             )}
             <span

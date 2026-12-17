@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   BellRing,
   Dice5,
@@ -27,6 +27,8 @@ import {
   type PlayerPublicView,
 } from '@cataclysm/shared';
 import { IsometricBoard, type BoardPickerHandle } from '../canvas/IsometricBoard';
+import { buildPawnStyleMap } from '../canvas/pawnStyles';
+import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import { InterruptModals } from './InterruptModals';
 import { BribePactModal } from './BribePactModal';
 import { FinaleArenaModal } from './FinaleArenaModal';
@@ -36,6 +38,7 @@ import { CardDragGhost, CardTargetTray, type ActiveCardDrag } from './CardDragOv
 import type { ActiveActionFx } from './cardActionMeta';
 import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../stores/gameStore';
+import { formatOperatorNames, getTurnHighlight } from './turnStatus';
 
 import { Feed, Roster, TableMenu } from './TablePanels';
 
@@ -599,8 +602,11 @@ export function GameView({ view }: GameViewProps) {
   };
 
   const activePlayer = view.players.find((p) => p.id === view.activePlayerId);
-  const paused = view.config.botSpeed === 'paused' && (activePlayer?.isBot || !activePlayer?.isConnected);
-  const left = Math.max(0, Math.ceil(((view.phaseDeadlineMs ?? now) - now) / 1000));
+  const turnHighlight = useMemo(() => getTurnHighlight(view), [view]);
+  const pawnStyleMap = useMemo(() => buildPawnStyleMap(view.players), [view.players]);
+  const spotlightPawnStyle = turnHighlight.primaryOperator
+    ? pawnStyleMap.get(turnHighlight.primaryOperator.id) ?? null
+    : null;
   const latestLog = view.logs[view.logs.length - 1] ?? null;
   const showBigBroadcast = Boolean(latestLog && now - latestLog.timestamp < 5500);
   const showDamageAlert = Boolean(damageAlert && damageAlert.expiresAt > now);
@@ -616,7 +622,7 @@ export function GameView({ view }: GameViewProps) {
       return '🌙 黑夜阶段：请在弹窗里发动你的职业夜间技能，完成后天亮自动白拿 +2 张混装手牌！';
     }
     if (view.phase === 'BRIBE_AND_PACT_WINDOW') {
-      return '⛩️ 轮间密室：可以花元宝暗拍贿赂 AI 展博走后门，或签约拿免死+隐藏暗牌；不操作点【跳过直接进下轮】立刻继续！';
+      return '⛩️ 轮间密室：可以花元宝暗拍贿赂 AI 展博走后门，或签约拿免死+隐藏暗牌；不操作点【跳过 / 完成进下轮】立刻继续！';
     }
     if (view.phase === 'INTERRUPT_RESPONSE') {
       return '⚡ 触发紧急中断！被攻击时手牌多怕泄密就【弃光手牌】，想攒 5 元宝放大冒险就选【说真心话】拿 +2 元宝！';
@@ -697,18 +703,90 @@ export function GameView({ view }: GameViewProps) {
           </div>
         </div>
 
-        <div className="flex min-w-0 items-center gap-3 text-sm font-bold text-amber-100">
-          {view.phase === 'DAY_TURN_MAIN' && activePlayer ? <>
-            <span className="max-w-[28vw] truncate drop-shadow">{isMyDayTurn ? '⚔️ 轮到你行动' : `${activePlayer.name} 行动中`}</span>
-            <span role="timer" aria-label="白天行动剩余时间"
-              className={`rounded-lg border px-3 py-0.5 font-mono text-base font-black tabular-nums shadow-inner ${
-                left <= 10 && !paused
-                  ? 'border-rose-300 bg-rose-600 text-white animate-pulse'
-                  : 'border-amber-300/40 bg-black/50 text-amber-300'
-              }`}>
-              {paused ? 'AI 暂停' : `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`}
+        {/* Active Operator Spotlight Pill (replaces countdown timer) */}
+        <div
+          key={turnHighlight.transitionKey}
+          role="status"
+          aria-live="polite"
+          className={`turn-pill-pop flex min-w-0 max-w-[min(92vw,460px)] items-center gap-2.5 rounded-full border-2 px-3 py-1 transition-all ${
+            turnHighlight.isMyActionRequired
+              ? 'turn-pill-me border-yellow-200 text-stone-950'
+              : 'bg-slate-950/85 text-amber-50'
+          }`}
+          style={
+            turnHighlight.isMyActionRequired
+              ? undefined
+              : {
+                  borderColor: turnHighlight.accentHex,
+                  boxShadow: `0 0 20px ${turnHighlight.accentHex}70, inset 0 1px 0 rgba(255,255,255,0.18)`,
+                }
+          }
+        >
+          {turnHighlight.primaryOperator && spotlightPawnStyle ? (
+            <span
+              className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 shadow-md"
+              style={{
+                backgroundColor: turnHighlight.primaryOperator.colorHex,
+                borderColor: turnHighlight.isMyActionRequired ? '#422006' : '#fef08a',
+              }}
+              aria-hidden="true"
+            >
+              <PawnPortraitSvg
+                styleId={spotlightPawnStyle.id}
+                colorHex={turnHighlight.primaryOperator.colorHex}
+                className="h-[88%] w-[88%]"
+              />
+              <span
+                className="operator-ping absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-black/60"
+                style={{
+                  backgroundColor: turnHighlight.isMyActionRequired ? '#dc2626' : '#fde047',
+                }}
+              />
             </span>
-          </> : <span className="max-w-[30vw] truncate">{view.lastZhanboLine}</span>}
+          ) : (
+            <span className="relative flex h-3 w-3 shrink-0 items-center justify-center" aria-hidden="true">
+              {turnHighlight.operatingIds.length > 0 && (
+                <span
+                  className="operator-ping absolute inline-flex h-full w-full rounded-full opacity-80"
+                  style={{ backgroundColor: turnHighlight.accentHex }}
+                />
+              )}
+              <span
+                className="relative inline-flex h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: turnHighlight.accentHex }}
+              />
+            </span>
+          )}
+
+          <div className="min-w-0 leading-tight">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-black tracking-wide drop-shadow-sm">
+                {turnHighlight.headerTitle}
+              </span>
+              {turnHighlight.headerChip && (
+                <span
+                  className={`shrink-0 rounded-full px-2 py-[1px] text-[10px] font-black ${
+                    turnHighlight.isMyActionRequired
+                      ? 'bg-stone-950/90 text-amber-300'
+                      : turnHighlight.isPausedAi
+                        ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/60'
+                        : 'bg-white/15 text-amber-200'
+                  }`}
+                >
+                  {turnHighlight.headerChip}
+                </span>
+              )}
+            </div>
+            {turnHighlight.headerSub && (
+              <div
+                className={`truncate text-[11px] font-bold ${
+                  turnHighlight.isMyActionRequired ? 'text-stone-900/85' : 'text-amber-100/80'
+                }`}
+              >
+                {turnHighlight.headerSub}
+              </div>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <TableMenu view={view} />
@@ -808,6 +886,7 @@ export function GameView({ view }: GameViewProps) {
           <IsometricBoard
             ref={boardRef}
             view={view}
+            operatingPlayerId={turnHighlight.primaryOperator?.id ?? null}
             canPickPlayer={needsPlayerPick}
             isDraggingCard={isDraggingCard}
             hoveredTargetId={hoveredTargetId}
@@ -816,8 +895,11 @@ export function GameView({ view }: GameViewProps) {
           />
 
           {view.phase === 'NIGHT_ACTION' && me && !me.canActNight && (
-            <div className="absolute inset-x-0 bottom-5 z-20 mx-auto w-fit rounded-full border border-indigo-400/50 bg-indigo-950/90 px-4 py-1.5 text-xs font-bold text-indigo-200 shadow-lg">
-              🌙 你已提交夜间行动，等待其他玩家完成黑夜暗箱操作……
+            <div className="absolute inset-x-0 bottom-5 z-20 mx-auto w-fit max-w-[90%] rounded-full border-2 border-indigo-300/70 bg-indigo-950/95 px-4 py-1.5 text-center text-xs font-bold text-indigo-100 shadow-[0_0_22px_rgba(129,140,248,0.55)]">
+              🌙 你已提交夜间行动，
+              {turnHighlight.operatingIds.length > 0
+                ? `正在等待：${formatOperatorNames(view.players, turnHighlight.operatingIds, me.playerId, 4)} 提交……（不限时）`
+                : '正在结算黎明战报……'}
             </div>
           )}
 
@@ -918,7 +1000,11 @@ export function GameView({ view }: GameViewProps) {
       </div>
 
       {/* BOTTOM DOCK */}
-      <footer className="wood-panel border-x-0 border-b-0 px-4 pb-2 pt-1.5">
+      <footer
+        className={`wood-panel border-x-0 border-b-0 px-4 pb-2 pt-1.5 transition-shadow ${
+          turnHighlight.isMyActionRequired && isMyDayTurn ? 'dock-my-turn' : ''
+        }`}
+      >
         {view.isSpectator ? (
           <div className="py-2 text-center text-sm font-bold text-amber-200">
             👀 你当前处于【观战模式】，已自动隐藏所有玩家私密手牌、暗拍与暗身份防作弊。

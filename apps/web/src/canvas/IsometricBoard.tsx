@@ -19,6 +19,7 @@ export type { BoardPickHit, BoardPickerHandle } from './ThreeLegoBoard';
 
 interface IsometricBoardProps {
   view: ClientGameView;
+  operatingPlayerId?: string | null;
   canPickPlayer?: boolean;
   isDraggingCard?: boolean;
   hoveredTargetId?: string | null;
@@ -53,6 +54,7 @@ function loadAutoFollow(): boolean {
 export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>(function IsometricBoard(
   {
     view,
+    operatingPlayerId = null,
     canPickPlayer = false,
     isDraggingCard = false,
     hoveredTargetId = null,
@@ -130,6 +132,7 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         <ThreeLegoBoard
           ref={innerRef}
           view={view}
+          operatingPlayerId={operatingPlayerId}
           canPickPlayer={canPickPlayer}
           isDraggingCard={isDraggingCard}
           hoveredTargetId={hoveredTargetId}
@@ -149,6 +152,7 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         <LiteBoard25D
           ref={innerRef}
           view={view}
+          operatingPlayerId={operatingPlayerId}
           canPickPlayer={canPickPlayer}
           hoveredTargetId={hoveredTargetId}
           activeFx={activeFx}

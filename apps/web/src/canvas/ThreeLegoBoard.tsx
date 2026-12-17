@@ -34,6 +34,7 @@ export interface BoardPickerHandle {
 
 interface ThreeLegoBoardProps {
   view: ClientGameView;
+  operatingPlayerId?: string | null;
   canPickPlayer: boolean;
   isDraggingCard?: boolean;
   hoveredTargetId?: string | null;
@@ -75,6 +76,7 @@ interface CameraTween {
 interface PawnLabelEntry {
   el: HTMLElement;
   isMe: boolean;
+  isActive: boolean;
   pawnGroup: THREE.Group;
 }
 
@@ -192,6 +194,7 @@ interface PickablePawnMeta {
 export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>(function ThreeLegoBoard(
   {
     view,
+    operatingPlayerId = null,
     canPickPlayer,
     isDraggingCard = false,
     hoveredTargetId = null,
@@ -212,6 +215,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ClientGameView>(view);
   viewRef.current = view;
+  const operatingPlayerIdRef = useRef<string | null>(operatingPlayerId);
+  operatingPlayerIdRef.current = operatingPlayerId;
 
   const autoFollowRef = useRef(autoFollow);
   autoFollowRef.current = autoFollow;
@@ -256,6 +261,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
   const pawnLabelsRef = useRef<PawnLabelEntry[]>([]);
   const pickableMetaRef = useRef<Map<string, PickablePawnMeta>>(new Map());
   const activeHaloRef = useRef<THREE.Mesh | null>(null);
+  const activeOuterHaloRef = useRef<THREE.Mesh | null>(null);
+  const activeBeaconRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
   const meRingRef = useRef<THREE.Mesh | null>(null);
   const meBeaconRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
   const propellerRefs = useRef<THREE.Object3D[]>([]);
@@ -694,6 +701,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       pickableMetaRef.current.clear();
       pickableObjectsRef.current = [];
       activeHaloRef.current = null;
+      activeOuterHaloRef.current = null;
+      activeBeaconRef.current = null;
       meRingRef.current = null;
       meBeaconRef.current = null;
       propellerRefs.current = [];
@@ -836,6 +845,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       // 3d. 3D Distinct Sculpted Player Pawns facing radially outward + multi-step spiral hop
       const styleMap = buildPawnStyleMap(curView.players);
       const myPlayerId = curView.me?.playerId ?? null;
+      const activeId = operatingPlayerIdRef.current ?? curView.activePlayerId;
       const byTile = new Map<number, PlayerPublicView[]>();
       for (const p of curView.players) {
         if (!p.isAlive) continue;
@@ -850,8 +860,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         // Outward facing direction in computeTileSlots3D convention (cos(a)=dx, sin(a)=dz)
         const outwardSlotAngle = isSummit ? Math.PI / 2 : Math.PI / 2 - pose.angle;
         const group = [...rawGroup].sort((a, b) => {
-          const aRank = a.id === myPlayerId ? 2 : a.id === curView.activePlayerId ? 1 : 0;
-          const bRank = b.id === myPlayerId ? 2 : b.id === curView.activePlayerId ? 1 : 0;
+          const aRank = a.id === myPlayerId ? 2 : a.id === activeId ? 1 : 0;
+          const bRank = b.id === myPlayerId ? 2 : b.id === activeId ? 1 : 0;
           return bRank - aRank;
         });
         const slots = computeTileSlots3D(group.length, outwardSlotAngle);
@@ -896,7 +906,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
           pawnGroup.position.copy(targetVec);
 
           const isMe = player.id === myPlayerId;
-          const isActive = curView.activePlayerId === player.id;
+          const isActive = activeId === player.id;
           const canBePicked =
             callbacksRef.current.canPickPlayer && player.id !== myPlayerId && player.isAlive;
 
@@ -993,18 +1003,80 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
           }
 
           if (isActive) {
+            const innerR = (isMe ? 0.37 : 0.32) * pawnScale;
             const halo = new THREE.Mesh(
-              new THREE.TorusGeometry((isMe ? 0.37 : 0.31) * pawnScale, 0.028, 10, 28),
+              new THREE.TorusGeometry(innerR, 0.034, 10, 28),
               new THREE.MeshStandardMaterial({
-                color: 0xfacc15,
-                emissive: 0xfef08a,
-                emissiveIntensity: 1.45,
+                color: 0xfef08a,
+                emissive: 0xfacc15,
+                emissiveIntensity: 1.9,
               }),
             );
             halo.rotation.x = Math.PI / 2;
             halo.position.y = 0.075;
             pawnGroup.add(halo);
             activeHaloRef.current = halo;
+
+            const outerHalo = new THREE.Mesh(
+              new THREE.TorusGeometry(innerR * 1.32, 0.02, 10, 32),
+              new THREE.MeshBasicMaterial({
+                color: 0xfde047,
+                transparent: true,
+                opacity: 0.65,
+                depthWrite: false,
+              }),
+            );
+            outerHalo.rotation.x = Math.PI / 2;
+            outerHalo.position.y = 0.055;
+            pawnGroup.add(outerHalo);
+            activeOuterHaloRef.current = outerHalo;
+
+            if (!isMe) {
+              const activeDisc = new THREE.Mesh(
+                new THREE.CircleGeometry(0.31 * pawnScale, 24),
+                new THREE.MeshBasicMaterial({
+                  color: 0xfde047,
+                  transparent: true,
+                  opacity: 0.24,
+                  depthWrite: false,
+                }),
+              );
+              activeDisc.rotation.x = -Math.PI / 2;
+              activeDisc.position.y = 0.02;
+              pawnGroup.add(activeDisc);
+
+              const activeBeamTex = createLightBeamTexture('#fde047');
+              const activeBeamMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.15 * pawnScale, 0.3 * pawnScale, 2.45, 20, 1, true),
+                new THREE.MeshBasicMaterial({
+                  map: activeBeamTex,
+                  transparent: true,
+                  opacity: 0.24,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                  blending: THREE.AdditiveBlending,
+                }),
+              );
+              activeBeamMesh.position.y = 1.22;
+              pawnGroup.add(activeBeamMesh);
+
+              const beaconBaseY = scaledTopY + 0.34;
+              const beaconGroup = new THREE.Group();
+              beaconGroup.position.y = beaconBaseY;
+              const pointer = new THREE.Mesh(
+                new THREE.ConeGeometry(0.12, 0.24, 4),
+                new THREE.MeshStandardMaterial({
+                  color: 0xfef08a,
+                  emissive: 0xfacc15,
+                  emissiveIntensity: 1.95,
+                  roughness: 0.15,
+                }),
+              );
+              pointer.rotation.x = Math.PI;
+              beaconGroup.add(pointer);
+              pawnGroup.add(beaconGroup);
+              activeBeaconRef.current = { obj: beaconGroup, baseY: beaconBaseY };
+            }
           }
 
           let lockRingMesh: THREE.Mesh | null = null;
@@ -1068,14 +1140,23 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             nameEl.appendChild(labelTxt);
           }
 
+          if (isActive && !canBePicked) {
+            const activeTag = document.createElement('span');
+            activeTag.className = 'pawn-active-tag';
+            activeTag.textContent = isMe ? '你的回合' : '操作中';
+            nameEl.appendChild(activeTag);
+          }
+
           const nameObj = new CSS2DObject(nameEl);
           const labelY = isMe
             ? scaledTopY + 0.68
-            : scaledTopY + (isCrowded ? 0.14 + slot.labelLift * 0.7 : 0.22);
+            : isActive
+              ? Math.max(scaledTopY + 0.68, scaledTopY + (isCrowded ? 0.14 + slot.labelLift * 0.7 : 0.22))
+              : scaledTopY + (isCrowded ? 0.14 + slot.labelLift * 0.7 : 0.22);
           nameObj.position.set(0, labelY, 0);
-          nameObj.renderOrder = isMe ? 30 : canBePicked ? 18 : isActive ? 15 : 5;
+          nameObj.renderOrder = isMe ? 30 : isActive ? 24 : canBePicked ? 18 : 5;
           pawnGroup.add(nameObj);
-          pawnLabelsRef.current.push({ el: nameEl, isMe, pawnGroup });
+          pawnLabelsRef.current.push({ el: nameEl, isMe, isActive, pawnGroup });
           if (canBePicked && lockRingMesh) {
             pickableMetaRef.current.set(player.id, {
               player,
@@ -1291,7 +1372,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       const isNight = curView.timeOfDay === 'NIGHT';
       focusSpot.intensity += ((isNight ? 6.5 : 0) - focusSpot.intensity) * Math.min(1, dt * 4);
       if (isNight) {
-        const focusId = curView.activePlayerId ?? curView.me?.playerId;
+        const focusId = operatingPlayerIdRef.current ?? curView.activePlayerId ?? curView.me?.playerId;
         const focusPawn = focusId ? pawnMeshesRef.current.get(focusId) : null;
         if (focusPawn) {
           const p = focusPawn.position;
@@ -1341,7 +1422,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       for (const entry of pawnLabelsRef.current) {
         const p = entry.pawnGroup.position;
         const occluded = isPointBehindSpire(p.x, p.y, p.z, 0.42);
-        if (entry.isMe) {
+        if (entry.isMe || entry.isActive) {
           entry.el.classList.toggle('pawn-label-me-occluded', occluded);
         } else {
           entry.el.classList.toggle('pawn-label-occluded', occluded);
@@ -1354,8 +1435,19 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       );
 
       if (activeHaloRef.current) {
-        const s = 1 + Math.sin(t * 5) * 0.12;
+        const s = 1 + Math.sin(t * 5) * 0.13;
         activeHaloRef.current.scale.set(s, s, 1);
+      }
+      if (activeOuterHaloRef.current) {
+        const wave = (t * 0.9) % 1;
+        const os = 0.92 + wave * 0.42;
+        activeOuterHaloRef.current.scale.set(os, os, 1);
+        (activeOuterHaloRef.current.material as THREE.MeshBasicMaterial).opacity = (1 - wave) * 0.72;
+      }
+      if (activeBeaconRef.current) {
+        activeBeaconRef.current.obj.position.y =
+          activeBeaconRef.current.baseY + Math.sin(t * 5.0) * 0.095;
+        activeBeaconRef.current.obj.rotation.y = t * 2.5;
       }
       if (meRingRef.current) {
         const s = 1 + Math.sin(t * 3.4) * 0.1;
@@ -1413,6 +1505,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       renderTarget?.dispose();
       renderer.dispose();
       activeHaloRef.current = null;
+      activeOuterHaloRef.current = null;
+      activeBeaconRef.current = null;
       meRingRef.current = null;
       meBeaconRef.current = null;
       propellerRefs.current = [];
@@ -1435,10 +1529,10 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     }
   }, [isDraggingCard]);
 
-  // Re-sync dynamic 3D entities whenever game state or target-pick state changes
+  // Re-sync dynamic 3D entities whenever game state, active operator, or target-pick state changes
   useEffect(() => {
     syncDynamicRef.current?.();
-  }, [view, canPickPlayer]);
+  }, [view, canPickPlayer, operatingPlayerId]);
 
   // Sync dedicated 3D Card Action VFX controller & gently frame both caster and target on new cast
   useEffect(() => {

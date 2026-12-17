@@ -122,7 +122,7 @@ export function getTargetPreviewHint(
       swap_pos: `与对方第 ${target.position + 1} 格互换`,
       sky_maze: `在前方第 ${Math.min(41, target.position + 2)} 格砸高墙`,
       steal_copy: target.handCount > 0 ? '复制 1 张手牌 + 搜刮元宝' : '对方空手 · 仅搜刮元宝',
-      double_why: '发起 8 秒高压禁词 QTE',
+      double_why: '发起高压禁词 QTE',
       force_bacardi: 'HP -1 且微醺',
       extend_night: '锁定下轮黑夜',
       gold_siphon: '吸走最多 2 元宝',
@@ -185,7 +185,7 @@ export function getTargetPreviewHint(
         tone: target.isTipsy ? 'warn' : 'info',
       };
     case 'chaos_why_trap':
-      return { text: '发起 8 秒禁词“为什么”QTE', tone: 'danger' };
+      return { text: '发起禁词“为什么”QTE', tone: 'danger' };
     default:
       return { text: card.shortDesc ?? card.description, tone: 'info' };
   }

@@ -58,7 +58,6 @@ export class UnoBombFinaleSession implements FinaleSession {
   private bombStack = 0;
   private direction: 1 | -1 = 1;
   private activeIndex = 0;
-  private turnDeadlineMs: number;
   private ghostBanner: string | null = null;
   private winnerId: string | null = null;
   private winDetail: string | null = null;
@@ -94,8 +93,6 @@ export class UnoBombFinaleSession implements FinaleSession {
         eliminated: false,
       };
     });
-
-    this.turnDeadlineMs = Date.now() + 8_000;
   }
 
   private drawOne(): UnoBombCard {
@@ -130,7 +127,6 @@ export class UnoBombFinaleSession implements FinaleSession {
       if (!this.slots[idx].eliminated) moved += 1;
     }
     this.activeIndex = idx;
-    this.turnDeadlineMs = Date.now() + 8_000;
   }
 
   public handleAction(playerId: string, input: FinaleActionInput): FinaleActionResult {
@@ -227,7 +223,7 @@ export class UnoBombFinaleSession implements FinaleSession {
     return { ok: true };
   }
 
-  public tick(now: number, playersById: Map<string, ServerPlayerState>): { changed: boolean; logs: string[] } {
+  public tick(_now: number, playersById: Map<string, ServerPlayerState>): { changed: boolean; logs: string[] } {
     if (this.winnerId) return { changed: false, logs: [] };
     const logs: string[] = [];
 
@@ -247,13 +243,6 @@ export class UnoBombFinaleSession implements FinaleSession {
         const res = this.handleAction(active.playerId, { action: 'UNO_DRAW' });
         if (res.log) logs.push(res.log);
       }
-      return { changed: true, logs };
-    }
-
-    // Timeout auto-draw
-    if (now >= this.turnDeadlineMs) {
-      const res = this.handleAction(active.playerId, { action: 'UNO_DRAW' });
-      if (res.log) logs.push(`⏱️ 超时！${res.log}`);
       return { changed: true, logs };
     }
 
@@ -284,7 +273,7 @@ export class UnoBombFinaleSession implements FinaleSession {
       bombStack: this.bombStack,
       direction: this.direction,
       activeFinalistId: this.slots[this.activeIndex]?.playerId ?? '',
-      turnDeadlineMs: this.turnDeadlineMs,
+      turnDeadlineMs: null,
       finalists: this.slots.map((s) => ({
         playerId: s.playerId,
         name: s.name,

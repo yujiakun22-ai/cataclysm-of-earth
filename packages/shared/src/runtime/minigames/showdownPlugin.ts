@@ -86,7 +86,6 @@ export class ShowdownFinaleSession implements FinaleSession {
   private slots: ShowdownSlot[];
   private stage: 'BET_AND_SWAP' | 'REVEAL' = 'BET_AND_SWAP';
   private pot = 0;
-  private deadlineMs: number;
   private revealEndMs: number | null = null;
   private ghostBanner: string | null = null;
   private rng: () => number;
@@ -102,7 +101,6 @@ export class ShowdownFinaleSession implements FinaleSession {
     this.ghostIds = ghosts.map((g) => g.id);
     this.ghostHands = dealGhostCards('showdown', this.ghostIds);
     this.deck = buildPokerDeck(rng);
-    this.deadlineMs = Date.now() + 26_000;
 
     this.slots = finalists.map((f) => {
       const isLeader = f.id === summitLeaderId;
@@ -259,9 +257,9 @@ export class ShowdownFinaleSession implements FinaleSession {
       }
     }
 
-    if (this.stage === 'BET_AND_SWAP' && (now >= this.deadlineMs || this.slots.every((s) => s.locked))) {
+    if (this.stage === 'BET_AND_SWAP' && this.slots.every((s) => s.locked)) {
       this.enterReveal(now);
-      logs.push('🃏 极速创界梭哈时间到！全员摊牌比大小！');
+      logs.push('🃏 极速创界梭哈全员锁牌！立刻摊牌比大小！');
       changed = true;
     }
 
@@ -278,7 +276,7 @@ export class ShowdownFinaleSession implements FinaleSession {
       subtitle: FINALE_META.showdown.tagline,
       stage: this.stage,
       pot: this.pot,
-      deadlineMs: this.stage === 'REVEAL' ? (this.revealEndMs ?? Date.now()) : this.deadlineMs,
+      deadlineMs: this.stage === 'REVEAL' ? this.revealEndMs : null,
       finalists: this.slots.map((s) => {
         const showAll = this.stage === 'REVEAL' || (!isSpectator && viewerPlayerId === s.playerId);
         const evalRes = showAll ? evaluatePokerHand(s.hand) : undefined;

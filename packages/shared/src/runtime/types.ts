@@ -94,7 +94,7 @@ export interface ServerDefendInterrupt {
   sourceLabel: string;
   damage: number;
   remainingHits: number;
-  deadlineMs: number;
+  deadlineMs: number | null;
   resumePhase: GamePhase;
   retreatOnResolve?: number;
   partyTruthQuestion?: string;
@@ -108,7 +108,7 @@ export interface ServerWhyQteInterrupt {
   prompt: string;
   options: Array<{ id: string; text: string }>;
   trapOptionId: string;
-  deadlineMs: number;
+  deadlineMs: number | null;
   resumePhase: GamePhase;
   beamId?: string;
 }

@@ -119,11 +119,11 @@ type GamePhase =
   | 'LOBBY'                  // 大厅选配置、加机器人、准备
   | 'SETUP_DEAL'             // 秘密发职业/种族/手牌，3秒展示身份
   | 'DAY_NIGHT_FLIP'         // AI展博翻判定牌（含防连黑/连白保底）
-  | 'NIGHT_ACTION'           // 黑夜：30秒并行提交各自职业暗箱行动
+  | 'NIGHT_ACTION'           // 黑夜：不限时并行提交各自职业暗箱行动（全员提交后结算）
   | 'NIGHT_RESOLVE'          // 按固定优先级结算夜间行动并播报黎明战报
   | 'DAY_TURN_MAIN'          // 白天当前玩家回合：二选一（摸牌出牌 vs 掷D20跑图）
   | 'INTERRUPT_RESPONSE'     // 中断栈：防御二选一 / 无懈可击 / 灵魂拷问QTE / 迷宫摆放
-  | 'BRIBE_AND_PACT_WINDOW'  // 每轮末15秒：暗拍贿赂AI展博 & 神鬼契约窗口
+  | 'BRIBE_AND_PACT_WINDOW'  // 每轮末密室（不限时，全员就绪后推进）：暗拍贿赂AI展博 & 神鬼契约窗口
   | 'FINALE_INTRO'           // 创界山决赛圈入场 & 幽灵席位分配 & 抽选小游戏
   | 'FINALE_MINIGAME'        // 插件化跨界决胜子状态机运行中
   | 'GAME_OVER';             // 胜负结算、真相全揭晓（全员身份复盘）、称号颁奖

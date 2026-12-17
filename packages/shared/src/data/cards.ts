@@ -200,11 +200,11 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       kind: 'chaos_why_trap',
       family: 'chaos',
       name: '灵魂拷问（警报陷阱）',
-      description: '对 1 名玩家发起 8 秒反问 QTE！若对方手滑点到含“为什么”的选项，立刻响红警报并灌冰锐！',
+      description: '对 1 名玩家发起反问 QTE！若对方手滑点到含“为什么”的选项，立刻响红警报并灌冰锐！',
       requiresTarget: true,
       isAttack: false,
       actionTag: 'attack',
-      shortDesc: '8秒禁词拷问陷阱',
+      shortDesc: '禁词拷问陷阱',
     });
   }
   for (let i = 0; i < 4; i++) {
@@ -264,7 +264,7 @@ export const ZHANBO_LINES = {
   fumble1: '哈哈哈哈 1 点大失败！你踩到一块散落的乐高积木，疼得原地抱脚！',
   mazeDrop: '收到迷宫卡！作为至高无上的 AI 展博上帝，我决定把这堵墙严丝合缝地堵在领跑者脸上！',
   goldDare: '集齐金元宝！发动强制大冒险特权！',
-  bribeOpen: '本轮结束！进入 15 秒【暗拍贿赂 & 神鬼契约】密室时间——有元宝想走后门或签卖身契的抓紧！',
+  bribeOpen: '本轮结束！进入【暗拍贿赂 & 神鬼契约】密室时间——不限时思考，全员就绪后自动进入下轮！',
   bribeWin: '咳咳，某位不愿透露姓名的有缘人很有诚意，AI 展博上帝决定稍微偏心那么亿点点……',
   pactSigned: '雷声轰鸣！有人与上帝签下了【神鬼契约】——放弃直登优先权，换取免死庇护与 2 张传说隐藏攻击！',
   elderThunderHit: '正道的光！神仙长老发动【天雷诛杀】一击识破邪道真身！',

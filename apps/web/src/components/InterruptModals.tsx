@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Eye, Lightbulb, Moon, Shield, Sparkles, Trophy, Zap } from 'lucide-react';
+import { AlertTriangle, Eye, Lightbulb, Moon, Play, Shield, Sparkles, Trophy, Zap } from 'lucide-react';
 import { ROLE_DEFINITIONS, type ClientGameView, type SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
+import { buildPawnStyleMap } from '../canvas/pawnStyles';
+import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import type { ActiveActionFx } from './cardActionMeta';
 
 const TIPS_KEY = 'cataclysm_seen_tips_v1';
@@ -50,9 +52,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
   const showcaseActive = Boolean(activeFx && activeFx.expiresAtMs > now);
 
   useEffect(() => {
+    if (!activeFx) return;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 120);
     return () => clearInterval(t);
-  }, []);
+  }, [activeFx?.beam.id, activeFx?.expiresAtMs]);
 
   useEffect(() => {
     if (view.phase === 'GAME_OVER' && view.config.tutorialLesson) {
@@ -64,13 +68,16 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
   const me = view.me;
   const myPublic = view.players.find((p) => p.id === me?.playerId);
-  const aliveOthers = view.players.filter((p) => p.isAlive && p.id !== me?.playerId);
+  const alivePlayers = view.players.filter((p) => p.isAlive);
+  const aliveOthers = alivePlayers.filter((p) => p.id !== me?.playerId);
+  const styleMap = buildPawnStyleMap(view.players);
 
   // 1. Defend 二选一 Modal (Discard All vs Truth Disclosure vs 瞒天过海 Fake Truth!)
   if (view.phase === 'INTERRUPT_RESPONSE' && view.activeInterrupt?.kind === 'DEFEND_CHOICE') {
     const intr = view.activeInterrupt;
     const isDefender = me?.playerId === intr.defenderId;
-    const remainSec = Math.max(0, Math.ceil((intr.deadlineMs - now) / 1000));
+    const defenderPub = view.players.find((p) => p.id === intr.defenderId) ?? null;
+    const defenderStyle = defenderPub ? styleMap.get(defenderPub.id) ?? null : null;
     const waitingForImpact = Boolean(
       activeFx &&
         activeFx.beam.fromPlayerId === intr.attackerId &&
@@ -86,15 +93,43 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
         }`}
       >
         <div className="wood-panel w-full max-w-xl rounded-3xl border-2 border-rose-500/60 p-6 shadow-2xl">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-1 text-xs font-bold text-rose-300">
-              <Shield className="h-3.5 w-3.5" /> 防御二选一（剩余 {remainSec}s）
+              <Shield className="h-3.5 w-3.5" /> 防御二选一 · 不限时
             </span>
             {intr.remainingHits > 1 && (
               <span className="rounded-full bg-amber-500/25 px-2.5 py-0.5 text-xs font-bold text-amber-300">
                 🔥 暴击连击：还剩 {intr.remainingHits} 发
               </span>
             )}
+          </div>
+
+          <div
+            className={`mt-3.5 flex items-center gap-3 rounded-2xl border-2 px-3.5 py-2 ${
+              isDefender
+                ? 'turn-pill-me border-yellow-200 text-stone-950'
+                : 'border-rose-400/75 bg-rose-950/65 text-rose-50 shadow-[0_0_20px_rgba(251,113,133,0.4)]'
+            }`}
+          >
+            {defenderPub && defenderStyle && (
+              <span
+                className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-amber-100 shadow"
+                style={{ backgroundColor: defenderPub.colorHex }}
+                aria-hidden="true"
+              >
+                <PawnPortraitSvg
+                  styleId={defenderStyle.id}
+                  colorHex={defenderPub.colorHex}
+                  className="h-[88%] w-[88%]"
+                />
+                <span className="operator-ping absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-yellow-300" />
+              </span>
+            )}
+            <div className="min-w-0 text-xs font-black sm:text-sm">
+              {isDefender
+                ? '⚡ 轮到你做出防御抉择！（不限时思考）'
+                : `⏳ 当前操作：正在等待【${intr.defenderName}】做出防御抉择（不限时）`}
+            </div>
           </div>
 
           <h2 className="mt-4 text-xl font-black text-amber-100">
@@ -167,8 +202,19 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               )}
             </div>
           ) : (
-            <div className="mt-5 rounded-xl bg-black/40 p-4 text-center text-sm text-amber-200">
-              正在等待 <strong>{intr.defenderName}</strong> 做出灵魂抉择……（{remainSec}s）
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3 rounded-xl border border-amber-300/25 bg-black/40 p-4 text-center text-sm text-amber-200">
+              <span>
+                正在等待 <strong className="text-yellow-200">{intr.defenderName}</strong> 做出灵魂抉择……（
+                {view.config.botSpeed === 'paused' && defenderPub?.isBot ? 'AI 已暂停' : '不限时'}）
+              </span>
+              {myPublic?.isHost && view.config.botSpeed === 'paused' && defenderPub?.isBot && (
+                <button
+                  onClick={() => sendAction({ type: 'SET_BOT_SPEED', speed: 'normal' })}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-3 py-1 text-xs font-black text-stone-950 hover:bg-amber-200"
+                >
+                  <Play className="h-3 w-3 fill-current" /> 恢复 AI 行动
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -180,7 +226,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
   if (view.phase === 'INTERRUPT_RESPONSE' && view.activeInterrupt?.kind === 'WHY_QTE') {
     const intr = view.activeInterrupt;
     const isTarget = me?.playerId === intr.targetId;
-    const remainSec = Math.max(0, Math.ceil((intr.deadlineMs - now) / 1000));
+    const targetPub = view.players.find((p) => p.id === intr.targetId) ?? null;
+    const targetStyle = targetPub ? styleMap.get(targetPub.id) ?? null : null;
     const waitingForImpact = Boolean(
       activeFx &&
         activeFx.beam.fromPlayerId === intr.attackerId &&
@@ -196,11 +243,39 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
         }`}
       >
         <div className="wood-panel w-full max-w-lg rounded-3xl border-2 border-red-500 p-6 shadow-[0_0_50px_rgba(239,68,68,0.45)]">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/30 px-3 py-1 text-xs font-black text-red-200">
-              <AlertTriangle className="h-4 w-4" /> 🚨 灵魂拷问 QTE（{remainSec}s）
+              <AlertTriangle className="h-4 w-4" /> 🚨 灵魂拷问 QTE · 不限时
             </span>
             <span className="text-xs text-red-300">千万别点含“为什么”的选项！</span>
+          </div>
+
+          <div
+            className={`mt-3.5 flex items-center gap-3 rounded-2xl border-2 px-3.5 py-2 ${
+              isTarget
+                ? 'turn-pill-me border-yellow-200 text-stone-950'
+                : 'border-red-400/75 bg-red-950/65 text-red-50 shadow-[0_0_20px_rgba(248,113,113,0.4)]'
+            }`}
+          >
+            {targetPub && targetStyle && (
+              <span
+                className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-amber-100 shadow"
+                style={{ backgroundColor: targetPub.colorHex }}
+                aria-hidden="true"
+              >
+                <PawnPortraitSvg
+                  styleId={targetStyle.id}
+                  colorHex={targetPub.colorHex}
+                  className="h-[88%] w-[88%]"
+                />
+                <span className="operator-ping absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-yellow-300" />
+              </span>
+            )}
+            <div className="min-w-0 text-xs font-black sm:text-sm">
+              {isTarget
+                ? '⚡ 轮到你作答！（看清选项再点 · 不限时）'
+                : `⏳ 当前操作：正在等待【${intr.targetName}】作答（不限时）`}
+            </div>
           </div>
 
           <h2 className="mt-4 text-lg font-bold text-amber-100">{intr.prompt}</h2>
@@ -218,8 +293,19 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               ))}
             </div>
           ) : (
-            <div className="mt-5 rounded-xl bg-black/40 p-4 text-center text-sm text-rose-200">
-              {intr.attackerName} 正在逼问 <strong>{intr.targetName}</strong>，坐等红警报响起……
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3 rounded-xl border border-red-400/25 bg-black/40 p-4 text-center text-sm text-rose-200">
+              <span>
+                {intr.attackerName} 正在逼问 <strong className="text-yellow-200">{intr.targetName}</strong>，坐等红警报响起……（
+                {view.config.botSpeed === 'paused' && targetPub?.isBot ? 'AI 已暂停' : '不限时'}）
+              </span>
+              {myPublic?.isHost && view.config.botSpeed === 'paused' && targetPub?.isBot && (
+                <button
+                  onClick={() => sendAction({ type: 'SET_BOT_SPEED', speed: 'normal' })}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-3 py-1 text-xs font-black text-stone-950 hover:bg-amber-200"
+                >
+                  <Play className="h-3 w-3 fill-current" /> 恢复 AI 行动
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -231,16 +317,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
   if (view.phase === 'NIGHT_ACTION' && me && me.canActNight) {
     const role = ROLE_DEFINITIONS[me.roleId];
     const needsTarget = ['assassin', 'thief', 'immortal_elder', 'mage', 'demon_ranger'].includes(me.roleId);
-    const targetList = me.roleId === 'mage' ? view.players.filter((p) => p.isAlive) : aliveOthers;
+    const targetList = me.roleId === 'mage' ? alivePlayers : aliveOthers;
     const selected = nightTargetId || targetList[0]?.id || '';
-    const remainSec = view.phaseDeadlineMs ? Math.max(0, Math.ceil((view.phaseDeadlineMs - now) / 1000)) : 30;
 
     return (
-      <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-sm">
         <div className="w-full max-w-lg rounded-3xl border border-indigo-400/50 bg-slate-950/95 p-6 shadow-[0_0_60px_rgba(79,70,229,0.35)]">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/25 px-3 py-1 text-xs font-bold text-indigo-200">
-              <Moon className="h-3.5 w-3.5" /> 黑桃黑夜 · 暗箱行动（{remainSec}s）
+              <Moon className="h-3.5 w-3.5" /> 黑桃黑夜 · 暗箱行动（不限时）
             </span>
             <span
               className="rounded-full px-2.5 py-0.5 text-xs font-black text-white"
@@ -248,6 +333,31 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             >
               你的身份：{role.name}
             </span>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-indigo-400/25 bg-slate-900/80 px-3 py-2 text-[11px]">
+            <span className="font-bold text-indigo-300">行动进度：</span>
+            {alivePlayers.map((p) => {
+              const pending = !p.hasSubmittedNight;
+              const isSelf = p.id === me.playerId;
+              return (
+                <span
+                  key={p.id}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold ${
+                    pending
+                      ? isSelf
+                        ? 'border-yellow-300 bg-amber-400/25 text-yellow-200'
+                        : 'border-indigo-300/75 bg-indigo-500/30 text-indigo-100'
+                      : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300/80'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${pending ? 'operator-ping bg-amber-300' : 'bg-emerald-400'}`}
+                  />
+                  {isSelf ? '你' : p.name} · {pending ? '思考中' : '✓已提交'}
+                </span>
+              );
+            })}
           </div>
 
           <h2 className="mt-4 text-xl font-black text-indigo-100">

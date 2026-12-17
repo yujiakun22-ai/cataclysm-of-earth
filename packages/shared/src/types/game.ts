@@ -290,7 +290,7 @@ export interface DefendInterruptView {
   canDiscardAll: boolean;
   canFakeTruth: boolean;
   partyTruthQuestion?: string;
-  deadlineMs: number;
+  deadlineMs: number | null;
 }
 
 export interface WhyQteInterruptView {
@@ -301,7 +301,7 @@ export interface WhyQteInterruptView {
   targetName: string;
   prompt: string;
   options: Array<{ id: string; text: string }>;
-  deadlineMs: number;
+  deadlineMs: number | null;
 }
 
 export type ActiveInterruptView = DefendInterruptView | WhyQteInterruptView;

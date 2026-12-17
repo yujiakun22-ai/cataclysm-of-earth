@@ -100,7 +100,7 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
                 <div className="rounded-2xl border border-purple-500/30 bg-black/35 p-3.5">
                   <div className="text-sm font-black text-purple-300">第 3 步 · 轮间密室</div>
                   <p className="mt-1 text-stone-300">
-                    每轮结束开启 15 秒密室：可花元宝<strong>暗拍贿赂 AI 展博</strong>走后门，或逆风时在祭坛签署<strong>【神鬼契约】</strong>拿免死庇护与 2 张隐藏暗牌！
+                    每轮结束开启轮间密室（不限时，全员就绪后推进）：可花元宝<strong>暗拍贿赂 AI 展博</strong>走后门，或逆风时在祭坛签署<strong>【神鬼契约】</strong>拿免死庇护与 2 张隐藏暗牌！
                   </p>
                 </div>
               </div>
@@ -197,7 +197,7 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
               <div className="rounded-2xl border border-purple-500/35 bg-purple-950/30 p-3.5">
                 <div className="text-sm font-black text-purple-200">⛩️ 4. 暗拍贿赂 & 神鬼契约（第 4 轮起每 3 轮开启 1 次）</div>
                 <p className="mt-1">
-                  每 3 轮开启一次 15 秒密室：可出价 1–5 元宝贿赂 AI 展博（偷窥下轮昼夜 / 定向砸迷宫 / 下轮保底发锦囊，流拍返一半元宝）；踩过祭坛或血量 ≤3 或第 3 轮起可签<strong>神鬼契约</strong>——放弃直登终点优先权，换取 <strong>1 次免死庇护 + 12 种传说隐藏攻击 4 选 2</strong>！
+                  每 3 轮开启一次轮间密室（不限时，全员就绪后推进）：可出价 1–5 元宝贿赂 AI 展博（偷窥下轮昼夜 / 定向砸迷宫 / 下轮保底发锦囊，流拍返一半元宝）；踩过祭坛或血量 ≤3 或第 3 轮起可签<strong>神鬼契约</strong>——放弃直登终点优先权，换取 <strong>1 次免死庇护 + 12 种传说隐藏攻击 4 选 2</strong>！
                 </p>
               </div>
             </div>

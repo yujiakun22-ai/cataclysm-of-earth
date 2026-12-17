@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Bomb, Coins, Ghost, Lock, RefreshCw, Sparkles, Wine } from 'lucide-react';
+import { useState } from 'react';
+import { Bomb, Coins, Ghost, Lock, Play, RefreshCw, Sparkles, Wine, Zap } from 'lucide-react';
 import type {
   ClientGameView,
   UnoBombCard,
@@ -28,22 +28,18 @@ const UNO_COLOR_ZH: Record<UnoBombColor, string> = {
 
 export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
   const { sendAction } = useGameStore();
-  const [now, setNow] = useState(() => Date.now());
   const [wildColor, setWildColor] = useState<UnoBombColor>('red');
   const [ghostTargetId, setGhostTargetId] = useState('');
   const [ghostBottleA, setGhostBottleA] = useState(0);
   const [ghostBottleB, setGhostBottleB] = useState(2);
   const [bluffInput, setBluffInput] = useState('我刚偷看了，1 号瓶绝对是蓝莓真酿！');
 
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(t);
-  }, []);
-
   if (view.phase !== 'FINALE_MINIGAME' || !view.finale) return null;
 
   const finale = view.finale;
   const meId = view.me?.playerId ?? null;
+  const isHost = Boolean(meId && view.players.find((p) => p.id === meId)?.isHost);
+  const showResumeAi = isHost && view.config.botSpeed === 'paused' && view.players.some((p) => p.isBot && p.isAlive);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/85 p-3 backdrop-blur-md sm:p-6">
@@ -58,7 +54,15 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
             <p className="text-xs text-stone-300">{finale.subtitle}</p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {showResumeAi && (
+              <button
+                onClick={() => sendAction({ type: 'SET_BOT_SPEED', speed: 'normal' })}
+                className="inline-flex items-center gap-1 rounded-xl bg-amber-300 px-3 py-1.5 text-xs font-black text-stone-950 shadow hover:bg-amber-200"
+              >
+                <Play className="h-3 w-3 fill-current" /> 恢复 AI 行动
+              </button>
+            )}
             {finale.isFinalist && (
               <span className="rounded-xl bg-emerald-500/25 px-3 py-1.5 text-xs font-black text-emerald-300 ring-1 ring-emerald-400/50">
                 ⚔️ 你是决赛圈选手
@@ -80,33 +84,45 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
         )}
 
         {/* ==================== 1. SHOWDOWN (极速创界梭哈) ==================== */}
-        {finale.id === 'showdown' && (
+        {finale.id === 'showdown' && (() => {
+          const waitingLockNames = finale.finalists
+            .filter((f) => !f.locked)
+            .map((f) => (f.playerId === meId ? '你' : f.name));
+          return (
           <div className="mt-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between rounded-2xl bg-black/40 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-black/40 px-4 py-2.5 text-xs">
               <span className="font-bold text-amber-300">
                 💰 当前底池：{finale.pot} 筹码
               </span>
               <span className="font-black text-cyan-300">
                 {finale.stage === 'REVEAL'
                   ? '🔥 全员亮牌比大小！'
-                  : `⏳ 换牌与加注倒计时：${Math.max(0, Math.ceil((finale.deadlineMs - now) / 1000))}s`}
+                  : waitingLockNames.length > 0
+                    ? `不限时 · 等待锁牌：${waitingLockNames.join('、')}（全员锁牌后自动摊牌）`
+                    : '全员已锁牌，即将摊牌！'}
               </span>
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">
               {finale.finalists.map((f) => {
                 const isMe = f.playerId === meId;
+                const isOperating = finale.stage === 'BET_AND_SWAP' && !f.locked;
+                const isDone = finale.stage === 'BET_AND_SWAP' && f.locked;
                 const hiddenCount = Math.max(0, f.handCount - f.visibleCards.length);
                 return (
                   <div
                     key={f.playerId}
-                    className={`rounded-2xl border p-4 ${
-                      isMe
-                        ? 'border-amber-400 bg-amber-950/35'
-                        : 'border-amber-500/20 bg-black/35'
-                    }`}
+                    className={`rounded-2xl border-2 p-4 transition ${
+                      isOperating
+                        ? isMe
+                          ? 'seat-operating-me border-yellow-200 bg-amber-900/45'
+                          : 'seat-operating-other border-amber-300 bg-amber-950/40'
+                        : isMe
+                          ? 'border-amber-400/60 bg-amber-950/25'
+                          : 'border-amber-500/20 bg-black/35'
+                    } ${isDone ? 'opacity-75' : ''}`}
                   >
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2 font-black text-amber-50">
                         <span
                           className="inline-block h-3 w-3 rounded-full"
@@ -116,6 +132,16 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       </div>
                       <div className="flex items-center gap-2 text-amber-300">
                         <span>筹码 {f.chips}</span>
+                        {isOperating && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${
+                              isMe ? 'bg-yellow-300 text-stone-950' : 'bg-amber-400 text-stone-950'
+                            }`}
+                          >
+                            <span className="operator-ping inline-block h-1.5 w-1.5 rounded-full bg-stone-950" />
+                            <Zap className="h-2.5 w-2.5 fill-current" /> {isMe ? '待你操作' : '操作中'}
+                          </span>
+                        )}
                         {f.locked && <span className="text-emerald-400">🔒已锁牌</span>}
                       </div>
                     </div>
@@ -190,10 +216,16 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* ==================== 2. UNO BOMB (UNO 炸弹大逃杀) ==================== */}
-        {finale.id === 'uno_bomb' && (
+        {finale.id === 'uno_bomb' && (() => {
+          const activeUno = finale.finalists.find(
+            (f) => f.playerId === finale.activeFinalistId && !f.eliminated,
+          );
+          const isMyUnoTurn = Boolean(activeUno && activeUno.playerId === meId);
+          return (
           <div className="mt-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-500/30 bg-black/45 p-4">
               <div className="flex items-center gap-4">
@@ -209,8 +241,21 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                     {' · '}
                     {finale.direction === 1 ? '↻ 顺时针' : '↺ 逆时针'}
                   </div>
-                  <div className="mt-1 text-xs text-cyan-300">
-                    ⏱️ 出牌限时：{Math.max(0, Math.ceil((finale.turnDeadlineMs - now) / 1000))}s
+                  <div
+                    className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-xs font-black ${
+                      isMyUnoTurn
+                        ? 'turn-pill-me border-yellow-200 text-stone-950'
+                        : 'border-amber-300 bg-amber-500/20 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.4)]'
+                    }`}
+                  >
+                    <span
+                      className={`operator-ping inline-block h-2 w-2 rounded-full ${
+                        isMyUnoTurn ? 'bg-red-600' : 'bg-yellow-300'
+                      }`}
+                    />
+                    {isMyUnoTurn
+                      ? '🔥 轮到你出牌 · 不限时'
+                      : `⚡ 当前操作：${activeUno?.name ?? '结算中'} · 不限时`}
                   </div>
                   {finale.bombStack > 0 && (
                     <div className="mt-1.5 inline-flex animate-bounce items-center gap-1 rounded-full bg-red-600 px-3 py-0.5 text-xs font-black text-white">
@@ -223,19 +268,33 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
               {/* Finalist counts */}
               <div className="flex flex-wrap gap-2">
                 {finale.finalists.map((f) => {
-                  const isTurn = finale.activeFinalistId === f.playerId;
+                  const isTurn = finale.activeFinalistId === f.playerId && !f.eliminated;
+                  const isSelf = f.playerId === meId;
                   return (
                     <div
                       key={f.playerId}
-                      className={`rounded-xl border px-3 py-2 text-xs ${
+                      className={`relative rounded-xl border-2 px-3 py-2 text-xs transition ${
                         f.eliminated
-                          ? 'border-stone-700 bg-stone-900/50 text-stone-500 line-through'
+                          ? 'border-stone-700 bg-stone-900/50 text-stone-500 line-through opacity-60'
                           : isTurn
-                            ? 'border-amber-400 bg-amber-500/20 font-black text-amber-100 ring-2 ring-amber-400'
-                            : 'border-stone-700 bg-black/40 text-stone-200'
+                            ? isSelf
+                              ? 'seat-operating-me scale-[1.04] border-yellow-200 bg-amber-400/35 font-black text-yellow-100'
+                              : 'seat-operating-other scale-[1.04] border-amber-300 bg-amber-500/25 font-black text-amber-100'
+                            : 'border-stone-700 bg-black/40 text-stone-200 opacity-75'
                       }`}
                     >
-                      <div>{f.name}</div>
+                      {isTurn && (
+                        <span className="absolute -top-2.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-yellow-300 px-1.5 py-[1px] text-[9px] font-black text-stone-950 shadow">
+                          <Zap className="h-2.5 w-2.5 fill-current" /> {isSelf ? '你的回合' : '出牌中'}
+                        </span>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="inline-block h-2 w-2 rounded-full"
+                          style={{ backgroundColor: f.colorHex }}
+                        />
+                        {f.name}
+                      </div>
                       <div className="text-[11px] text-amber-300">
                         {f.eliminated ? '💀爆仓出局' : `🃏 ${f.handCount}/9 张`}
                       </div>
@@ -253,7 +312,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                 <div className="rounded-2xl border border-amber-400/40 bg-black/35 p-4">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-amber-200">
-                      {isMyTurn ? '🔥 轮到你极速出牌！' : '等待对手出牌……'}
+                      {isMyTurn ? '🔥 轮到你出牌！（不限时思考）' : `等待 ${activeUno?.name ?? '对手'} 出牌……`}
                     </span>
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] text-stone-400">+4 变色预设：</span>
@@ -305,23 +364,59 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
               );
             })()}
           </div>
-        )}
+          );
+        })()}
 
         {/* ==================== 3. BACARDI GUESS (百加得冰锐盲猜局) ==================== */}
         {finale.id === 'bacardi_guess' && (
           <div className="mt-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between rounded-2xl bg-black/45 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-black/45 px-4 py-2.5 text-xs">
               <span className="font-black text-cyan-300">
                 {finale.stage === 'PEEK_AND_BLUFF'
                   ? `👀 第 1 阶段：秘密偷看酒瓶标签 & 吹牛误导（剩 ${finale.peeksLeftForMe} 次偷看）`
                   : finale.stage === 'CLAIM_BOTTLE'
-                    ? '🍾 第 2 阶段：快抢下你最看好的百加得冰锐！'
+                    ? '🍾 第 2 阶段：抢下你最看好的百加得冰锐！'
                     : '🥂 开盖干杯！揭晓真酿与特辣芥末毒酒！'}
               </span>
               <span className="font-bold text-amber-300">
-                ⏳ {Math.max(0, Math.ceil((finale.deadlineMs - now) / 1000))}s
+                {finale.stage === 'REVEAL' ? '🥂 开盖中…' : '不限时 · 全员完成后进入下一阶段'}
               </span>
             </div>
+
+            {finale.stage !== 'REVEAL' && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-cyan-400/25 bg-black/35 px-3 py-2 text-[11px]">
+                <span className="font-bold text-cyan-200">选手进度：</span>
+                {finale.finalists.map((f) => {
+                  const isPeek = finale.stage === 'PEEK_AND_BLUFF';
+                  const pending = isPeek ? !f.hasFinishedPeek : f.claimedBottleIndex === null;
+                  const isSelf = f.playerId === meId;
+                  return (
+                    <span
+                      key={f.playerId}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold ${
+                        pending
+                          ? isSelf
+                            ? 'border-yellow-300 bg-amber-400/30 text-yellow-100'
+                            : 'border-cyan-300/80 bg-cyan-500/30 text-cyan-100'
+                          : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300/80'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${pending ? 'operator-ping bg-amber-300' : 'bg-emerald-400'}`}
+                      />
+                      {isSelf ? '你' : f.name} ·{' '}
+                      {isPeek
+                        ? pending
+                          ? '⏳ 偷看中'
+                          : '✓ 已偷看'
+                        : pending
+                          ? '⏳ 抢瓶中'
+                          : '✓ 已抢瓶'}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
             {/* 5 Bottles Row */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">

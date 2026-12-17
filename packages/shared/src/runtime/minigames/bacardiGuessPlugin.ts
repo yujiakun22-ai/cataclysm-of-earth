@@ -55,7 +55,6 @@ export class BacardiGuessFinaleSession implements FinaleSession {
   private ghostPeeked: Record<string, Record<number, BottleQuality>> = {};
   private ghostHints: string[] = [];
   private ghostBanner: string | null = null;
-  private deadlineMs: number;
   private revealEndMs: number | null = null;
   private rng: () => number;
 
@@ -96,8 +95,6 @@ export class BacardiGuessFinaleSession implements FinaleSession {
         isSummitLeader: isLeader,
       };
     });
-
-    this.deadlineMs = Date.now() + 14_000;
   }
 
   public handleAction(playerId: string, input: FinaleActionInput): FinaleActionResult {
@@ -112,9 +109,8 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       slot.peekedBottles[idx] = this.bottles[idx].quality;
       slot.peeksLeft -= 1;
 
-      if (this.slots.every((s) => s.peeksLeft === 0)) {
+      if (this.slots.every((s) => s.peeksLeft <= 0)) {
         this.stage = 'CLAIM_BOTTLE';
-        this.deadlineMs = Date.now() + 14_000;
       }
       return { ok: true, log: `👀 ${slot.name} 悄悄凑近偷看了一瓶百加得冰锐的标签……` };
     }
@@ -219,10 +215,9 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           break;
         }
       }
-      if (this.stage === 'PEEK_AND_BLUFF' && now >= this.deadlineMs) {
+      if (this.stage === 'PEEK_AND_BLUFF' && this.slots.every((s) => s.peeksLeft <= 0)) {
         this.stage = 'CLAIM_BOTTLE';
-        this.deadlineMs = now + 14_000;
-        logs.push('🍾 偷看结束！现在进入【抢酒锁定阶段】，快抢下你最看好的那瓶百加得冰锐！');
+        logs.push('🍾 全员偷看完毕！现在进入【抢酒锁定阶段】，快抢下你最看好的那瓶百加得冰锐！');
         changed = true;
       }
     } else if (this.stage === 'CLAIM_BOTTLE') {
@@ -244,9 +239,9 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           }
         }
       }
-      if (this.stage === 'CLAIM_BOTTLE' && now >= this.deadlineMs) {
+      if (this.stage === 'CLAIM_BOTTLE' && this.slots.every((s) => s.claimedBottleIndex !== null)) {
         this.enterReveal(now);
-        logs.push('🥂 时间到！全员同时开盖干杯，看看谁喝到了极品蓝莓真酿、谁中了特辣芥末毒酒！');
+        logs.push('🥂 全员锁定完毕！同时开盖干杯，看看谁喝到了极品蓝莓真酿、谁中了特辣芥末毒酒！');
         changed = true;
       }
     }
@@ -281,7 +276,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       title: FINALE_META.bacardi_guess.name,
       subtitle: FINALE_META.bacardi_guess.tagline,
       stage: this.stage,
-      deadlineMs: this.stage === 'REVEAL' ? (this.revealEndMs ?? Date.now()) : this.deadlineMs,
+      deadlineMs: this.stage === 'REVEAL' ? this.revealEndMs : null,
       peeksLeftForMe: mySlot?.peeksLeft ?? 0,
       bottles: this.bottles.map((b) => {
         const claimer = this.slots.find((s) => s.playerId === b.claimedByPlayerId);
@@ -306,6 +301,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           playerId: s.playerId,
           name: s.name,
           colorHex: s.colorHex,
+          hasFinishedPeek: s.peeksLeft <= 0,
           claimedBottleIndex: s.claimedBottleIndex,
           bluffNote: s.bluffNote,
           score: this.stage === 'REVEAL' && b ? QUALITY_INFO[b.quality].points : undefined,

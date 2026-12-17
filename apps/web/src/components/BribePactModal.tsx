@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Coins, FastForward, Flame, Lightbulb, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   HIDDEN_ATTACK_POOL,
@@ -45,27 +45,49 @@ export function BribePactModal({ view }: BribePactModalProps) {
   const [demand, setDemand] = useState<BribeDemand>('PEEK_NEXT_PHASE');
   const [mazeTargetId, setMazeTargetId] = useState('');
   const [pickedPacts, setPickedPacts] = useState<HiddenAttackId[]>([]);
-  const [now, setNow] = useState(() => Date.now());
   const [tipDismissed, setTipDismissed] = useState(() => hasSeenChamberTip());
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(t);
-  }, []);
 
   if (view.phase !== 'BRIBE_AND_PACT_WINDOW') return null;
 
   const me = view.me;
   const myPublic = view.players.find((p) => p.id === me?.playerId);
-  const aliveOthers = view.players.filter((p) => p.isAlive && p.id !== me?.playerId);
-  const remainSec = view.phaseDeadlineMs ? Math.max(0, Math.ceil((view.phaseDeadlineMs - now) / 1000)) : 15;
+  const alivePlayers = view.players.filter((p) => p.isAlive);
+  const aliveOthers = alivePlayers.filter((p) => p.id !== me?.playerId);
+
+  const renderStatusRow = () => (
+    <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/25 bg-black/40 px-3 py-2 text-[11px]">
+      <span className="font-bold text-amber-300">当前进度：</span>
+      {alivePlayers.map((p) => {
+        const pending = !p.hasSkippedWindow;
+        const isSelf = p.id === me?.playerId;
+        return (
+          <span
+            key={p.id}
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold ${
+              pending
+                ? isSelf
+                  ? 'border-yellow-300 bg-amber-400/30 text-yellow-100'
+                  : 'border-purple-300/80 bg-purple-600/35 text-purple-100'
+                : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300/80'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${pending ? 'operator-ping bg-amber-300' : 'bg-emerald-400'}`}
+            />
+            {isSelf ? '你' : p.name} · {pending ? '⏳ 决策中' : '✓ 已就绪'}
+          </span>
+        );
+      })}
+    </div>
+  );
 
   if (!me || !myPublic || !myPublic.isAlive) {
     return (
       <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-        <div className="wood-panel max-w-md rounded-3xl p-6 text-center">
-          <div className="text-lg font-black text-amber-200">⛩️ 暗拍贿赂 & 神鬼契约窗口（{remainSec}s）</div>
-          <p className="mt-2 text-xs text-stone-300">存活玩家正在背地里贿赂 AI 展博或签订神鬼契约……</p>
+        <div className="wood-panel w-full max-w-md rounded-3xl p-6 text-center">
+          <div className="text-lg font-black text-amber-200">⛩️ 暗拍贿赂 & 神鬼契约窗口 · 不限时</div>
+          <p className="mt-2 text-xs text-stone-300">存活玩家正在背地里贿赂 AI 展博或签订神鬼契约，全员就绪后自动进入下轮……</p>
+          <div className="text-left">{renderStatusRow()}</div>
         </div>
       </div>
     );
@@ -84,12 +106,12 @@ export function BribePactModal({ view }: BribePactModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="wood-panel w-full max-w-3xl rounded-3xl border-2 border-amber-400/50 p-5 sm:p-6">
+    <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
+      <div className="wood-panel my-auto w-full max-w-3xl rounded-3xl border-2 border-amber-400/50 p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 pb-3">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-0.5 text-xs font-black text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" /> 轮间密室 · 剩余 {remainSec}s
+              <Sparkles className="h-3.5 w-3.5" /> 轮间密室 · 不限时（全员就绪后推进）
             </span>
             <h2 className="mt-1 text-xl font-black text-amber-100">
               暗拍贿赂 AI 展博 & 神鬼契约祭坛
@@ -105,10 +127,12 @@ export function BribePactModal({ view }: BribePactModalProps) {
               className="flex items-center gap-1 rounded-xl border border-stone-500 bg-stone-800 px-3 py-1.5 text-xs font-bold text-stone-100 hover:bg-stone-700 disabled:opacity-45"
             >
               <FastForward className="h-3.5 w-3.5" />
-              {myPublic.hasSkippedWindow ? '已就绪，等待他人…' : '跳过直接进下轮'}
+              {myPublic.hasSkippedWindow ? '已就绪，等待他人…' : '跳过 / 完成进下轮'}
             </button>
           </div>
         </div>
+
+        {renderStatusRow()}
 
         {!tipDismissed && (
           <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-950/45 px-3 py-2 text-[11px] text-emerald-100">
