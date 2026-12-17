@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Check, ChevronRight, Coins, Crown, Eye, Heart, History, Menu, MessageCircle, ScrollText, Send, X } from 'lucide-react';
+import { BookOpen, ChevronRight, Coins, Crown, Eye, Heart, History, Menu, MessageCircle, ScrollText, Send, X } from 'lucide-react';
 import {
   ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS,
   type ClientGameView, type PlayerPublicView, type RoleId,
 } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
-import { TABLE_THEMES, type TableTheme } from '../canvas/themes';
+import { buildPawnStyleMap } from '../canvas/pawnStyles';
+import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 
 type ViewProps = { view: ClientGameView };
 
@@ -164,6 +165,7 @@ export function Roster({ view, pick, prompt }: ViewProps & {
   const [opened, setOpened] = useState('');
   const detail = view.players.find(p => p.id === opened);
   const me = view.me;
+  const styleMap = buildPawnStyleMap(view.players);
   return (
     <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 lg:flex-col">
       <div className="hidden items-center justify-between border-b border-amber-300/20 px-1.5 pb-1.5 text-xs font-black text-amber-200 lg:flex">
@@ -177,19 +179,26 @@ export function Roster({ view, pick, prompt }: ViewProps & {
         const eligible = !!prompt && !mine && p.isAlive;
         const knownRole = p.revealedRoleId ?? me?.inspectedRoles[p.id];
         const excludedCount = !mine && !knownRole ? collectExcludedRoles(p).size : 0;
+        const pawnStyle = styleMap.get(p.id)!;
         return (
-          <button key={p.id} title={eligible ? '选择目标' : '查看情报、推理笔记与身份指认'}
+          <button key={p.id} title={eligible ? `选择目标（${pawnStyle.label}）` : `查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
             disabled={!!prompt && !eligible}
             className={`seat flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs transition ${
               eligible
                 ? 'border-rose-400 bg-rose-950/75 ring-1 ring-rose-300'
                 : active
                   ? 'border-amber-300 bg-gradient-to-r from-amber-500/25 to-amber-950/35 ring-1 ring-amber-300/60'
-                  : 'border-amber-200/15 bg-black/30'
+                  : mine
+                    ? 'border-cyan-400/55 bg-gradient-to-r from-cyan-500/20 to-cyan-950/30 ring-1 ring-cyan-300/40'
+                    : 'border-amber-200/15 bg-black/30'
             } ${p.isAlive ? '' : 'opacity-60'}`}
             onClick={() => eligible ? pick(p) : setOpened(p.id)}>
-            <span className="avatar relative shrink-0" style={{ backgroundColor: p.colorHex }}>
-              {p.name.replace(/^AI·/, '').slice(0, 1)}
+            <span
+              className={`avatar relative shrink-0 ${mine ? 'avatar-me' : ''}`}
+              style={{ backgroundColor: p.colorHex }}
+              aria-hidden="true"
+            >
+              <PawnPortraitSvg styleId={pawnStyle.id} colorHex={p.colorHex} className="h-[88%] w-[88%]" />
               {p.isHost && <Crown className="absolute -top-2 -left-1 fill-amber-400 text-amber-200" size={13}/>}
             </span>
             <span className="min-w-0 flex-1">
@@ -309,9 +318,7 @@ export function Feed({ view }: ViewProps) {
   );
 }
 
-export function TableMenu({ view, theme, setTheme }: ViewProps & {
-  theme: TableTheme; setTheme: (value: TableTheme) => void;
-}) {
+export function TableMenu({ view }: ViewProps) {
   const [open, setOpen] = useState(false);
   const { sendAction, setShowGuideModal } = useGameStore();
   const host = view.players.find(p => p.id === view.me?.playerId)?.isHost;
@@ -323,13 +330,6 @@ export function TableMenu({ view, theme, setTheme }: ViewProps & {
         <button onClick={() => { setOpen(false); setShowGuideModal(true); }} className="flex items-center gap-2 font-bold text-amber-200">
           <BookOpen size={16}/> 玩法图鉴
         </button>
-        <h3 className="mt-6 mb-2">棋盘主题</h3>
-        {Object.values(TABLE_THEMES).map(t => <button key={t.id}
-          onClick={() => setTheme(t.id)} aria-pressed={theme === t.id}
-          className="mb-2 flex w-full items-center gap-2 rounded-xl border border-white/10 p-3 aria-pressed:border-amber-300">
-          <span className="size-4 rounded-full" style={{ backgroundColor: t.accent }}/>{t.name}
-          {theme === t.id && <Check size={16} className="ml-auto text-amber-200"/>}
-        </button>)}
         {host && view.players.some(p => p.isBot) && <>
           <h3 className="mt-6 mb-2">AI 调速</h3>
           <div className="grid grid-cols-4 gap-2">

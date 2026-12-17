@@ -33,7 +33,6 @@ import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../stores/gameStore';
 
 import { Feed, Roster, TableMenu } from './TablePanels';
-import { TABLE_THEMES, type TableTheme } from '../canvas/themes';
 
 interface GameViewProps {
   view: ClientGameView;
@@ -55,13 +54,6 @@ export function GameView({ view }: GameViewProps) {
     toggleCoach,
   } = useGameStore();
 
-  const [theme, setTheme] = useState<TableTheme>(() => {
-    try {
-      const key = localStorage.getItem('table-theme');
-      if (key && Object.hasOwn(TABLE_THEMES, key)) return key as TableTheme;
-    } catch { /* Private browsing */ }
-    return 'ember';
-  });
   const [showRoleCard, setShowRoleCard] = useState(true);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [now, setNow] = useState(() => Date.now());
@@ -232,7 +224,6 @@ export function GameView({ view }: GameViewProps) {
 
   return (
     <div
-      data-theme={theme}
       className={`game-table relative flex min-h-screen flex-col ${
         isAlarmFlashing ? 'alarm-strobe-overlay' : ''
       }`}
@@ -292,10 +283,7 @@ export function GameView({ view }: GameViewProps) {
           </> : <span className="max-w-[30vw] truncate">{view.lastZhanboLine}</span>}
         </div>
         <div className="flex items-center gap-2">
-          <TableMenu view={view} theme={theme} setTheme={value => {
-            setTheme(value);
-            try { localStorage.setItem('table-theme', value); } catch { /* Session only */ }
-          }}/>
+          <TableMenu view={view} />
           <div
             className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-black transition ${
               isAlarmFlashing
@@ -378,46 +366,46 @@ export function GameView({ view }: GameViewProps) {
         >
           <IsometricBoard
             view={view}
-            theme={theme}
             canPickPlayer={needsPlayerPick}
             onPickPlayer={handlePlayerCardClick}
           />
 
           {view.phase === 'NIGHT_ACTION' && me && !me.canActNight && (
-            <div className="absolute inset-x-0 bottom-5 mx-auto w-fit rounded-full border border-indigo-400/50 bg-indigo-950/90 px-4 py-1.5 text-xs font-bold text-indigo-200 shadow-lg">
+            <div className="absolute inset-x-0 bottom-5 z-20 mx-auto w-fit rounded-full border border-indigo-400/50 bg-indigo-950/90 px-4 py-1.5 text-xs font-bold text-indigo-200 shadow-lg">
               🌙 你已提交夜间行动，等待其他玩家完成黑夜暗箱操作……
             </div>
           )}
 
-          {/* Top Floating Broadcast & Personal HP-Drop Alert Stack */}
-          {(showDamageAlert || (showBigBroadcast && latestLog)) && (
-            <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-col items-center gap-2 px-3">
-              {showDamageAlert && damageAlert && (
-                <div
-                  role="status"
-                  aria-live="assertive"
-                  className="w-max max-w-[85%] rounded-2xl border-2 border-rose-400 bg-rose-950/95 px-4 py-2 text-center text-xs font-black text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.65)] backdrop-blur-md"
-                >
-                  💔 你的生命 {damageAlert.event.delta}（HP {damageAlert.event.prevHp} →{' '}
-                  {damageAlert.event.newHp}）· 来源：{damageAlert.event.source}
-                </div>
-              )}
+          {/* Urgent Personal HP-Drop Alert (top center, below toolbar) */}
+          {showDamageAlert && damageAlert && (
+            <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3">
+              <div
+                role="status"
+                aria-live="assertive"
+                className="w-max max-w-[85%] rounded-2xl border-2 border-rose-400 bg-rose-950/95 px-4 py-2 text-center text-xs font-black text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.65)] backdrop-blur-md"
+              >
+                💔 你的生命 {damageAlert.event.delta}（HP {damageAlert.event.prevHp} →{' '}
+                {damageAlert.event.newHp}）· 来源：{damageAlert.event.source}
+              </div>
+            </div>
+          )}
 
-              {showBigBroadcast && latestLog && (
-                <div
-                  className={`line-clamp-2 w-max max-w-[65%] rounded-2xl border px-4 py-2 text-center text-xs font-bold shadow-2xl backdrop-blur-md transition-all ${
-                    latestLog.tone === 'alarm'
-                      ? 'border-red-400 bg-red-950/90 text-red-100'
-                      : latestLog.tone === 'gold'
-                        ? 'border-amber-400 bg-amber-950/90 text-amber-100'
-                        : latestLog.tone === 'danger'
-                          ? 'border-rose-400 bg-rose-950/90 text-rose-100'
-                          : 'border-cyan-400/50 bg-slate-950/85 text-cyan-100'
-                  }`}
-                >
-                  {latestLog.text}
-                </div>
-              )}
+          {/* Routine Floating Broadcast Pill (tucked bottom-right so the summit temple stays unobstructed) */}
+          {showBigBroadcast && latestLog && !(selectingGoldDare && isMyDayTurn) && (
+            <div className="pointer-events-none absolute bottom-10 right-3 z-20 flex justify-end sm:bottom-2.5">
+              <div
+                className={`line-clamp-2 max-w-[min(82vw,340px)] rounded-xl border px-3 py-1.5 text-right text-[11px] font-bold shadow-2xl backdrop-blur-md transition-all sm:max-w-[380px] ${
+                  latestLog.tone === 'alarm'
+                    ? 'border-red-400 bg-red-950/90 text-red-100'
+                    : latestLog.tone === 'gold'
+                      ? 'border-amber-400 bg-amber-950/90 text-amber-100'
+                      : latestLog.tone === 'danger'
+                        ? 'border-rose-400 bg-rose-950/90 text-rose-100'
+                        : 'border-cyan-400/50 bg-slate-950/85 text-cyan-100'
+                }`}
+              >
+                {latestLog.text}
+              </div>
             </div>
           )}
 

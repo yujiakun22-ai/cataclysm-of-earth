@@ -2,103 +2,192 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   BOARD_TILES,
+  SUMMIT_TILE_INDEX,
   type BoardTile,
   type ClientGameView,
   type PlayerPublicView,
 } from '@cataclysm/shared';
-import { TABLE_THEMES, TILE_ICONS, tileGridCoord, type TableTheme } from './themes';
+import { SUMMIT_DAIS_Y, spireCoreRadius, tileWorldPose } from './themes';
+import { buildPawnStyleMap, computeTileSlots3D, shortPawnName } from './pawnStyles';
+import { buildPawnModel3D, createLightBeamTexture } from './pawnModel3D';
+import { buildSokaizanSpire } from './spireSceneBuilder';
+
+export type CameraPreset = 'hero' | 'top';
 
 interface ThreeLegoBoardProps {
   view: ClientGameView;
-  theme: TableTheme;
   canPickPlayer: boolean;
   onPickPlayer?: (p: PlayerPublicView) => void;
   onHoverTile: (t: BoardTile | null) => void;
   onPinTile: (t: BoardTile) => void;
   onFallback25D: () => void;
+  autoFollow: boolean;
+  cameraPreset: CameraPreset;
+  presetSignal: number;
+  rotateSignal: number;
   resetSignal: number;
+  focusMeSignal: number;
 }
 
 interface PawnAnim3D {
-  tileIndex: number;
-  from: THREE.Vector3;
-  to: THREE.Vector3;
+  fromTileIdx: number;
+  toTileIdx: number;
+  fromSlot: THREE.Vector3;
+  toSlot: THREE.Vector3;
   startMs: number;
   durationMs: number;
 }
 
-const TILE_SPACING = 1.18;
-const DEFAULT_CAM_POS = new THREE.Vector3(8.5, 11.4, 8.5);
-const DEFAULT_CAM_TARGET = new THREE.Vector3(0, 0.85, 0);
-
-function tileWorldCenter(index: number): { x: number; y: number; z: number } {
-  const { gx, gz, height } = tileGridCoord(index);
-  return {
-    x: (gx - 3) * TILE_SPACING,
-    y: height,
-    z: (gz - 3) * TILE_SPACING,
-  };
+interface CameraTween {
+  fromTheta: number;
+  toTheta: number;
+  fromPhi: number;
+  toPhi: number;
+  fromRadius: number;
+  toRadius: number;
+  fromTarget: THREE.Vector3;
+  toTarget: THREE.Vector3;
+  startMs: number;
+  durationMs: number;
 }
 
-function createWoodTexture(baseHex: string, grainHex: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = baseHex;
-    ctx.fillRect(0, 0, 512, 512);
-    ctx.strokeStyle = grainHex;
-    for (let i = 0; i < 64; i++) {
-      ctx.globalAlpha = 0.08 + (i % 5) * 0.025;
-      ctx.lineWidth = 1 + (i % 3);
-      ctx.beginPath();
-      const y = i * 8;
-      ctx.moveTo(0, y);
-      ctx.bezierCurveTo(170, y + ((i % 2 === 0 ? 1 : -1) * 9), 340, y + ((i % 3) - 1) * 8, 512, y);
-      ctx.stroke();
-    }
+interface PawnLabelEntry {
+  el: HTMLElement;
+  isMe: boolean;
+  pawnGroup: THREE.Group;
+}
+
+const DEFAULT_HERO_THETA = 0;
+const DEFAULT_HERO_PHI = 1.14; // ~25 deg elevated hero pitch
+const DEFAULT_HERO_TARGET_Y = 5.15;
+const DEFAULT_TOP_PHI = 0.24; // ~76 deg bird's-eye overview
+const DEFAULT_TOP_TARGET_Y = 2.8;
+const PAWN_SURFACE_OFFSET = 0.125;
+
+function heroDistanceForAspect(aspect: number): number {
+  const base = 30.2;
+  return aspect < 1.18 ? base * Math.min(1.52, 1.22 / Math.max(0.55, aspect)) : base;
+}
+
+function topDistanceForAspect(aspect: number): number {
+  const base = 31.2;
+  return aspect < 1.08 ? base * Math.min(1.52, 1.12 / Math.max(0.55, aspect)) : base;
+}
+
+function shortestAngleDelta(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
-function disposeObject3D(root: THREE.Object3D): void {
+function disposeObject3D(root: THREE.Object3D, skipTextures?: Set<THREE.Texture>): void {
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
   root.traverse((obj) => {
     if (obj instanceof CSS2DObject && obj.element.parentNode) {
       obj.element.parentNode.removeChild(obj.element);
     }
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
-      obj.geometry?.dispose();
+    if (
+      obj instanceof THREE.Mesh ||
+      obj instanceof THREE.Line ||
+      obj instanceof THREE.Points ||
+      obj instanceof THREE.Sprite
+    ) {
+      if ('geometry' in obj && obj.geometry && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose();
+      }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (!m) continue;
-        if ('map' in m && m.map instanceof THREE.Texture) m.map.dispose();
+        if (!m || disposedMats.has(m)) continue;
+        disposedMats.add(m);
+        for (const key of ['map', 'bumpMap', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap'] as const) {
+          if (key in m) {
+            const tex = (m as unknown as Record<string, unknown>)[key];
+            if (tex instanceof THREE.Texture && !skipTextures?.has(tex)) {
+              tex.dispose();
+            }
+          }
+        }
         m.dispose();
       }
     }
   });
 }
 
+/** Sample a pawn's position stepping tile-by-tile along the curved spiral so multi-step hops never clip the cliff. */
+function sampleSpiralHop(anim: PawnAnim3D, rawT: number, out: THREE.Vector3): void {
+  const delta = anim.toTileIdx - anim.fromTileIdx;
+  const steps = Math.abs(delta);
+  if (steps === 0) {
+    const e = 1 - Math.pow(1 - rawT, 3);
+    out.lerpVectors(anim.fromSlot, anim.toSlot, e);
+    return;
+  }
+  const dir = delta > 0 ? 1 : -1;
+  const scaled = rawT * steps;
+  const seg = Math.min(steps - 1, Math.floor(scaled));
+  const localT = clamp(scaled - seg, 0, 1);
+  const ease = 1 - Math.pow(1 - localT, 2.2);
+
+  const idxA = anim.fromTileIdx + seg * dir;
+  const idxB = idxA + dir;
+  const pA = tileWorldPose(idxA);
+  const pB = tileWorldPose(idxB);
+
+  const ax = seg === 0 ? anim.fromSlot.x : pA.x;
+  const ay = seg === 0 ? anim.fromSlot.y : pA.y + PAWN_SURFACE_OFFSET;
+  const az = seg === 0 ? anim.fromSlot.z : pA.z;
+  const bx = seg === steps - 1 ? anim.toSlot.x : pB.x;
+  const by = seg === steps - 1 ? anim.toSlot.y : pB.y + PAWN_SURFACE_OFFSET;
+  const bz = seg === steps - 1 ? anim.toSlot.z : pB.z;
+
+  out.set(ax + (bx - ax) * ease, ay + (by - ay) * ease, az + (bz - az) * ease);
+  const hopH = steps === 1 ? 0.68 : 0.48;
+  out.y += Math.sin(localT * Math.PI) * hopH;
+}
+
 export function ThreeLegoBoard({
   view,
-  theme,
   canPickPlayer,
   onPickPlayer,
   onHoverTile,
   onPinTile,
   onFallback25D,
+  autoFollow,
+  cameraPreset,
+  presetSignal,
+  rotateSignal,
   resetSignal,
+  focusMeSignal,
 }: ThreeLegoBoardProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ClientGameView>(view);
   viewRef.current = view;
+
+  const autoFollowRef = useRef(autoFollow);
+  autoFollowRef.current = autoFollow;
+  const presetRef = useRef<CameraPreset>(cameraPreset);
+  presetRef.current = cameraPreset;
 
   const callbacksRef = useRef({
     canPickPlayer,
@@ -117,28 +206,208 @@ export function ThreeLegoBoard({
 
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const dynamicGroupRef = useRef<THREE.Group | null>(null);
+  const camTweenRef = useRef<CameraTween | null>(null);
+  const manualPauseUntilRef = useRef(0);
+  const lastFollowedRef = useRef<{ playerId: string | null; tileIdx: number | null }>({
+    playerId: null,
+    tileIdx: null,
+  });
+  const wasPickingRef = useRef(false);
+
   const pawnMeshesRef = useRef<Map<string, THREE.Group>>(new Map());
   const pawnAnimMapRef = useRef<Map<string, PawnAnim3D>>(new Map());
+  const pawnLabelsRef = useRef<PawnLabelEntry[]>([]);
   const activeHaloRef = useRef<THREE.Mesh | null>(null);
+  const meRingRef = useRef<THREE.Mesh | null>(null);
+  const meBeaconRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
+  const propellerRefs = useRef<THREE.Object3D[]>([]);
   const pickableObjectsRef = useRef<THREE.Object3D[]>([]);
-  const tileHitMeshesRef = useRef<THREE.Mesh[]>([]);
   const diceStateRef = useRef<{ lastTs: number; spinUntil: number }>({ lastTs: 0, spinUntil: 0 });
   const syncDynamicRef = useRef<(() => void) | null>(null);
 
-  // Camera smooth reset when user clicks "复位视角"
+  const flyToRef = useRef<
+    | ((opts: {
+        theta?: number;
+        thetaDelta?: number;
+        phi?: number;
+        radius?: number;
+        target?: THREE.Vector3;
+        durationMs?: number;
+        force?: boolean;
+      }) => void)
+    | null
+  >(null);
+
+  const computeFollowGoal = (tileIdx: number, tight = false) => {
+    const cam = cameraRef.current;
+    const aspect = cam ? cam.aspect : 1.55;
+    const pose = tileWorldPose(tileIdx);
+    const isSummit = tileIdx >= SUMMIT_TILE_INDEX;
+    const currentTheta = (() => {
+      const ctrl = controlsRef.current;
+      if (!cam || !ctrl) return DEFAULT_HERO_THETA;
+      const off = cam.position.clone().sub(ctrl.target);
+      return Math.atan2(off.x, off.z);
+    })();
+    // Slight +0.22 lead angle lets the viewer see the next 2-5 ascending steps ahead
+    const targetTheta = isSummit ? currentTheta : pose.angle + (tight ? 0.1 : 0.22);
+    const isTop = presetRef.current === 'top' && !tight;
+    if (isTop) {
+      return {
+        theta: targetTheta,
+        phi: DEFAULT_TOP_PHI,
+        radius: topDistanceForAspect(aspect),
+        target: new THREE.Vector3(0, DEFAULT_TOP_TARGET_Y, 0),
+      };
+    }
+    if (tight) {
+      return {
+        theta: targetTheta,
+        phi: isSummit ? 0.88 : 1.02,
+        radius: isSummit ? 13.5 : 14.2,
+        target: new THREE.Vector3(
+          pose.x * 0.48,
+          clamp(pose.y + 0.55, 2.0, SUMMIT_DAIS_Y + 0.4),
+          pose.z * 0.48,
+        ),
+      };
+    }
+    const targetY = isSummit
+      ? 6.1
+      : clamp(DEFAULT_HERO_TARGET_Y + (pose.y - 3.5) * 0.14, 4.8, 5.95);
+    return {
+      theta: targetTheta,
+      phi: isSummit ? 1.02 : DEFAULT_HERO_PHI,
+      radius: isSummit ? Math.min(24.5, heroDistanceForAspect(aspect)) : heroDistanceForAspect(aspect) * 0.98,
+      target: new THREE.Vector3(0, targetY, 0),
+    };
+  };
+
+  // Preset switch: hero spire view <-> top-down bird's-eye overview
+  useEffect(() => {
+    if (presetSignal <= 0) return;
+    const cam = cameraRef.current;
+    const aspect = cam ? cam.aspect : 1.55;
+    if (cameraPreset === 'top') {
+      flyToRef.current?.({
+        phi: DEFAULT_TOP_PHI,
+        radius: topDistanceForAspect(aspect),
+        target: new THREE.Vector3(0, DEFAULT_TOP_TARGET_Y, 0),
+        durationMs: 780,
+        force: true,
+      });
+    } else {
+      const curView = viewRef.current;
+      const focusP =
+        (autoFollowRef.current
+          ? curView.players.find((p) => p.id === curView.activePlayerId && p.isAlive)
+          : null) ?? curView.players.find((p) => p.id === curView.me?.playerId && p.isAlive);
+      if (focusP) {
+        const g = computeFollowGoal(focusP.position, false);
+        flyToRef.current?.({ ...g, durationMs: 820, force: true });
+      } else {
+        flyToRef.current?.({
+          phi: DEFAULT_HERO_PHI,
+          radius: heroDistanceForAspect(aspect),
+          target: new THREE.Vector3(0, DEFAULT_HERO_TARGET_Y, 0),
+          durationMs: 820,
+          force: true,
+        });
+      }
+    }
+  }, [presetSignal]);
+
+  // Quick turntable +90 deg orbit button
+  useEffect(() => {
+    if (rotateSignal <= 0) return;
+    flyToRef.current?.({
+      thetaDelta: Math.PI / 2,
+      durationMs: 640,
+      force: true,
+    });
+  }, [rotateSignal]);
+
+  // Smooth reset to iconic front establishing vista
   useEffect(() => {
     if (resetSignal <= 0) return;
     const cam = cameraRef.current;
-    const ctrl = controlsRef.current;
-    if (cam && ctrl) {
-      cam.position.copy(DEFAULT_CAM_POS);
-      ctrl.target.copy(DEFAULT_CAM_TARGET);
-      ctrl.update();
-    }
+    const aspect = cam ? cam.aspect : 1.55;
+    flyToRef.current?.({
+      theta: DEFAULT_HERO_THETA,
+      phi: DEFAULT_HERO_PHI,
+      radius: heroDistanceForAspect(aspect),
+      target: new THREE.Vector3(0, DEFAULT_HERO_TARGET_Y, 0),
+      durationMs: 880,
+      force: true,
+    });
   }, [resetSignal]);
 
-  // Main WebGL scene setup (rebuilt cleanly when theme changes)
+  // Smooth focus onto the local player's pawn
+  useEffect(() => {
+    if (focusMeSignal <= 0) return;
+    const curView = viewRef.current;
+    const myId = curView.me?.playerId;
+    const myPub = myId ? curView.players.find((p) => p.id === myId && p.isAlive) : null;
+    if (!myPub) return;
+    const g = computeFollowGoal(myPub.position, true);
+    flyToRef.current?.({ ...g, durationMs: 820, force: true });
+  }, [focusMeSignal]);
+
+  // Auto-follow active player on turn change or movement, and lift view gently when picking a target
+  useEffect(() => {
+    const flyTo = flyToRef.current;
+    if (!flyTo) return;
+    const aspect = cameraRef.current?.aspect ?? 1.55;
+
+    if (canPickPlayer && !wasPickingRef.current) {
+      wasPickingRef.current = true;
+      if (autoFollow) {
+        flyTo({
+          phi: 0.44,
+          radius: topDistanceForAspect(aspect),
+          target: new THREE.Vector3(0, DEFAULT_TOP_TARGET_Y, 0),
+          durationMs: 680,
+          force: true,
+        });
+      }
+      return;
+    }
+    if (!canPickPlayer && wasPickingRef.current) {
+      wasPickingRef.current = false;
+      if (autoFollow && presetRef.current === 'hero') {
+        const focusP =
+          view.players.find((p) => p.id === view.activePlayerId && p.isAlive) ??
+          view.players.find((p) => p.id === view.me?.playerId && p.isAlive);
+        if (focusP) {
+          const g = computeFollowGoal(focusP.position, false);
+          flyTo({ ...g, durationMs: 740, force: true });
+        }
+      }
+    }
+
+    if (!autoFollow || canPickPlayer || view.phase !== 'DAY_TURN_MAIN') return;
+    const active = view.players.find((p) => p.id === view.activePlayerId && p.isAlive);
+    if (!active) return;
+
+    const prev = lastFollowedRef.current;
+    const turnChanged = prev.playerId !== active.id;
+    const moved = prev.tileIdx !== active.position;
+    if (!turnChanged && !moved) return;
+
+    lastFollowedRef.current = { playerId: active.id, tileIdx: active.position };
+    // Never interrupt a player who just dragged the camera within the last 7.5s
+    if (!turnChanged && Date.now() < manualPauseUntilRef.current) return;
+    if (turnChanged && Date.now() < manualPauseUntilRef.current - 3500) return;
+
+    const g = computeFollowGoal(active.position, false);
+    flyTo({
+      ...g,
+      durationMs: turnChanged ? 920 : 680,
+      force: false,
+    });
+  }, [view.activePlayerId, view.players, view.phase, autoFollow, canPickPlayer]);
+
+  // Main WebGL scene setup (single unified Scheme B: Sōkaizan Seven-Tier Celestial Spire)
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -147,7 +416,7 @@ export function ThreeLegoBoard({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
-        alpha: true,
+        alpha: false,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -155,16 +424,17 @@ export function ThreeLegoBoard({
       return;
     }
 
-    const palette = TABLE_THEMES[theme];
     const width = Math.max(300, container.clientWidth);
     const height = Math.max(260, container.clientHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(dpr);
     renderer.setSize(width, height);
+    renderer.setClearColor(0x161a36, 1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.04;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -175,420 +445,212 @@ export function ThreeLegoBoard({
     labelRenderer.domElement.style.inset = '0';
     labelRenderer.domElement.style.pointerEvents = 'none';
     labelRenderer.domElement.style.overflow = 'hidden';
+    labelRenderer.domElement.style.zIndex = '0';
+    labelRenderer.domElement.style.isolation = 'isolate';
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     container.appendChild(labelRenderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 100);
-    camera.position.copy(DEFAULT_CAM_POS);
+    const dayFogColor = new THREE.Color(0x36365c);
+    const nightFogColor = new THREE.Color(0x0c1028);
+    const fog = new THREE.FogExp2(dayFogColor.getHex(), 0.0086);
+    scene.fog = fog;
+
+    const aspect = width / height;
+    const camera = new THREE.PerspectiveCamera(38, aspect, 0.2, 180);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.copy(DEFAULT_CAM_TARGET);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
+    controls.dampingFactor = 0.075;
     controls.enablePan = false;
-    controls.minDistance = 10;
-    controls.maxDistance = 19.5;
-    controls.minPolarAngle = 0.45;
-    controls.maxPolarAngle = 1.08;
-    controls.update();
+    controls.minDistance = 8.5;
+    controls.maxDistance = 46.0;
+    controls.minPolarAngle = 0.16;
+    controls.maxPolarAngle = 1.3;
     controlsRef.current = controls;
 
-    // 1. Lights (smoothly animated between Day & Night!)
-    const hemiLight = new THREE.HemisphereLight(0xfff4dc, 0x261822, 0.85);
+    // Cancel any active camera glide immediately when the user grabs or zooms
+    const onControlStart = () => {
+      camTweenRef.current = null;
+      manualPauseUntilRef.current = Date.now() + 7500;
+    };
+    controls.addEventListener('start', onControlStart);
+
+    // Helper for smooth spherical orbit glides
+    const flyTo: NonNullable<typeof flyToRef.current> = ({
+      theta,
+      thetaDelta,
+      phi,
+      radius,
+      target,
+      durationMs = 800,
+      force = false,
+    }) => {
+      if (force) manualPauseUntilRef.current = 0;
+      const offset = camera.position.clone().sub(controls.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      const baseTheta = camTweenRef.current ? camTweenRef.current.toTheta : sph.theta;
+      const desiredTheta =
+        thetaDelta !== undefined ? baseTheta + thetaDelta : theta !== undefined ? theta : sph.theta;
+      const unwrappedTheta = sph.theta + shortestAngleDelta(sph.theta, desiredTheta);
+      const goalPhi = clamp(phi ?? (camTweenRef.current?.toPhi ?? sph.phi), controls.minPolarAngle, controls.maxPolarAngle);
+      const goalRadius = clamp(
+        radius ?? (camTweenRef.current?.toRadius ?? sph.radius),
+        controls.minDistance,
+        controls.maxDistance,
+      );
+      const goalTarget = (target ?? (camTweenRef.current?.toTarget ?? controls.target)).clone();
+
+      if (durationMs <= 0 || prefersReducedMotion()) {
+        camTweenRef.current = null;
+        controls.target.copy(goalTarget);
+        camera.position.setFromSphericalCoords(goalRadius, goalPhi, unwrappedTheta).add(goalTarget);
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = true;
+        return;
+      }
+
+      camTweenRef.current = {
+        fromTheta: sph.theta,
+        toTheta: unwrappedTheta,
+        fromPhi: sph.phi,
+        toPhi: goalPhi,
+        fromRadius: sph.radius,
+        toRadius: goalRadius,
+        fromTarget: controls.target.clone(),
+        toTarget: goalTarget,
+        startMs: performance.now(),
+        durationMs,
+      };
+    };
+    flyToRef.current = flyTo;
+
+    // Initial establishing shot (with gentle cinematic sweep when motion is allowed)
+    const initDist = heroDistanceForAspect(aspect);
+    const startTheta = DEFAULT_HERO_THETA;
+    if (prefersReducedMotion()) {
+      controls.target.set(0, DEFAULT_HERO_TARGET_Y, 0);
+      camera.position
+        .setFromSphericalCoords(initDist, DEFAULT_HERO_PHI, startTheta)
+        .add(controls.target);
+      controls.update();
+    } else {
+      controls.target.set(0, 6.2, 0);
+      camera.position
+        .setFromSphericalCoords(initDist * 1.18, 1.24, startTheta - 0.52)
+        .add(controls.target);
+      controls.update();
+      flyTo({
+        theta: startTheta,
+        phi: DEFAULT_HERO_PHI,
+        radius: initDist,
+        target: new THREE.Vector3(0, DEFAULT_HERO_TARGET_Y, 0),
+        durationMs: 1350,
+        force: true,
+      });
+    }
+
+    // Optional MSAA EffectComposer with subtle selective UnrealBloomPass for halo, god-rays & lanterns
+    let composer: EffectComposer | null = null;
+    let renderTarget: THREE.WebGLRenderTarget | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    try {
+      renderTarget = new THREE.WebGLRenderTarget(width * dpr, height * dpr, {
+        type: THREE.HalfFloatType,
+        samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+      });
+      composer = new EffectComposer(renderer, renderTarget);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+        0.2,
+        0.46,
+        1.1,
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    } catch {
+      composer = null;
+      renderTarget?.dispose();
+      renderTarget = null;
+    }
+
+    // 1. Dramatic Twilight / Astral Lighting
+    const hemiDaySky = new THREE.Color(0xdbe2ff);
+    const hemiNightSky = new THREE.Color(0x2c3d7a);
+    const hemiDayGround = new THREE.Color(0x4a334e);
+    const hemiNightGround = new THREE.Color(0x0d1024);
+    const hemiLight = new THREE.HemisphereLight(hemiDaySky.getHex(), hemiDayGround.getHex(), 0.78);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.85);
-    sunLight.position.set(9, 16, 7);
+    const sunDayCol = new THREE.Color(0xffe0ad);
+    const sunNightCol = new THREE.Color(0x6d8cd9);
+    const sunLight = new THREE.DirectionalLight(sunDayCol.getHex(), 2.15);
+    sunLight.position.set(-14, 18, 12);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
-    sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 36;
-    const shadowBound = 7.8;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 4;
+    sunLight.shadow.camera.far = 52;
+    const shadowBound = 10.5;
     sunLight.shadow.camera.left = -shadowBound;
     sunLight.shadow.camera.right = shadowBound;
-    sunLight.shadow.camera.top = shadowBound;
+    sunLight.shadow.camera.top = shadowBound + 3;
     sunLight.shadow.camera.bottom = -shadowBound;
-    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.03;
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(
-      theme === 'aurora' ? 0x7dd3fc : theme === 'jade' ? 0xa7f3d0 : 0xffb366,
-      0.55,
-    );
-    rimLight.position.set(-8, 8, -9);
+    const rimLight = new THREE.DirectionalLight(0x9fb8ff, 0.95);
+    rimLight.position.set(15, 11, -14);
     scene.add(rimLight);
 
-    const centerGlowColor = theme === 'aurora' ? 0x38bdf8 : theme === 'jade' ? 0xfbbf24 : 0xff5a1f;
-    const centerLight = new THREE.PointLight(centerGlowColor, 2.2, 11, 1.5);
-    centerLight.position.set(0, 3.3, 0);
-    scene.add(centerLight);
+    const upBounce = new THREE.DirectionalLight(0x5b6ea8, 0.48);
+    upBounce.position.set(4, -10, 8);
+    scene.add(upBounce);
 
-    const focusSpot = new THREE.SpotLight(0xffe7a8, 0, 22, Math.PI / 6.5, 0.5, 1.2);
-    focusSpot.position.set(0, 10, 0);
+    const summitLight = new THREE.PointLight(0xffd06e, 5.2, 20, 1.3);
+    summitLight.position.set(0, SUMMIT_DAIS_Y + 1.55, 0);
+    scene.add(summitLight);
+
+    const focusSpot = new THREE.SpotLight(0xffe6a3, 0, 26, Math.PI / 6.2, 0.52, 1.2);
+    focusSpot.position.set(0, 14, 0);
     scene.add(focusSpot);
     scene.add(focusSpot.target);
 
-    // 2. Walnut Tabletop & Brass-Trimmed Lego Plinth
-    const tableWoodColor = theme === 'aurora' ? '#131b33' : theme === 'jade' ? '#152e2b' : '#2d1a14';
-    const tableGrainColor = theme === 'aurora' ? '#2c467e' : theme === 'jade' ? '#3f7663' : '#5e3523';
-    const tableTex = createWoodTexture(tableWoodColor, tableGrainColor);
-    const tabletop = new THREE.Mesh(
-      new THREE.BoxGeometry(19, 0.36, 19),
-      new THREE.MeshStandardMaterial({ map: tableTex, roughness: 0.72, metalness: 0.08 }),
-    );
-    tabletop.position.set(0, -0.18, 0);
-    tabletop.receiveShadow = true;
-    scene.add(tabletop);
+    // 2. Build the monumental Seven-Tier Celestial Spire scene
+    const spire = buildSokaizanSpire(scene, viewRef.current.lastDiceRoll?.rawRoll ?? 20);
+    const trackedTexSet = new Set(spire.textures);
 
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(8.85, 0.34, 8.85),
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(palette.shadow),
-        roughness: 0.45,
-        metalness: 0.18,
-      }),
-    );
-    plinth.position.set(0, 0.17, 0);
-    plinth.castShadow = true;
-    plinth.receiveShadow = true;
-    scene.add(plinth);
-
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(palette.accent),
-      roughness: 0.3,
-      metalness: 0.78,
-    });
-    const trimOffsets: Array<[number, number, number, number]> = [
-      [0, 4.46, 9.0, 0.14],
-      [0, -4.46, 9.0, 0.14],
-      [4.46, 0, 0.14, 9.0],
-      [-4.46, 0, 0.14, 9.0],
-    ];
-    for (const [x, z, w, d] of trimOffsets) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, 0.18, d), brassMat);
-      bar.position.set(x, 0.28, z);
-      scene.add(bar);
-    }
-
-    // 3. 42 Stepped PBR Glossy Lego Tiles + Instanced Lego Studs (168 studs in 1 draw call!)
-    const tileHitMeshes: THREE.Mesh[] = [];
-    const pillarMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(palette.base),
-      roughness: 0.78,
-      metalness: 0.08,
-    });
-    const studGeo = new THREE.CylinderGeometry(0.105, 0.105, 0.065, 14);
-    const studMat = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      roughness: 0.22,
-      metalness: 0.06,
-      clearcoat: 0.7,
-      clearcoatRoughness: 0.16,
-    });
-    const studInstanced = new THREE.InstancedMesh(studGeo, studMat, BOARD_TILES.length * 4);
-    studInstanced.castShadow = true;
-    studInstanced.receiveShadow = true;
-
-    const dummy = new THREE.Object3D();
-    const tmpColor = new THREE.Color();
-    const studCorners: Array<[number, number]> = [
-      [-0.36, -0.36],
-      [0.36, -0.36],
-      [-0.36, 0.36],
-      [0.36, 0.36],
-    ];
-
-    let studIdx = 0;
-    for (const tile of BOARD_TILES) {
-      const { x, y, z } = tileWorldCenter(tile.index);
-      const colH = Math.max(0.18, y - 0.16);
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.06, colH, 1.06), pillarMat);
-      pillar.position.set(x, colH / 2 + 0.12, z);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
-      scene.add(pillar);
-
-      const faceHex = palette.faces[tile.type];
-      const topPlate = new THREE.Mesh(
-        new THREE.BoxGeometry(1.11, 0.18, 1.11),
-        new THREE.MeshPhysicalMaterial({
-          color: new THREE.Color(faceHex),
-          roughness: 0.24,
-          metalness: 0.05,
-          clearcoat: 0.68,
-          clearcoatRoughness: 0.18,
-        }),
-      );
-      topPlate.position.set(x, y + 0.03, z);
-      topPlate.castShadow = true;
-      topPlate.receiveShadow = true;
-      topPlate.userData = { tile };
-      scene.add(topPlate);
-      tileHitMeshes.push(topPlate);
-
-      tmpColor.set(faceHex).offsetHSL(0, 0.04, 0.05);
-      for (const [ox, oz] of studCorners) {
-        dummy.position.set(x + ox, y + 0.145, z + oz);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        studInstanced.setMatrixAt(studIdx, dummy.matrix);
-        studInstanced.setColorAt(studIdx, tmpColor);
-        studIdx += 1;
-      }
-
-      // Crisp HTML CSS2D step number + micro icon on tile surface
-      const el = document.createElement('div');
-      el.className = 'tile-label-3d';
-      el.innerHTML = `<span class="tile-label-ico">${TILE_ICONS[tile.type]}</span><span class="tile-label-num">${tile.stepNumber}</span>`;
-      const labelObj = new CSS2DObject(el);
-      labelObj.position.set(x, y + 0.19, z);
-      scene.add(labelObj);
-    }
-    studInstanced.instanceMatrix.needsUpdate = true;
-    if (studInstanced.instanceColor) studInstanced.instanceColor.needsUpdate = true;
-    scene.add(studInstanced);
-    tileHitMeshesRef.current = tileHitMeshes;
-
-    // 4. Centerpiece 3D Mountain Sculpture on unused inner 3x3 cells (capped <= y 3.18 so zero occlusion!)
-    const mountainGroup = new THREE.Group();
-    const innerSculptCells: Array<[number, number, number]> = [
-      [2, 2, 2.25],
-      [3, 2, 2.55],
-      [4, 2, 2.05],
-      [2, 3, 2.35],
-      [4, 3, 2.15],
-      [3, 4, 1.95],
-      [4, 4, 1.85],
-    ];
-    const rockMat = new THREE.MeshStandardMaterial({
-      color: theme === 'aurora' ? 0x1e3a6e : theme === 'jade' ? 0x1d5e54 : 0x4b242c,
-      roughness: 0.72,
-      metalness: 0.12,
-    });
-    for (const [gx, gz, h] of innerSculptCells) {
-      const wx = (gx - 3) * TILE_SPACING;
-      const wz = (gz - 3) * TILE_SPACING;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(1.12, h, 1.12), rockMat);
-      block.position.set(wx, h / 2 + 0.14, wz);
-      block.castShadow = true;
-      block.receiveShadow = true;
-      mountainGroup.add(block);
-    }
-
-    let orbitingProp: THREE.Object3D | null = null;
-    if (theme === 'ember') {
-      // Glowing molten volcanic rim behind summit (3,3) centered at (2.7, 2.2) -> peak <= 3.18
-      const volcano = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.42, 0.92, 0.85, 7),
-        new THREE.MeshStandardMaterial({ color: 0x3b1824, roughness: 0.8 }),
-      );
-      volcano.position.set(-0.35, 2.68, -0.78);
-      volcano.castShadow = true;
-      mountainGroup.add(volcano);
-
-      const magma = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.36, 0.36, 0.08, 16),
-        new THREE.MeshStandardMaterial({
-          color: 0xff9a2e,
-          emissive: 0xff4500,
-          emissiveIntensity: 2.3,
-          roughness: 0.2,
-        }),
-      );
-      magma.position.set(-0.35, 3.12, -0.78);
-      mountainGroup.add(magma);
-      orbitingProp = magma;
-    } else if (theme === 'aurora') {
-      const crystalMat = new THREE.MeshPhysicalMaterial({
-        color: 0x7dd3fc,
-        emissive: 0x3b82f6,
-        emissiveIntensity: 1.15,
-        roughness: 0.12,
-        metalness: 0.1,
-        clearcoat: 1,
-        transparent: true,
-        opacity: 0.9,
-      });
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.05, 6), crystalMat);
-      spire.position.set(-0.32, 2.75, -0.75);
-      mountainGroup.add(spire);
-
-      const starRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.75, 0.035, 10, 32),
-        new THREE.MeshStandardMaterial({
-          color: 0x93edff,
-          emissive: 0x38bdf8,
-          emissiveIntensity: 1.4,
-        }),
-      );
-      starRing.position.set(-0.32, 2.82, -0.75);
-      starRing.rotation.x = Math.PI / 2.6;
-      mountainGroup.add(starRing);
-      orbitingProp = starRing;
-    } else {
-      // Jade miniature golden pagoda beside summit
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.62, 0.42, 0.62),
-        new THREE.MeshStandardMaterial({ color: 0xa9342d, roughness: 0.5 }),
-      );
-      body.position.set(-0.32, 2.55, -0.78);
-      mountainGroup.add(body);
-
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(0.58, 0.36, 4),
-        new THREE.MeshStandardMaterial({
-          color: 0x13383c,
-          emissive: 0xd97706,
-          emissiveIntensity: 0.35,
-          roughness: 0.35,
-        }),
-      );
-      roof.position.set(-0.32, 2.94, -0.78);
-      roof.rotation.y = Math.PI / 4;
-      mountainGroup.add(roof);
-      orbitingProp = roof;
-    }
-    scene.add(mountainGroup);
-
-    // 5. Tabletop Corner 3D Props: Red Rotating Siren, Turquoise Bacardi Bottle, Crystal D20, Gold Sycee!
-    // 5a. Red Rotating Alarm Siren
-    const sirenGroup = new THREE.Group();
-    sirenGroup.position.set(5.15, 0.02, 2.45);
-    const sirenBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.38, 0.44, 0.22, 20),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 }),
-    );
-    sirenBase.position.y = 0.11;
-    sirenGroup.add(sirenBase);
-
-    const sirenDomeMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdc2626,
-      emissive: 0xef4444,
-      emissiveIntensity: 0.45,
-      roughness: 0.12,
-      clearcoat: 1,
-      transparent: true,
-      opacity: 0.86,
-    });
-    const sirenDome = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.44, 20), sirenDomeMat);
-    sirenDome.position.y = 0.42;
-    sirenGroup.add(sirenDome);
-    const sirenCap = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 12), sirenDomeMat);
-    sirenCap.position.y = 0.64;
-    sirenGroup.add(sirenCap);
-
-    const sirenLight = new THREE.PointLight(0xff2222, 0.4, 15, 1.3);
-    sirenLight.position.set(5.15, 1.1, 2.45);
-    scene.add(sirenLight);
-    scene.add(sirenGroup);
-
-    // 5b. Turquoise Bacardi Breezer Glass Bottle
-    const bottleGroup = new THREE.Group();
-    bottleGroup.position.set(5.25, 0.02, 1.15);
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x2dd4bf,
-      emissive: 0x0d9488,
-      emissiveIntensity: 0.2,
-      roughness: 0.08,
-      clearcoat: 1,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const bBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.95, 18), glassMat);
-    bBody.position.y = 0.475;
-    bBody.castShadow = true;
-    bottleGroup.add(bBody);
-    const bNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.22, 0.45, 16), glassMat);
-    bNeck.position.y = 1.16;
-    bottleGroup.add(bNeck);
-    const bLabel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.255, 0.255, 0.36, 18),
-      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 }),
-    );
-    bLabel.position.y = 0.45;
-    bottleGroup.add(bLabel);
-    const bCap = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.1, 14), brassMat);
-    bCap.position.y = 1.42;
-    bottleGroup.add(bCap);
-    scene.add(bottleGroup);
-
-    // 5c. Crystal Faceted 20-Sided D20 Die on front-right corner
-    const diceMat = new THREE.MeshPhysicalMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.35,
-      roughness: 0.1,
-      metalness: 0.12,
-      clearcoat: 1,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const diceMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 0), diceMat);
-    const diceWire = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(0.47, 0)),
-      new THREE.LineBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.85 }),
-    );
-    diceMesh.add(diceWire);
-    diceMesh.position.set(4.85, 0.48, 3.85);
-    diceMesh.castShadow = true;
-    scene.add(diceMesh);
-
-    const diceNumEl = document.createElement('div');
-    diceNumEl.className = 'dice-3d-badge';
-    diceNumEl.textContent = String(viewRef.current.lastDiceRoll?.rawRoll ?? 20);
-    const diceLabel = new CSS2DObject(diceNumEl);
-    diceLabel.position.set(0, 0.65, 0);
-    diceMesh.add(diceLabel);
-
-    // 5d. Stacked Gold Sycee Ingots at front-left corner
-    const syceeMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      roughness: 0.22,
-      metalness: 0.88,
-    });
-    const ingotCoords: Array<[number, number, number]> = [
-      [-5.05, 0.14, 3.55],
-      [-4.48, 0.14, 3.92],
-      [-4.78, 0.38, 3.74],
-    ];
-    for (const [ix, iy, iz] of ingotCoords) {
-      const boat = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.18, 0.18, 12), syceeMat);
-      boat.scale.set(1.35, 1, 0.78);
-      boat.position.set(ix, iy, iz);
-      boat.castShadow = true;
-      scene.add(boat);
-      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), syceeMat);
-      pearl.position.set(ix, iy + 0.1, iz);
-      scene.add(pearl);
-    }
-
-    // 6. Dynamic Entity Layer (Pawns, Walls, Dark Rifts, Ghost Wisps, Reachable Rings, Action Beam)
+    // 3. Dynamic Entity Layer (Pawns, Maze Walls, Dark Rifts, Ghost Wisps, Reachable Rings, Action Beam)
     const dynamicGroup = new THREE.Group();
     scene.add(dynamicGroup);
-    dynamicGroupRef.current = dynamicGroup;
 
     const rebuildDynamicEntities = () => {
       const curView = viewRef.current;
       const nowMs = Date.now();
-      disposeObject3D(dynamicGroup);
+      disposeObject3D(dynamicGroup, trackedTexSet);
       dynamicGroup.clear();
       pawnMeshesRef.current.clear();
+      pawnLabelsRef.current = [];
       pickableObjectsRef.current = [];
       activeHaloRef.current = null;
+      meRingRef.current = null;
+      meBeaconRef.current = null;
+      propellerRefs.current = [];
 
-      diceNumEl.textContent = String(curView.lastDiceRoll?.rawRoll ?? 20);
+      spire.diceNumEl.textContent = String(curView.lastDiceRoll?.rawRoll ?? 20);
       if (curView.lastDiceRoll && curView.lastDiceRoll.timestamp !== diceStateRef.current.lastTs) {
         diceStateRef.current.lastTs = curView.lastDiceRoll.timestamp;
         diceStateRef.current.spinUntil = nowMs + 850;
       }
 
-      const goalIdx = curView.config.goalTileIndex ?? 41;
+      const goalIdx = curView.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
 
-      // 6a. Reachable landing tile highlight before rolling D20
+      // 3a. Reachable landing tile highlight before rolling D20
       const mePriv = curView.me;
       const myPub = mePriv ? curView.players.find((p) => p.id === mePriv.playerId) : null;
       if (mePriv?.canPlayDayAction && !mePriv.dayHasActedPrimary && myPub?.isAlive && !myPub.isRooted) {
@@ -596,62 +658,71 @@ export function ThreeLegoBoard({
         const maxS = myPub.isCursedDice ? 2 : 6;
         for (let s = minS; s <= maxS; s++) {
           const tIdx = Math.min(goalIdx, myPub.position + s);
-          const pos = tileWorldCenter(tIdx);
+          const pose = tileWorldPose(tIdx);
           const dyn = curView.tiles[tIdx];
           const danger = Boolean(dyn?.hasDarkRift || dyn?.hasMazeWall);
+          const ringR = tIdx === SUMMIT_TILE_INDEX ? 0.92 : 0.42 * pose.scale;
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(0.45, 0.045, 10, 28),
+            new THREE.TorusGeometry(ringR, 0.044, 10, 28),
             new THREE.MeshStandardMaterial({
               color: danger ? 0xf43f5e : 0x38bdf8,
               emissive: danger ? 0xf43f5e : 0x38bdf8,
-              emissiveIntensity: 1.4,
+              emissiveIntensity: 1.45,
             }),
           );
           ring.rotation.x = Math.PI / 2;
-          ring.position.set(pos.x, pos.y + 0.2, pos.z);
+          ring.position.set(pose.x, pose.y + 0.165, pose.z);
           dynamicGroup.add(ring);
         }
       }
 
-      // 6b. Short-lesson Finish Flag Beacon
-      if (goalIdx < 41) {
-        const gPos = tileWorldCenter(goalIdx);
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.95, 8), brassMat);
-        pole.position.set(gPos.x + 0.35, gPos.y + 0.56, gPos.z - 0.35);
-        dynamicGroup.add(pole);
+      // 3b. Short-lesson Finish Flag Beacon
+      if (goalIdx < SUMMIT_TILE_INDEX) {
+        const gPose = tileWorldPose(goalIdx);
+        const flagGroup = new THREE.Group();
+        flagGroup.position.set(gPose.x, gPose.y + 0.12, gPose.z);
+        flagGroup.rotation.y = gPose.angle;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.05, 8), spire.brassMat);
+        pole.position.set(0.32 * gPose.scale, 0.52, -0.32 * gPose.scale);
+        flagGroup.add(pole);
         const flagEl = document.createElement('div');
         flagEl.className = 'goal-3d-badge';
         flagEl.textContent = '🏁终点';
         const flagObj = new CSS2DObject(flagEl);
-        flagObj.position.set(gPos.x + 0.35, gPos.y + 1.12, gPos.z - 0.35);
-        dynamicGroup.add(flagObj);
+        flagObj.position.set(0.32 * gPose.scale, 1.12, -0.32 * gPose.scale);
+        flagObj.renderOrder = 10;
+        flagGroup.add(flagObj);
+        dynamicGroup.add(flagGroup);
       }
 
-      // 6c. Dynamic Tile Obstacles (Maze Wall, Dark Rift, Ghost Prank Wisp, Landlord Flag)
+      // 3c. Dynamic Tile Obstacles (Maze Wall aligned radially across path, Dark Rift, Ghost Wisp, Landlord Pennant)
       for (const tile of BOARD_TILES) {
         const dyn = curView.tiles[tile.index];
         if (!dyn) continue;
-        const pos = tileWorldCenter(tile.index);
+        const pose = tileWorldPose(tile.index);
+        const s = pose.scale;
 
         if (dyn.hasMazeWall) {
           const wall = new THREE.Mesh(
-            new THREE.BoxGeometry(0.92, 0.55, 0.26),
+            new THREE.BoxGeometry(0.24 * s, 0.56 * s, 0.86 * s),
             new THREE.MeshPhysicalMaterial({
-              color: 0xf97316,
-              emissive: 0xea580c,
-              emissiveIntensity: 0.3,
-              roughness: 0.25,
-              clearcoat: 0.7,
+              color: 0xea7a26,
+              emissive: 0xd95a11,
+              emissiveIntensity: 0.45,
+              roughness: 0.3,
+              metalness: 0.25,
+              clearcoat: 0.55,
             }),
           );
-          wall.position.set(pos.x, pos.y + 0.4, pos.z);
+          wall.position.set(pose.x, pose.y + 0.12 + 0.28 * s, pose.z);
+          wall.rotation.y = pose.angle;
           wall.castShadow = true;
           dynamicGroup.add(wall);
         }
 
         if (dyn.hasDarkRift) {
           const rift = new THREE.Mesh(
-            new THREE.TorusGeometry(0.36, 0.07, 10, 24),
+            new THREE.TorusGeometry(0.33 * s, 0.062, 10, 24),
             new THREE.MeshStandardMaterial({
               color: 0xa855f7,
               emissive: 0xf43f5e,
@@ -659,50 +730,56 @@ export function ThreeLegoBoard({
             }),
           );
           rift.rotation.x = Math.PI / 2;
-          rift.position.set(pos.x, pos.y + 0.2, pos.z);
+          rift.position.set(pose.x, pose.y + 0.165, pose.z);
           dynamicGroup.add(rift);
 
           const voidCore = new THREE.Mesh(
-            new THREE.CircleGeometry(0.32, 20),
-            new THREE.MeshBasicMaterial({ color: 0x1e0734 }),
+            new THREE.CircleGeometry(0.29 * s, 20),
+            new THREE.MeshBasicMaterial({ color: 0x160529 }),
           );
           voidCore.rotation.x = -Math.PI / 2;
-          voidCore.position.set(pos.x, pos.y + 0.17, pos.z);
+          voidCore.position.set(pose.x, pose.y + 0.145, pose.z);
           dynamicGroup.add(voidCore);
         }
 
         if (dyn.ghostPrankBy) {
           const wisp = new THREE.Mesh(
-            new THREE.SphereGeometry(0.2, 16, 14),
+            new THREE.SphereGeometry(0.18 * s, 14, 12),
             new THREE.MeshStandardMaterial({
               color: 0xc084fc,
               emissive: 0x22d3ee,
-              emissiveIntensity: 1.5,
+              emissiveIntensity: 1.6,
               transparent: true,
-              opacity: 0.85,
+              opacity: 0.86,
             }),
           );
-          wisp.position.set(pos.x, pos.y + 0.45, pos.z);
+          wisp.position.set(pose.x, pose.y + 0.44 * s, pose.z);
           dynamicGroup.add(wisp);
         }
 
         if (dyn.ownerPlayerId) {
           const owner = curView.players.find((p) => p.id === dyn.ownerPlayerId);
           if (owner) {
-            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), brassMat);
-            pole.position.set(pos.x + 0.42, pos.y + 0.38, pos.z - 0.42);
-            dynamicGroup.add(pole);
+            const flagG = new THREE.Group();
+            flagG.position.set(pose.x, pose.y + 0.12, pose.z);
+            flagG.rotation.y = pose.angle;
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.54, 8), spire.brassMat);
+            pole.position.set(0.38 * s, 0.27, -0.34 * s);
+            flagG.add(pole);
             const pennant = new THREE.Mesh(
               new THREE.BoxGeometry(0.24, 0.14, 0.03),
               new THREE.MeshStandardMaterial({ color: new THREE.Color(owner.colorHex) }),
             );
-            pennant.position.set(pos.x + 0.54, pos.y + 0.58, pos.z - 0.42);
-            dynamicGroup.add(pennant);
+            pennant.position.set(0.5 * s, 0.46, -0.34 * s);
+            flagG.add(pennant);
+            dynamicGroup.add(flagG);
           }
         }
       }
 
-      // 6d. 3D Sculpted Player Pawns
+      // 3d. 3D Distinct Sculpted Player Pawns facing radially outward + multi-step spiral hop
+      const styleMap = buildPawnStyleMap(curView.players);
+      const myPlayerId = curView.me?.playerId ?? null;
       const byTile = new Map<number, PlayerPublicView[]>();
       for (const p of curView.players) {
         if (!p.isAlive) continue;
@@ -711,155 +788,269 @@ export function ThreeLegoBoard({
         byTile.set(p.position, list);
       }
 
-      for (const [tileIdx, group] of byTile.entries()) {
-        const base = tileWorldCenter(tileIdx);
+      for (const [tileIdx, rawGroup] of byTile.entries()) {
+        const pose = tileWorldPose(tileIdx);
+        const isSummit = tileIdx >= SUMMIT_TILE_INDEX;
+        // Outward facing direction in computeTileSlots3D convention (cos(a)=dx, sin(a)=dz)
+        const outwardSlotAngle = isSummit ? Math.PI / 2 : Math.PI / 2 - pose.angle;
+        const group = [...rawGroup].sort((a, b) => {
+          const aRank = a.id === myPlayerId ? 2 : a.id === curView.activePlayerId ? 1 : 0;
+          const bRank = b.id === myPlayerId ? 2 : b.id === curView.activePlayerId ? 1 : 0;
+          return bRank - aRank;
+        });
+        const slots = computeTileSlots3D(group.length, outwardSlotAngle);
+        const slotScale = isSummit ? 1.55 : pose.scale * 0.96;
+
         group.forEach((player, idx) => {
-          const angle = (Math.PI * 2 * idx) / Math.max(1, group.length);
-          const radius = group.length === 1 ? 0 : 0.28;
+          const slot = slots[idx];
           const targetVec = new THREE.Vector3(
-            base.x + Math.cos(angle) * radius,
-            base.y + 0.14,
-            base.z + Math.sin(angle) * radius,
+            pose.x + slot.dx * slotScale,
+            pose.y + PAWN_SURFACE_OFFSET,
+            pose.z + slot.dz * slotScale,
           );
 
           let anim = pawnAnimMapRef.current.get(player.id);
           if (!anim) {
             anim = {
-              tileIndex: player.position,
-              from: targetVec.clone(),
-              to: targetVec.clone(),
-              startMs: nowMs - 1000,
-              durationMs: 440,
+              fromTileIdx: player.position,
+              toTileIdx: player.position,
+              fromSlot: targetVec.clone(),
+              toSlot: targetVec.clone(),
+              startMs: nowMs - 1200,
+              durationMs: 420,
             };
             pawnAnimMapRef.current.set(player.id, anim);
-          } else if (anim.tileIndex !== player.position) {
+          } else if (anim.toTileIdx !== player.position) {
+            const steps = Math.abs(player.position - anim.toTileIdx);
+            const dur = clamp(steps * 145 + 220, 420, 1080);
             anim = {
-              tileIndex: player.position,
-              from: anim.to.clone(),
-              to: targetVec.clone(),
+              fromTileIdx: anim.toTileIdx,
+              toTileIdx: player.position,
+              fromSlot: anim.toSlot.clone(),
+              toSlot: targetVec.clone(),
               startMs: nowMs,
-              durationMs: 460,
+              durationMs: dur,
             };
             pawnAnimMapRef.current.set(player.id, anim);
           } else {
-            anim.to.copy(targetVec);
+            anim.toSlot.copy(targetVec);
           }
 
           const pawnGroup = new THREE.Group();
           pawnGroup.position.copy(targetVec);
 
+          const isMe = player.id === myPlayerId;
           const isActive = curView.activePlayerId === player.id;
           const canBePicked =
-            callbacksRef.current.canPickPlayer &&
-            player.id !== curView.me?.playerId &&
-            player.isAlive;
+            callbacksRef.current.canPickPlayer && player.id !== myPlayerId && player.isAlive;
 
-          // Brass base
-          const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.1, 18), brassMat);
-          baseMesh.position.y = 0.05;
-          baseMesh.castShadow = true;
-          pawnGroup.add(baseMesh);
+          const styleDef = styleMap.get(player.id)!;
+          const baseScale = isSummit ? 1.08 : clamp(pose.scale * 1.02, 0.88, 1.02);
+          const pawnScale = slot.crowdScale * baseScale * (isMe ? 1.18 : isActive ? 1.08 : 1.0);
+          const built = buildPawnModel3D(styleDef.id, player.colorHex, isMe);
+          built.group.scale.setScalar(pawnScale);
+          // Face radially outward so pawns always greet the orbiting viewer
+          built.group.rotation.y = isSummit ? 0 : pose.angle;
+          pawnGroup.add(built.group);
+          if (built.propeller) propellerRefs.current.push(built.propeller);
 
-          // Glossy sculpted pawn torso + head
-          const pawnMat = new THREE.MeshPhysicalMaterial({
-            color: new THREE.Color(player.colorHex),
-            roughness: 0.22,
-            metalness: 0.12,
-            clearcoat: 0.85,
-          });
-          const bodyMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.2, 0.44, 18), pawnMat);
-          bodyMesh.position.y = 0.31;
-          bodyMesh.castShadow = true;
-          pawnGroup.add(bodyMesh);
-
-          const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 18, 14), pawnMat);
-          headMesh.position.y = 0.62;
-          headMesh.castShadow = true;
-          pawnGroup.add(headMesh);
+          const scaledTopY = built.topY * pawnScale;
 
           if (player.hasShield) {
             const shieldMesh = new THREE.Mesh(
-              new THREE.SphereGeometry(0.39, 20, 16),
+              new THREE.SphereGeometry(0.4 * pawnScale, 18, 14),
               new THREE.MeshPhysicalMaterial({
                 color: 0x38bdf8,
                 emissive: 0x0ea5e9,
-                emissiveIntensity: 0.6,
+                emissiveIntensity: 0.65,
                 transparent: true,
-                opacity: 0.32,
+                opacity: 0.28,
                 roughness: 0.05,
+                depthWrite: false,
               }),
             );
-            shieldMesh.position.y = 0.42;
+            shieldMesh.position.y = 0.46 * pawnScale;
             pawnGroup.add(shieldMesh);
+          }
+
+          if (isMe) {
+            const beaconHex = isActive ? '#fde047' : '#22d3ee';
+            const beaconNum = isActive ? 0xfde047 : 0x22d3ee;
+
+            const meDisc = new THREE.Mesh(
+              new THREE.CircleGeometry(0.28 * pawnScale, 24),
+              new THREE.MeshBasicMaterial({
+                color: beaconNum,
+                transparent: true,
+                opacity: 0.22,
+                depthWrite: false,
+              }),
+            );
+            meDisc.rotation.x = -Math.PI / 2;
+            meDisc.position.y = 0.02;
+            pawnGroup.add(meDisc);
+
+            const meRing = new THREE.Mesh(
+              new THREE.TorusGeometry(0.29 * pawnScale, 0.03, 10, 28),
+              new THREE.MeshStandardMaterial({
+                color: isActive ? 0xfef9c3 : 0xe0f2fe,
+                emissive: beaconNum,
+                emissiveIntensity: 1.55,
+              }),
+            );
+            meRing.rotation.x = Math.PI / 2;
+            meRing.position.y = 0.055;
+            pawnGroup.add(meRing);
+            meRingRef.current = meRing;
+
+            const beamTex = createLightBeamTexture(beaconHex);
+            const beamMesh = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.14 * pawnScale, 0.28 * pawnScale, 2.35, 20, 1, true),
+              new THREE.MeshBasicMaterial({
+                map: beamTex,
+                transparent: true,
+                opacity: isActive ? 0.3 : 0.22,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+              }),
+            );
+            beamMesh.position.y = 1.18;
+            pawnGroup.add(beamMesh);
+
+            const beaconBaseY = scaledTopY + 0.34;
+            const beaconGroup = new THREE.Group();
+            beaconGroup.position.y = beaconBaseY;
+            const pointer = new THREE.Mesh(
+              new THREE.ConeGeometry(0.115, 0.23, 4),
+              new THREE.MeshStandardMaterial({
+                color: isActive ? 0xfef08a : 0xa5f3fc,
+                emissive: beaconNum,
+                emissiveIntensity: 1.8,
+                roughness: 0.15,
+              }),
+            );
+            pointer.rotation.x = Math.PI;
+            beaconGroup.add(pointer);
+            pawnGroup.add(beaconGroup);
+            meBeaconRef.current = { obj: beaconGroup, baseY: beaconBaseY };
           }
 
           if (isActive) {
             const halo = new THREE.Mesh(
-              new THREE.TorusGeometry(0.32, 0.035, 10, 28),
+              new THREE.TorusGeometry((isMe ? 0.37 : 0.31) * pawnScale, 0.028, 10, 28),
               new THREE.MeshStandardMaterial({
                 color: 0xfacc15,
                 emissive: 0xfef08a,
-                emissiveIntensity: 1.8,
+                emissiveIntensity: 1.45,
               }),
             );
             halo.rotation.x = Math.PI / 2;
-            halo.position.y = 0.08;
+            halo.position.y = 0.075;
             pawnGroup.add(halo);
             activeHaloRef.current = halo;
           }
 
           if (canBePicked) {
             const lockRing = new THREE.Mesh(
-              new THREE.TorusGeometry(0.36, 0.045, 10, 28),
+              new THREE.TorusGeometry(0.36 * pawnScale, 0.044, 10, 28),
               new THREE.MeshStandardMaterial({
                 color: 0xf43f5e,
                 emissive: 0xf43f5e,
-                emissiveIntensity: 2.2,
+                emissiveIntensity: 2.0,
               }),
             );
             lockRing.rotation.x = Math.PI / 2;
             lockRing.position.y = 0.1;
             pawnGroup.add(lockRing);
 
-            bodyMesh.userData = { pickPlayer: player };
-            headMesh.userData = { pickPlayer: player };
-            baseMesh.userData = { pickPlayer: player };
-            pickableObjectsRef.current.push(bodyMesh, headMesh, baseMesh);
+            built.group.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                child.userData = { pickPlayer: player };
+                pickableObjectsRef.current.push(child);
+              }
+            });
           }
 
+          const isCrowded = group.length >= 2;
           const nameEl = document.createElement('div');
-          nameEl.className = `pawn-label-3d ${isActive ? 'pawn-label-active' : ''}`;
-          nameEl.textContent = player.name.slice(0, 6);
+          const classes = ['pawn-label-3d'];
+          if (isMe) {
+            classes.push('pawn-label-me');
+            if (isActive) classes.push('pawn-label-me-active');
+          } else if (canBePicked) {
+            classes.push('pawn-label-pickable');
+          } else if (isActive) {
+            classes.push('pawn-label-active');
+          } else if (isCrowded) {
+            classes.push('pawn-label-compact');
+          }
+          nameEl.className = classes.join(' ');
+
+          const dot = document.createElement('span');
+          dot.className = 'pawn-dot';
+          dot.style.backgroundColor = player.colorHex;
+          nameEl.appendChild(dot);
+
+          if (isMe) {
+            const meTag = document.createElement('span');
+            meTag.className = 'pawn-me-tag';
+            meTag.textContent = '我';
+            nameEl.appendChild(meTag);
+            const labelTxt = document.createElement('span');
+            labelTxt.textContent = isCrowded ? styleDef.label : shortPawnName(player.name, 5);
+            nameEl.appendChild(labelTxt);
+          } else {
+            const labelTxt = document.createElement('span');
+            labelTxt.textContent = isCrowded
+              ? canBePicked || isActive
+                ? shortPawnName(player.name, 3)
+                : shortPawnName(player.name, group.length >= 4 ? 1 : 2)
+              : shortPawnName(player.name, 5);
+            nameEl.appendChild(labelTxt);
+          }
+
           const nameObj = new CSS2DObject(nameEl);
-          nameObj.position.set(0, 0.96, 0);
+          const labelY = isMe
+            ? scaledTopY + 0.68
+            : scaledTopY + (isCrowded ? 0.14 + slot.labelLift * 0.7 : 0.22);
+          nameObj.position.set(0, labelY, 0);
+          nameObj.renderOrder = isMe ? 30 : canBePicked ? 18 : isActive ? 15 : 5;
           pawnGroup.add(nameObj);
+          pawnLabelsRef.current.push({ el: nameEl, isMe, pawnGroup });
 
           dynamicGroup.add(pawnGroup);
           pawnMeshesRef.current.set(player.id, pawnGroup);
         });
       }
 
-      // 6e. 3D Parabolic Action Beam between attacker & target
+      // 3e. 3D Exterior-Arcing Action Beam (sweeps cleanly around the outside of the tall spire!)
       if (curView.lastActionBeam && nowMs - curView.lastActionBeam.timestamp < 1850) {
         const beam = curView.lastActionBeam;
         const fromP = curView.players.find((p) => p.id === beam.fromPlayerId);
         const toP = curView.players.find((p) => p.id === beam.toPlayerId);
         if (fromP && toP) {
-          const p1 = tileWorldCenter(fromP.position);
-          const p2 = tileWorldCenter(toP.position);
-          const start = new THREE.Vector3(p1.x, p1.y + 0.65, p1.z);
-          const end = new THREE.Vector3(p2.x, p2.y + 0.65, p2.z);
-          const mid = start.clone().lerp(end, 0.5);
-          mid.y = Math.max(start.y, end.y) + 1.85;
+          const p1 = tileWorldPose(fromP.position);
+          const p2 = tileWorldPose(toP.position);
+          const start = new THREE.Vector3(p1.x, p1.y + 0.72, p1.z);
+          const end = new THREE.Vector3(p2.x, p2.y + 0.72, p2.z);
+          const dTheta = shortestAngleDelta(p1.angle, p2.angle);
+          const midA = p1.angle + dTheta * 0.5;
+          const midR = Math.max(p1.radius, p2.radius, 2.2) + 2.4 + Math.abs(dTheta) * 0.65;
+          const mid = new THREE.Vector3(
+            Math.sin(midA) * midR,
+            Math.max(start.y, end.y) + 1.85,
+            Math.cos(midA) * midR,
+          );
           const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
           const tube = new THREE.Mesh(
-            new THREE.TubeGeometry(curve, 24, 0.055, 8, false),
+            new THREE.TubeGeometry(curve, 30, 0.062, 8, false),
             new THREE.MeshStandardMaterial({
               color: new THREE.Color(beam.colorHex),
               emissive: new THREE.Color(beam.colorHex),
-              emissiveIntensity: 1.9,
+              emissiveIntensity: 1.85,
               transparent: true,
-              opacity: 0.92,
+              opacity: 0.94,
             }),
           );
           dynamicGroup.add(tube);
@@ -868,7 +1059,8 @@ export function ThreeLegoBoard({
           beamEl.className = 'beam-label-3d';
           beamEl.textContent = `⚡ ${beam.label}`;
           const beamObj = new CSS2DObject(beamEl);
-          beamObj.position.copy(mid);
+          beamObj.position.copy(curve.getPoint(0.5));
+          beamObj.renderOrder = 40;
           dynamicGroup.add(beamObj);
         }
       }
@@ -877,10 +1069,11 @@ export function ThreeLegoBoard({
     syncDynamicRef.current = rebuildDynamicEntities;
     rebuildDynamicEntities();
 
-    // 7. Pointer Raycasting for tile hover/click + 3D pawn target picking
+    // 4. Depth-Occluded Pointer Raycasting (prevents clicking tiles/pawns hidden behind the spire)
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let pointerDownPos = { x: 0, y: 0 };
+    const tileAndOccluderTargets: THREE.Object3D[] = [...spire.tileHitMeshes, ...spire.occluderMeshes];
 
     const updatePointer = (ev: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -888,24 +1081,36 @@ export function ThreeLegoBoard({
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     };
 
+    const pickFrontPawn = (): PlayerPublicView | null => {
+      if (!callbacksRef.current.canPickPlayer || pickableObjectsRef.current.length === 0) return null;
+      const pawnHits = raycaster.intersectObjects(pickableObjectsRef.current, false);
+      if (pawnHits.length === 0) return null;
+      const cliffHits = raycaster.intersectObjects(spire.occluderMeshes, false);
+      if (cliffHits.length > 0 && cliffHits[0].distance < pawnHits[0].distance - 0.15) return null;
+      return (pawnHits[0].object.userData.pickPlayer as PlayerPublicView | undefined) ?? null;
+    };
+
+    const pickFrontTile = (): BoardTile | null => {
+      const hits = raycaster.intersectObjects(tileAndOccluderTargets, false);
+      if (hits.length === 0) return null;
+      return (hits[0].object.userData.tile as BoardTile | undefined) ?? null;
+    };
+
     const handlePointerMove = (ev: PointerEvent) => {
       if (ev.pointerType !== 'mouse') return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
 
-      if (callbacksRef.current.canPickPlayer && pickableObjectsRef.current.length > 0) {
-        const pawnHits = raycaster.intersectObjects(pickableObjectsRef.current, false);
-        if (pawnHits.length > 0) {
-          renderer.domElement.style.cursor = 'pointer';
-          callbacksRef.current.onHoverTile(null);
-          return;
-        }
+      if (pickFrontPawn()) {
+        renderer.domElement.style.cursor = 'pointer';
+        callbacksRef.current.onHoverTile(null);
+        return;
       }
 
-      const hits = raycaster.intersectObjects(tileHitMeshesRef.current, false);
-      if (hits.length > 0 && hits[0].object.userData.tile) {
+      const tile = pickFrontTile();
+      if (tile) {
         renderer.domElement.style.cursor = 'pointer';
-        callbacksRef.current.onHoverTile(hits[0].object.userData.tile as BoardTile);
+        callbacksRef.current.onHoverTile(tile);
       } else {
         renderer.domElement.style.cursor = 'grab';
         callbacksRef.current.onHoverTile(null);
@@ -918,22 +1123,19 @@ export function ThreeLegoBoard({
 
     const handlePointerUp = (ev: PointerEvent) => {
       const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-      if (dist > 6) return; // User dragged to orbit camera, not a click
+      if (dist > 6) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
 
-      if (callbacksRef.current.canPickPlayer && pickableObjectsRef.current.length > 0) {
-        const pawnHits = raycaster.intersectObjects(pickableObjectsRef.current, false);
-        const picked = pawnHits[0]?.object.userData.pickPlayer as PlayerPublicView | undefined;
-        if (picked) {
-          callbacksRef.current.onPickPlayer?.(picked);
-          return;
-        }
+      const picked = pickFrontPawn();
+      if (picked) {
+        callbacksRef.current.onPickPlayer?.(picked);
+        return;
       }
 
-      const hits = raycaster.intersectObjects(tileHitMeshesRef.current, false);
-      if (hits.length > 0 && hits[0].object.userData.tile) {
-        callbacksRef.current.onPinTile(hits[0].object.userData.tile as BoardTile);
+      const tile = pickFrontTile();
+      if (tile) {
+        callbacksRef.current.onPinTile(tile);
       }
     };
 
@@ -941,106 +1143,184 @@ export function ThreeLegoBoard({
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
 
-    // 8. Responsive ResizeObserver
+    // 5. Responsive ResizeObserver
     const ro = new ResizeObserver(() => {
       const w = Math.max(300, container.clientWidth);
       const h = Math.max(260, container.clientHeight);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.75);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(nextDpr);
       renderer.setSize(w, h);
       labelRenderer.setSize(w, h);
+      if (composer) {
+        composer.setPixelRatio(nextDpr);
+        composer.setSize(w, h);
+      }
+      if (bloomPass) {
+        bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+      }
     });
     ro.observe(container);
 
-    // 9. Animation Loop (60fps Pawn Hops, Crystal D20 Tumble, Siren Strobe, Day/Night Lighting)
+    // 6. Main Animation Loop
     let rafId = 0;
-    const animate = () => {
+    let lastPerfMs = performance.now();
+    let nightFactor = viewRef.current.timeOfDay === 'NIGHT' ? 1 : 0;
+    const tmpVec = new THREE.Vector3();
+
+    const animate = (perfMs: number) => {
       rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (perfMs - lastPerfMs) * 0.001));
+      lastPerfMs = perfMs;
       const nowMs = Date.now();
-      const t = nowMs * 0.001;
+      const t = perfMs * 0.001;
       const curView = viewRef.current;
 
-      controls.update();
+      // Smooth spherical camera glide (without OrbitControls damping overshoot)
+      const tween = camTweenRef.current;
+      if (tween) {
+        const u = clamp((perfMs - tween.startMs) / tween.durationMs, 0, 1);
+        const e = 1 - Math.pow(1 - u, 3);
+        const theta = tween.fromTheta + (tween.toTheta - tween.fromTheta) * e;
+        const phi = tween.fromPhi + (tween.toPhi - tween.fromPhi) * e;
+        const radius = tween.fromRadius + (tween.toRadius - tween.fromRadius) * e;
+        controls.target.lerpVectors(tween.fromTarget, tween.toTarget, e);
+        camera.position.setFromSphericalCoords(radius, phi, theta).add(controls.target);
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = true;
+        if (u >= 1) camTweenRef.current = null;
+      } else {
+        controls.update();
+      }
 
-      // Smooth Day / Night lighting interpolation
+      // Smooth Day / Night lighting & atmosphere interpolation
+      const targetNight = curView.timeOfDay === 'NIGHT' ? 1 : 0;
+      nightFactor += (targetNight - nightFactor) * Math.min(1, dt * 3.2);
+      fog.color.lerpColors(dayFogColor, nightFogColor, nightFactor);
+      fog.density = 0.0086 + nightFactor * 0.0042;
+      hemiLight.color.lerpColors(hemiDaySky, hemiNightSky, nightFactor);
+      hemiLight.groundColor.lerpColors(hemiDayGround, hemiNightGround, nightFactor);
+      hemiLight.intensity = 0.78 - nightFactor * 0.44;
+      sunLight.color.lerpColors(sunDayCol, sunNightCol, nightFactor);
+      sunLight.intensity = 2.15 - nightFactor * 1.55;
+      rimLight.intensity = 0.95 - nightFactor * 0.2;
+      upBounce.intensity = 0.48 - nightFactor * 0.16;
+      summitLight.intensity = 5.2 + nightFactor * 2.2 + Math.sin(t * 2.8) * 0.55;
+
       const isNight = curView.timeOfDay === 'NIGHT';
-      sunLight.intensity += ((isNight ? 0.35 : 1.85) - sunLight.intensity) * 0.06;
-      hemiLight.intensity += ((isNight ? 0.32 : 0.88) - hemiLight.intensity) * 0.06;
-      centerLight.intensity = (isNight ? 3.4 : 2.0) + Math.sin(t * 3.4) * 0.45;
-      focusSpot.intensity += ((isNight ? 4.5 : 0) - focusSpot.intensity) * 0.08;
-
+      focusSpot.intensity += ((isNight ? 6.5 : 0) - focusSpot.intensity) * Math.min(1, dt * 4);
       if (isNight) {
         const focusId = curView.activePlayerId ?? curView.me?.playerId;
         const focusPawn = focusId ? pawnMeshesRef.current.get(focusId) : null;
         if (focusPawn) {
-          focusSpot.target.position.lerp(focusPawn.position, 0.12);
+          const p = focusPawn.position;
+          const r = Math.hypot(p.x, p.z);
+          const outX = r > 0.1 ? (p.x / r) * (r + 3.2) : 2.5;
+          const outZ = r > 0.1 ? (p.z / r) * (r + 3.2) : 2.5;
+          focusSpot.position.lerp(tmpVec.set(outX, p.y + 5.8, outZ), 0.1);
+          focusSpot.target.position.lerp(p, 0.12);
           focusSpot.target.updateMatrixWorld();
         }
       }
 
-      if (orbitingProp) {
-        orbitingProp.rotation.y += 0.008;
-      }
+      // Camera polar angle (shared by top-down dome fade and CSS2D back-side occlusion)
+      const camX = camera.position.x;
+      const camZ = camera.position.z;
+      const camRad = Math.hypot(camX, camZ);
+      const camOffY = camera.position.y - controls.target.y;
+      const camPhi = Math.atan2(camRad, camOffY);
 
-      // Red Alarm Siren Strobe when "为什么" taboo triggers
+      // Update spire clouds, waterfalls, rainbow halo, god-rays, lanterns, siren & D20
       const isAlarm = curView.alarmFlashUntilMs > nowMs;
-      if (isAlarm) {
-        sirenLight.intensity = 6.5 + Math.sin(t * 28) * 3.5;
-        sirenLight.position.x = 5.15 + Math.cos(t * 14) * 0.6;
-        sirenLight.position.z = 2.45 + Math.sin(t * 14) * 0.6;
-        sirenDomeMat.emissiveIntensity = 2.8 + Math.sin(t * 28) * 1.2;
-      } else {
-        sirenLight.intensity += (0.45 - sirenLight.intensity) * 0.1;
-        sirenDomeMat.emissiveIntensity += (0.45 - sirenDomeMat.emissiveIntensity) * 0.1;
-      }
+      const isSpinningDice = nowMs < diceStateRef.current.spinUntil;
+      const spinRemain = isSpinningDice ? (diceStateRef.current.spinUntil - nowMs) / 850 : 0;
+      spire.updateAmbient(t, dt, nightFactor, camPhi, isAlarm, isSpinningDice, spinRemain);
 
-      // Crystal D20 Tumble Animation
-      if (nowMs < diceStateRef.current.spinUntil) {
-        const remain = (diceStateRef.current.spinUntil - nowMs) / 850;
-        diceMesh.rotation.x += 0.24;
-        diceMesh.rotation.y += 0.31;
-        diceMesh.position.y = 0.48 + Math.abs(Math.sin(remain * Math.PI * 2.5)) * 1.15 * remain;
-      } else {
-        diceMesh.rotation.y += 0.005;
-        diceMesh.position.y += (0.48 - diceMesh.position.y) * 0.15;
-      }
-
-      // Smooth 3D Parabolic Pawn Hops
+      // Step-by-step spiral pawn hops
       for (const [pid, pawnGroup] of pawnMeshesRef.current.entries()) {
         const anim = pawnAnimMapRef.current.get(pid);
         if (!anim) continue;
-        const rawT = Math.min(1, Math.max(0, (nowMs - anim.startMs) / anim.durationMs));
-        const easeT = 1 - Math.pow(1 - rawT, 3);
-        const hop = Math.sin(rawT * Math.PI) * 0.95;
-        pawnGroup.position.lerpVectors(anim.from, anim.to, easeT);
-        pawnGroup.position.y += hop;
+        const rawT = clamp((nowMs - anim.startMs) / anim.durationMs, 0, 1);
+        sampleSpiralHop(anim, rawT, tmpVec);
+        pawnGroup.position.copy(tmpVec);
       }
+
+      // Lightweight back-side occlusion dimming for CSS2D pawn nameplates & D20 badge
+      const checkOcclusion = camPhi > 0.56 && camRad > 0.5;
+      const isPointBehindSpire = (px: number, py: number, pz: number, yPad: number): boolean => {
+        if (!checkOcclusion || py >= SUMMIT_DAIS_Y - 0.15) return false;
+        const pRad = Math.hypot(px, pz);
+        if (pRad <= 0.25) return false;
+        const dot = (px * camX + pz * camZ) / (pRad * camRad);
+        if (dot >= -0.1) return false;
+        const segLen = Math.hypot(camX - px, camZ - pz);
+        const perpDist = Math.abs(px * camZ - pz * camX) / Math.max(0.001, segLen);
+        return perpDist < spireCoreRadius(Math.max(0.35, py + yPad)) - 0.12;
+      };
+      for (const entry of pawnLabelsRef.current) {
+        const p = entry.pawnGroup.position;
+        const occluded = isPointBehindSpire(p.x, p.y, p.z, 0.42);
+        if (entry.isMe) {
+          entry.el.classList.toggle('pawn-label-me-occluded', occluded);
+        } else {
+          entry.el.classList.toggle('pawn-label-occluded', occluded);
+        }
+      }
+      const dp = spire.diceMesh.position;
+      spire.diceNumEl.classList.toggle(
+        'pawn-label-occluded',
+        isPointBehindSpire(dp.x, dp.y, dp.z, 0.35),
+      );
 
       if (activeHaloRef.current) {
         const s = 1 + Math.sin(t * 5) * 0.12;
         activeHaloRef.current.scale.set(s, s, 1);
       }
+      if (meRingRef.current) {
+        const s = 1 + Math.sin(t * 3.4) * 0.1;
+        meRingRef.current.scale.set(s, s, 1);
+      }
+      if (meBeaconRef.current) {
+        meBeaconRef.current.obj.position.y = meBeaconRef.current.baseY + Math.sin(t * 4.4) * 0.08;
+        meBeaconRef.current.obj.rotation.y = t * 2.1;
+      }
+      for (const rotor of propellerRefs.current) {
+        rotor.rotation.y = t * 8.5;
+      }
 
-      renderer.render(scene, camera);
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
     };
-    animate();
+    rafId = requestAnimationFrame(animate);
 
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      controls.removeEventListener('start', onControlStart);
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       controls.dispose();
-      disposeObject3D(scene);
+      disposeObject3D(scene, trackedTexSet);
+      for (const tex of spire.textures) tex.dispose();
+      composer?.dispose();
+      renderTarget?.dispose();
       renderer.dispose();
+      activeHaloRef.current = null;
+      meRingRef.current = null;
+      meBeaconRef.current = null;
+      propellerRefs.current = [];
+      pawnLabelsRef.current = [];
       controlsRef.current = null;
       cameraRef.current = null;
-      dynamicGroupRef.current = null;
+      camTweenRef.current = null;
+      flyToRef.current = null;
       syncDynamicRef.current = null;
     };
-  }, [theme]);
+  }, []);
 
   // Re-sync dynamic 3D entities whenever game state or target-pick state changes
   useEffect(() => {
@@ -1056,5 +1336,5 @@ export function ThreeLegoBoard({
     return () => clearTimeout(timer);
   }, [view.lastActionBeam?.id]);
 
-  return <div ref={mountRef} className="relative h-full w-full select-none" />;
+  return <div ref={mountRef} className="relative z-0 isolate h-full w-full select-none" />;
 }

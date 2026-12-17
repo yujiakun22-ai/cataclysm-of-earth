@@ -37,7 +37,7 @@ export function App() {
         <Suspense
           fallback={
             <div className="flex min-h-screen items-center justify-center text-sm font-bold text-amber-200">
-              🏔️ 正在铺开创界山 2.5D 乐高棋盘……
+              🏔️ 正在升起七重通天创界山……
             </div>
           }
         >
