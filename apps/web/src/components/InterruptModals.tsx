@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Eye, Lightbulb, Moon, Shield, Sparkles, Trophy, Zap } from 'lucide-react';
 import { ROLE_DEFINITIONS, type ClientGameView, type SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
+import type { ActiveActionFx } from './cardActionMeta';
 
 const TIPS_KEY = 'cataclysm_seen_tips_v1';
 const LESSONS_KEY = 'cataclysm_lessons_done_v1';
@@ -38,16 +39,18 @@ function recordLessonCompleted(lesson: SoloLessonId): void {
 
 interface InterruptModalsProps {
   view: ClientGameView;
+  activeFx?: ActiveActionFx | null;
 }
 
-export function InterruptModals({ view }: InterruptModalsProps) {
+export function InterruptModals({ view, activeFx = null }: InterruptModalsProps) {
   const { sendAction, restartToLobby, startSoloPractice } = useGameStore();
   const [nightTargetId, setNightTargetId] = useState<string>('');
   const [now, setNow] = useState(() => Date.now());
   const [seenTips, setSeenTips] = useState<string[]>(() => loadSeenTips());
+  const showcaseActive = Boolean(activeFx && activeFx.expiresAtMs > now);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 250);
+    const t = setInterval(() => setNow(Date.now()), 120);
     return () => clearInterval(t);
   }, []);
 
@@ -68,9 +71,20 @@ export function InterruptModals({ view }: InterruptModalsProps) {
     const intr = view.activeInterrupt;
     const isDefender = me?.playerId === intr.defenderId;
     const remainSec = Math.max(0, Math.ceil((intr.deadlineMs - now) / 1000));
+    const waitingForImpact = Boolean(
+      activeFx &&
+        activeFx.beam.fromPlayerId === intr.attackerId &&
+        activeFx.beam.toPlayerId === intr.defenderId &&
+        now - activeFx.startedAtMs < 820,
+    );
+    if (waitingForImpact) return null;
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div
+        className={`fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4 backdrop-blur-sm ${
+          showcaseActive ? 'bg-black/52 pt-40 sm:pt-36' : 'bg-black/75'
+        }`}
+      >
         <div className="wood-panel w-full max-w-xl rounded-3xl border-2 border-rose-500/60 p-6 shadow-2xl">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-1 text-xs font-bold text-rose-300">
@@ -167,9 +181,20 @@ export function InterruptModals({ view }: InterruptModalsProps) {
     const intr = view.activeInterrupt;
     const isTarget = me?.playerId === intr.targetId;
     const remainSec = Math.max(0, Math.ceil((intr.deadlineMs - now) / 1000));
+    const waitingForImpact = Boolean(
+      activeFx &&
+        activeFx.beam.fromPlayerId === intr.attackerId &&
+        activeFx.beam.toPlayerId === intr.targetId &&
+        now - activeFx.startedAtMs < 560,
+    );
+    if (waitingForImpact) return null;
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+      <div
+        className={`fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4 backdrop-blur-sm ${
+          showcaseActive ? 'bg-black/55 pt-40 sm:pt-36' : 'bg-black/80'
+        }`}
+      >
         <div className="wood-panel w-full max-w-lg rounded-3xl border-2 border-red-500 p-6 shadow-[0_0_50px_rgba(239,68,68,0.45)]">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/30 px-3 py-1 text-xs font-black text-red-200">

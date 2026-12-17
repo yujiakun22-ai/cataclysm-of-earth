@@ -91,6 +91,76 @@ class TabletopSoundEngine {
     this.playTone(260, 0.07, 'triangle', 0.09, 0, 140);
   }
 
+  public playCardLift(): void {
+    this.playTone(340, 0.055, 'triangle', 0.055, 0, 480);
+  }
+
+  public playTargetLock(): void {
+    this.playTone(720, 0.045, 'sine', 0.045, 0, 960);
+  }
+
+  public playCardAction(vfx: string, blockedBy?: 'shield' | 'pact_reflect'): void {
+    switch (vfx) {
+      case 'poker_slash':
+      case 'borrow_knife':
+        this.playTone(580, 0.14, 'sawtooth', 0.09, 0, 180);
+        this.playTone(240, 0.2, 'triangle', 0.14, 0.34, 85);
+        break;
+      case 'uno_bomb':
+      case 'cataclysm':
+        this.playTone(420, 0.28, 'sine', 0.09, 0, 740);
+        this.playTone(150, 0.36, 'sawtooth', 0.15, 0.36, 46);
+        this.playTone(95, 0.4, 'triangle', 0.14, 0.38, 42);
+        break;
+      case 'snatch':
+      case 'treasure':
+      case 'gold_dare':
+        this.playTone(660, 0.1, 'triangle', 0.11, 0, 990);
+        this.playTone(987.77, 0.12, 'sine', 0.11, 0.16);
+        this.playTone(1318.5, 0.24, 'sine', 0.12, 0.32);
+        break;
+      case 'nullify':
+      case 'deceive':
+      case 'uno_wild':
+        this.playTone(440, 0.2, 'sine', 0.09, 0);
+        this.playTone(554.37, 0.22, 'sine', 0.09, 0.09);
+        this.playTone(659.25, 0.32, 'triangle', 0.11, 0.18);
+        break;
+      case 'uno_reverse':
+      case 'swap':
+      case 'cash_power':
+        this.playTone(320, 0.18, 'triangle', 0.11, 0, 880);
+        this.playTone(880, 0.2, 'triangle', 0.11, 0.16, 360);
+        break;
+      case 'maze_drop':
+        this.playTone(520, 0.26, 'sine', 0.09, 0, 180);
+        this.playTone(130, 0.28, 'square', 0.09, 0.34, 52);
+        break;
+      case 'why_alarm':
+        this.playTone(820, 0.11, 'sawtooth', 0.09, 0);
+        this.playTone(600, 0.11, 'sawtooth', 0.09, 0.13);
+        this.playTone(920, 0.16, 'sawtooth', 0.1, 0.26);
+        break;
+      case 'lure':
+      case 'uno_skip':
+        this.playTone(480, 0.12, 'triangle', 0.1, 0, 240);
+        this.playTone(300, 0.18, 'square', 0.06, 0.28, 160);
+        break;
+      default:
+        this.playCard();
+        this.playTone(380, 0.16, 'triangle', 0.09, 0.12, 540);
+        break;
+    }
+
+    if (blockedBy === 'shield') {
+      this.playTone(1046.5, 0.16, 'sine', 0.12, 0.42, 783.99);
+      this.playTone(1396.9, 0.24, 'triangle', 0.1, 0.46, 1567.98);
+    } else if (blockedBy === 'pact_reflect') {
+      this.playTone(220, 0.18, 'sawtooth', 0.12, 0.4, 880);
+      this.playTone(160, 0.28, 'sawtooth', 0.14, 0.56, 60);
+    }
+  }
+
   public playDamage(): void {
     // Distinct low impact thud when losing HP
     this.playTone(170, 0.22, 'sawtooth', 0.14, 0, 62);

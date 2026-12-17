@@ -149,6 +149,14 @@
     0 0 22px rgba(251, 191, 36, 0.38);
 }
 
+.tactile-card-dragging,
+.tactile-card-dragging:hover:not(:disabled) {
+  z-index: 1 !important;
+  transform: translateY(6px) scale(0.95) !important;
+  box-shadow: none !important;
+  filter: grayscale(0.35);
+}
+
 .tactile-card-selected {
   z-index: 30;
   transform: translateY(-20px) rotateX(7deg) scale(1.08) !important;
@@ -410,6 +418,15 @@
   background: rgba(76, 5, 25, 0.94);
   box-shadow: 0 0 12px rgba(244, 63, 94, 0.6);
 }
+.pawn-label-locked {
+  border-color: #fde047 !important;
+  border-width: 2px !important;
+  color: #1c1917 !important;
+  background: linear-gradient(135deg, #fef08a, #facc15) !important;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.95), 0 0 10px rgba(244, 63, 94, 0.85) !important;
+  font-size: 11px !important;
+  font-weight: 900 !important;
+}
 .pawn-label-me {
   padding: 2px 7px 2px 5px;
   font-size: 11px;
@@ -439,16 +456,143 @@
 }
 
 .beam-label-3d {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1.5px solid #fde047;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 320px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: rgba(10, 14, 26, 0.94);
+  border: 2px solid #fde047;
   color: #fef08a;
-  font-size: 11px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.6), 0 8px 20px rgba(0, 0, 0, 0.72);
+  transition: opacity 0.2s ease;
+}
+.beam-label-3d-title {
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1.25;
+  color: #fef08a;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000;
+}
+.beam-label-3d-sub {
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+.beam-label-3d-outcome {
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(250, 204, 21, 0.2);
+  border: 1px solid rgba(254, 240, 138, 0.55);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fef9c3;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.beam-impact-3d {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(24, 10, 18, 0.95);
+  border: 2px solid #f43f5e;
+  color: #ffffff;
+  font-size: 12px;
   font-weight: 900;
   white-space: nowrap;
-  pointer-events: none;
-  box-shadow: 0 0 16px rgba(250, 204, 21, 0.45);
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.8), 0 4px 12px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 1px 2px #000;
+}
+
+/* Card Drag Aiming & Target Tray & Action Showcase Animations */
+@keyframes targetTrayPop {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.target-tray-pop {
+  animation: targetTrayPop 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dragAimFlow {
+  from { stroke-dashoffset: 48; }
+  to { stroke-dashoffset: 0; }
+}
+.drag-aim-flow {
+  animation: dragAimFlow 0.55s linear infinite;
+}
+
+@keyframes dragReticleSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.drag-reticle-spin {
+  animation: dragReticleSpin 3.4s linear infinite;
+}
+
+@keyframes dragReticlePulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.75; }
+  50% { transform: scale(1.16); opacity: 0.25; }
+}
+.drag-reticle-pulse {
+  animation: dragReticlePulse 0.9s ease-in-out infinite;
+}
+
+@keyframes showcaseBannerIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.93);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(3px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.showcase-banner-in {
+  animation: showcaseBannerIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes showcaseCardPop {
+  0% { transform: scale(0.72) rotate(-14deg); opacity: 0; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.showcase-card-pop {
+  animation: showcaseCardPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes showcaseOutcomePop {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.showcase-outcome-pop {
+  animation: showcaseOutcomePop 0.24s ease-out forwards;
+}
+
+@keyframes showcaseHitVignette {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.showcase-hit-vignette {
+  animation: showcaseHitVignette 0.65s ease-out forwards;
 }
 
 .dice-3d-badge {
@@ -481,7 +625,20 @@
 .peak-light { animation: breathe 2.2s infinite alternate ease-in-out; }
 @keyframes breathe { from { opacity: .24; } to { opacity: .75; } }
 @media (prefers-reduced-motion: reduce) {
-  .peak-light, .alarm-strobe-overlay, .alarm-strobe-overlay .alarm-lamp, .pawn-beacon-25d { animation: none; }
+  .peak-light,
+  .alarm-strobe-overlay,
+  .alarm-strobe-overlay .alarm-lamp,
+  .pawn-beacon-25d,
+  .target-tray-pop,
+  .drag-aim-flow,
+  .drag-reticle-spin,
+  .drag-reticle-pulse,
+  .showcase-banner-in,
+  .showcase-card-pop,
+  .showcase-outcome-pop,
+  .showcase-hit-vignette {
+    animation: none;
+  }
 }
 @media (min-width: 1024px) {
   .game-table { height: 100dvh; min-height: 700px; }

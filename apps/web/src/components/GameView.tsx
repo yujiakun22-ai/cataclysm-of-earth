@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   BellRing,
   Dice5,
@@ -16,19 +16,24 @@ import {
 } from 'lucide-react';
 import {
   DARE_CONTRACTS,
+  DEFAULT_ACTION_BEAM_DURATION_MS,
   HIDDEN_ATTACK_POOL,
   ROLE_DEFINITIONS,
+  type ActionBeamView,
   type CardInstance,
   type ClientGameView,
   type HiddenAttackId,
   type PersonalHpEvent,
   type PlayerPublicView,
 } from '@cataclysm/shared';
-import { IsometricBoard } from '../canvas/IsometricBoard';
+import { IsometricBoard, type BoardPickerHandle } from '../canvas/IsometricBoard';
 import { InterruptModals } from './InterruptModals';
 import { BribePactModal } from './BribePactModal';
 import { FinaleArenaModal } from './FinaleArenaModal';
 import { HandCard } from './HandCard';
+import { CardActionShowcase } from './CardActionShowcase';
+import { CardDragGhost, CardTargetTray, type ActiveCardDrag } from './CardDragOverlay';
+import type { ActiveActionFx } from './cardActionMeta';
 import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../stores/gameStore';
 
@@ -61,6 +66,33 @@ export function GameView({ view }: GameViewProps) {
   const [damageAlert, setDamageAlert] = useState<{
     event: PersonalHpEvent;
     expiresAt: number;
+  } | null>(null);
+
+  // Real-time card action FX & global showcase state (keyed by local clock to avoid client/server skew)
+  const lastSeenBeamIdRef = useRef<string | null | undefined>(undefined);
+  const activeFxRef = useRef<ActiveActionFx | null>(null);
+  const [activeFx, setActiveFx] = useState<ActiveActionFx | null>(null);
+  const [previousFx, setPreviousFx] = useState<{ beam: ActionBeamView; expiresAtMs: number } | null>(null);
+
+  // Card drag-to-use state
+  const boardRef = useRef<BoardPickerHandle | null>(null);
+  const handDockRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const [dragState, setDragState] = useState<ActiveCardDrag | null>(null);
+  const dragStateRef = useRef<ActiveCardDrag | null>(null);
+  const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
+  const hoveredTargetIdRef = useRef<string | null>(null);
+  const suppressClickRef = useRef(false);
+  const holdTimerRef = useRef<number | null>(null);
+  const pendingDragRef = useRef<{
+    card: CardInstance;
+    pointerId: number;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
   } | null>(null);
 
   const latestHpEvent =
@@ -104,23 +136,88 @@ export function GameView({ view }: GameViewProps) {
   }, [view.phase, view.round]);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 400);
+    const beam = view.lastActionBeam;
+    if (view.phase === 'LOBBY' || !beam) {
+      lastSeenBeamIdRef.current = null;
+      activeFxRef.current = null;
+      setActiveFx(null);
+      setPreviousFx(null);
+      return;
+    }
+
+    const nowMs = Date.now();
+    const isInitialSync = lastSeenBeamIdRef.current === undefined;
+
+    if (lastSeenBeamIdRef.current === beam.id) {
+      // Same card action: propagate live interrupt outcomeText & extend readable window
+      const prev = activeFxRef.current;
+      if (prev && prev.beam.id === beam.id && prev.beam.outcomeText !== beam.outcomeText) {
+        const nextExpires = Math.max(prev.expiresAtMs, nowMs + (beam.outcomeText ? 3000 : 0));
+        const updated: ActiveActionFx = {
+          ...prev,
+          beam,
+          expiresAtMs: nextExpires,
+          durationMs: Math.max(prev.durationMs, nextExpires - prev.startedAtMs),
+        };
+        activeFxRef.current = updated;
+        setActiveFx(updated);
+      }
+      return;
+    }
+
+    lastSeenBeamIdRef.current = beam.id;
+    if (isInitialSync && nowMs - beam.timestamp > 8000) return;
+
+    const prev = activeFxRef.current;
+    if (prev && prev.expiresAtMs - nowMs > 900) {
+      setPreviousFx({ beam: prev.beam, expiresAtMs: nowMs + 3400 });
+    }
+
+    const dur = beam.durationMs || DEFAULT_ACTION_BEAM_DURATION_MS;
+    const next: ActiveActionFx = {
+      beam,
+      startedAtMs: nowMs,
+      expiresAtMs: nowMs + dur,
+      durationMs: dur,
+    };
+    activeFxRef.current = next;
+    setActiveFx(next);
+    setNow(nowMs);
+    soundEngine.playCardAction(beam.vfx, beam.blockedBy);
+  }, [view.lastActionBeam, view.phase]);
+
+  useEffect(() => {
+    if (activeFx && now >= activeFx.expiresAtMs) {
+      activeFxRef.current = null;
+      setActiveFx(null);
+    }
+    if (previousFx && now >= previousFx.expiresAtMs) {
+      setPreviousFx(null);
+    }
+  }, [now, activeFx, previousFx]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), activeFx ? 160 : 400);
     return () => clearInterval(t);
-  }, []);
+  }, [Boolean(activeFx)]);
 
   const me = view.me;
   const myPublic = view.players.find((p) => p.id === me?.playerId);
   const myRole = me ? ROLE_DEFINITIONS[me.roleId] : null;
   const isMyDayTurn = Boolean(me?.canPlayDayAction);
+  const canPlayCards = Boolean(
+    isMyDayTurn && !myPublic?.isSilencedCards && (me?.cardsPlayedThisTurn ?? 0) < 2,
+  );
+  const canPlayCardsRef = useRef(canPlayCards);
+  canPlayCardsRef.current = canPlayCards;
   const isAlarmFlashing = view.alarmFlashUntilMs > now;
   const selectedCard = me?.hand.find((c) => c.uid === selectedCardUid) ?? null;
+  const draggedCard = dragState ? me?.hand.find((c) => c.uid === dragState.card.uid) ?? dragState.card : null;
+  const activeCard = draggedCard ?? selectedCard;
+  const isDraggingCard = Boolean(dragState);
   const selectedHiddenDef = selectedHiddenAttack ? HIDDEN_ATTACK_POOL[selectedHiddenAttack] : null;
   const dareCost = me?.roleId === 'thief' ? 4 : 5;
   const canAffordDare = Boolean(isMyDayTurn && myPublic && myPublic.gold >= dareCost);
-  const aliveOpponents = view.players.filter((p) => p.isAlive && p.id !== me?.playerId);
-  const activePickLabel = selectedDareId
-    ? `大冒险·${DARE_CONTRACTS[selectedDareId].name}`
-    : selectedHiddenDef?.name ?? selectedCard?.name ?? null;
   const shouldHighlightEndTurn = Boolean(
     isMyDayTurn &&
       me?.dayHasActedPrimary &&
@@ -129,13 +226,337 @@ export function GameView({ view }: GameViewProps) {
 
   const needsPlayerPick = Boolean(
     isMyDayTurn &&
-      ((selectedCard && selectedCard.requiresTarget) ||
+      ((activeCard && activeCard.requiresTarget) ||
         (selectedHiddenDef && selectedHiddenDef.requiresTarget) ||
         (selectingGoldDare && selectedDareId)),
   );
+  const showTargetTray = Boolean(
+    needsPlayerPick || (isDraggingCard && activeCard && !activeCard.requiresTarget),
+  );
+
+  const updateHoveredTarget = useCallback((nextId: string | null, playSound = false) => {
+    if (hoveredTargetIdRef.current === nextId) return;
+    hoveredTargetIdRef.current = nextId;
+    setHoveredTargetId(nextId);
+    if (playSound && nextId) soundEngine.playTargetLock();
+  }, []);
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelDrag = useCallback(() => {
+    clearHoldTimer();
+    pendingDragRef.current = null;
+    if (dragStateRef.current) {
+      dragStateRef.current = null;
+      setDragState(null);
+      updateHoveredTarget(null);
+    }
+  }, [clearHoldTimer, updateHoveredTarget]);
+
+  const cancelAllTargeting = useCallback(() => {
+    cancelDrag();
+    setSelectedCardUid(null);
+    setSelectedHiddenAttack(null);
+    setSelectingGoldDare(false);
+    setSelectedDareId(null);
+    updateHoveredTarget(null);
+  }, [cancelDrag, setSelectedCardUid, setSelectedHiddenAttack, setSelectingGoldDare, setSelectedDareId, updateHoveredTarget]);
+
+  const resolveDropAtPoint = useCallback((card: CardInstance, clientX: number, clientY: number) => {
+    const curView = viewRef.current;
+    const selfId = curView.me?.playerId ?? null;
+
+    if (!card.requiresTarget) {
+      let overZone = false;
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        if (el instanceof Element && el.closest('[data-drop-zone="self"]')) {
+          overZone = true;
+          break;
+        }
+      }
+      if (!overZone && handDockRef.current) {
+        const dockRect = handDockRef.current.getBoundingClientRect();
+        if (clientY < dockRect.top - 10) overZone = true;
+      }
+      return { targetId: null as string | null, snapX: null as number | null, snapY: null as number | null, isOverSelfZone: overZone };
+    }
+
+    // 1. Check popped-up target tray cards & left Roster seats
+    const els = document.elementsFromPoint(clientX, clientY);
+    for (const el of els) {
+      if (!(el instanceof Element)) continue;
+      const dropEl = el.closest<HTMLElement>('[data-drop-player-id]');
+      if (!dropEl) continue;
+      const pid = dropEl.dataset.dropPlayerId;
+      if (!pid || pid === selfId) continue;
+      const player = curView.players.find((p) => p.id === pid && p.isAlive);
+      if (player) {
+        const r = dropEl.getBoundingClientRect();
+        return {
+          targetId: player.id,
+          snapX: r.left + r.width * 0.5,
+          snapY: r.top + r.height * 0.5,
+          isOverSelfZone: false,
+        };
+      }
+    }
+
+    // 2. Check 3D / 2.5D board pawns via magnetic hit-testing
+    const boardHit = boardRef.current?.pickPlayerAtClientPoint(clientX, clientY);
+    if (boardHit && boardHit.player.isAlive && boardHit.player.id !== selfId) {
+      return {
+        targetId: boardHit.player.id,
+        snapX: boardHit.clientX,
+        snapY: boardHit.clientY,
+        isOverSelfZone: false,
+      };
+    }
+
+    return { targetId: null, snapX: null, snapY: null, isOverSelfZone: false };
+  }, []);
+
+  const beginDragFromPending = useCallback(
+    (
+      pending: NonNullable<typeof pendingDragRef.current>,
+      clientX: number,
+      clientY: number,
+    ) => {
+      clearHoldTimer();
+      const movedDistance = Math.hypot(clientX - pending.startX, clientY - pending.startY);
+      const hit = resolveDropAtPoint(pending.card, clientX, clientY);
+      const nextDrag: ActiveCardDrag = {
+        card: pending.card,
+        pointerId: pending.pointerId,
+        originX: pending.originX,
+        originY: pending.originY,
+        pointerX: clientX,
+        pointerY: clientY,
+        snapX: hit.snapX,
+        snapY: hit.snapY,
+        hoveredTargetId: hit.targetId,
+        isOverSelfZone: hit.isOverSelfZone,
+        movedDistance,
+      };
+      dragStateRef.current = nextDrag;
+      setDragState(nextDrag);
+      setSelectedHiddenAttack(null);
+      setSelectingGoldDare(false);
+      updateHoveredTarget(hit.targetId, true);
+      soundEngine.playCardLift();
+    },
+    [clearHoldTimer, resolveDropAtPoint, setSelectedHiddenAttack, setSelectingGoldDare, updateHoveredTarget],
+  );
+
+  // Global pointer listeners during pending/active card drag
+  useEffect(() => {
+    const onPointerMove = (ev: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      const active = dragStateRef.current;
+      if (active) {
+        if (ev.pointerId !== active.pointerId) return;
+        if (!canPlayCardsRef.current) {
+          cancelDrag();
+          return;
+        }
+        ev.preventDefault();
+        const hit = resolveDropAtPoint(active.card, ev.clientX, ev.clientY);
+        const startX = pending ? pending.startX : active.originX;
+        const startY = pending ? pending.startY : active.originY;
+        const movedDistance = Math.max(
+          active.movedDistance,
+          Math.hypot(ev.clientX - startX, ev.clientY - startY),
+        );
+        const updated: ActiveCardDrag = {
+          ...active,
+          pointerX: ev.clientX,
+          pointerY: ev.clientY,
+          snapX: hit.snapX,
+          snapY: hit.snapY,
+          hoveredTargetId: hit.targetId,
+          isOverSelfZone: hit.isOverSelfZone,
+          movedDistance,
+        };
+        dragStateRef.current = updated;
+        setDragState(updated);
+        updateHoveredTarget(hit.targetId, true);
+        return;
+      }
+
+      if (!pending || ev.pointerId !== pending.pointerId) return;
+      const dx = ev.clientX - pending.startX;
+      const dy = ev.clientY - pending.startY;
+      const dist = Math.hypot(dx, dy);
+
+      if (pending.pointerType === 'touch') {
+        // Horizontal swipe scrolls hand strip; upward swipe picks up the card
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          clearHoldTimer();
+          pendingDragRef.current = null;
+          return;
+        }
+        if (dy <= -10 && Math.abs(dy) >= Math.abs(dx) * 0.85) {
+          ev.preventDefault();
+          beginDragFromPending(pending, ev.clientX, ev.clientY);
+        }
+        return;
+      }
+
+      if (dist >= 6) {
+        ev.preventDefault();
+        beginDragFromPending(pending, ev.clientX, ev.clientY);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      const active = dragStateRef.current;
+      if (pending && ev.pointerId === pending.pointerId) {
+        clearHoldTimer();
+        pendingDragRef.current = null;
+      }
+      if (!active || ev.pointerId !== active.pointerId) return;
+
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+
+      const hit = resolveDropAtPoint(active.card, ev.clientX, ev.clientY);
+      const stillPlayable =
+        canPlayCardsRef.current &&
+        Boolean(viewRef.current.me?.hand.some((c) => c.uid === active.card.uid));
+
+      dragStateRef.current = null;
+      setDragState(null);
+      updateHoveredTarget(null);
+
+      if (!stillPlayable) {
+        setSelectedCardUid(null);
+        return;
+      }
+
+      if (active.card.requiresTarget) {
+        if (hit.targetId) {
+          setSelectedCardUid(null);
+          void sendAction({
+            type: 'PLAY_CARD',
+            cardUid: active.card.uid,
+            targetPlayerId: hit.targetId,
+          });
+        } else if (active.movedDistance < 10) {
+          // Held in place -> keep card selected with target tray popped open for clicking
+          setSelectedCardUid(active.card.uid);
+        } else {
+          // Released in empty space -> cancel
+          setSelectedCardUid(null);
+        }
+      } else if (hit.isOverSelfZone) {
+        setSelectedCardUid(null);
+        void sendAction({ type: 'PLAY_CARD', cardUid: active.card.uid });
+      }
+    };
+
+    const onPointerCancel = (ev: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      const active = dragStateRef.current;
+      if (
+        (pending && ev.pointerId === pending.pointerId) ||
+        (active && ev.pointerId === active.pointerId)
+      ) {
+        cancelDrag();
+      }
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        cancelAllTargeting();
+      }
+    };
+
+    const onContextMenu = (ev: MouseEvent) => {
+      if (dragStateRef.current || pendingDragRef.current) {
+        ev.preventDefault();
+        cancelDrag();
+      }
+    };
+
+    const onBlur = () => cancelDrag();
+
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [beginDragFromPending, cancelAllTargeting, cancelDrag, clearHoldTimer, resolveDropAtPoint, sendAction, setSelectedCardUid, updateHoveredTarget]);
+
+  // Auto-cancel drag if turn ends, silenced, cap reached, or card disappears
+  useEffect(() => {
+    const active = dragStateRef.current;
+    if (!canPlayCards) {
+      cancelDrag();
+      if (selectedCardUid) setSelectedCardUid(null);
+      return;
+    }
+    if (active && !me?.hand.some((c) => c.uid === active.card.uid)) {
+      cancelDrag();
+    }
+  }, [canPlayCards, me?.hand, cancelDrag, selectedCardUid, setSelectedCardUid]);
+
+  useEffect(() => {
+    if (!needsPlayerPick && !isDraggingCard) {
+      updateHoveredTarget(null);
+    }
+  }, [needsPlayerPick, isDraggingCard, updateHoveredTarget]);
+
+  useEffect(() => () => clearHoldTimer(), [clearHoldTimer]);
+
+  const handleCardPointerDown = (card: CardInstance, e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!canPlayCards) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      cancelAllTargeting();
+      return;
+    }
+    clearHoldTimer();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pending = {
+      card,
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: rect.left + rect.width * 0.5,
+      originY: rect.top + rect.height * 0.5,
+    };
+    pendingDragRef.current = pending;
+
+    // Brief press-and-hold pops up usable targets right away on mouse/pen
+    if (e.pointerType !== 'touch' && card.requiresTarget) {
+      holdTimerRef.current = window.setTimeout(() => {
+        if (pendingDragRef.current === pending && !dragStateRef.current && canPlayCardsRef.current) {
+          beginDragFromPending(pending, pending.startX, pending.startY);
+        }
+      }, 150);
+    }
+  };
 
   const handlePlayerCardClick = (target: PlayerPublicView) => {
     if (!needsPlayerPick || !target.isAlive || target.id === me?.playerId) return;
+    updateHoveredTarget(null);
     if (selectingGoldDare && selectedDareId) {
       sendAction({
         type: 'TRIGGER_GOLD_DARE',
@@ -158,7 +579,8 @@ export function GameView({ view }: GameViewProps) {
   };
 
   const handleCardClick = (card: CardInstance) => {
-    if (!isMyDayTurn) return;
+    if (suppressClickRef.current) return;
+    if (!canPlayCards) return;
     if (!card.requiresTarget) {
       sendAction({ type: 'PLAY_CARD', cardUid: card.uid });
       return;
@@ -183,6 +605,9 @@ export function GameView({ view }: GameViewProps) {
   const showBigBroadcast = Boolean(latestLog && now - latestLog.timestamp < 5500);
   const showDamageAlert = Boolean(damageAlert && damageAlert.expiresAt > now);
   const isDamageFlashing = Boolean(damageAlert && damageAlert.expiresAt - now > 4200);
+  const hoveredTargetPlayer = hoveredTargetId
+    ? view.players.find((p) => p.id === hoveredTargetId) ?? null
+    : null;
 
   // Context-aware Coach Hint
   const coachTip = (() => {
@@ -204,8 +629,11 @@ export function GameView({ view }: GameViewProps) {
         ? `🔥 已选大冒险【${DARE_CONTRACTS[selectedDareId].name}】，现在点击左侧列表里的任意一名对手即可发动！`
         : '🔥 先从棋盘下方挑选 1 份大冒险合约，再点左侧对手目标！';
     }
-    if (selectedCard && selectedCard.requiresTarget) {
-      return `🎯 已选中【${selectedCard.name}】，现在点击左侧玩家列表中的目标即可打出！`;
+    if (activeCard && activeCard.requiresTarget) {
+      return `🎯 已拿起【${activeCard.name}】，直接拖到弹出托盘里的目标、棋盘棋子或左侧头像上松手即可打出（按 Esc 取消）！`;
+    }
+    if (isDraggingCard && activeCard && !activeCard.requiresTarget) {
+      return `✨ 向上拖到棋盘松手即可释放【${activeCard.name}】，拖回手牌区取消！`;
     }
     if (selectedHiddenDef && selectedHiddenDef.requiresTarget) {
       return `🌑 已选中神鬼隐藏攻击【${selectedHiddenDef.name}】，现在点击左侧对手目标即可释放！`;
@@ -219,7 +647,7 @@ export function GameView({ view }: GameViewProps) {
     if (canAffordDare) {
       return `💰 你攒够 ${dareCost} 颗金元宝了！可以点【${dareCost}元宝大冒险】强行惩罚领跑对手，或者继续出牌 / 点【结束回合】。`;
     }
-    return '✅ 本回合跑图/摸牌已完成！你还可以点击下方手牌继续互坑（每回合最多出 2 张），不想出就点右下角【结束回合】。';
+    return '✅ 本回合跑图/摸牌已完成！按住下方手牌向上拖拽或点击即可出牌（每回合最多出 2 张），不想出就点右下角【结束回合】。';
   })();
 
   return (
@@ -357,16 +785,33 @@ export function GameView({ view }: GameViewProps) {
 
       {/* MAIN WORKSPACE */}
       <div className="table-layout">
-        <Roster view={view} pick={handlePlayerCardClick}
-          prompt={needsPlayerPick ? (selectedDareId ? DARE_CONTRACTS[selectedDareId].name : selectedHiddenDef?.name ?? selectedCard?.name ?? null) : null}/>
+        <Roster
+          view={view}
+          pick={handlePlayerCardClick}
+          hoveredTargetId={hoveredTargetId}
+          isDraggingCard={isDraggingCard}
+          activeFx={activeFx}
+          onHoverTarget={(id) => updateHoveredTarget(id, false)}
+          prompt={
+            needsPlayerPick
+              ? selectedDareId
+                ? DARE_CONTRACTS[selectedDareId].name
+                : selectedHiddenDef?.name ?? activeCard?.name ?? null
+              : null
+          }
+        />
         <main
           className={`relative min-w-0 transition-shadow ${
             isDamageFlashing ? 'ring-2 ring-inset ring-rose-500/80' : ''
           }`}
         >
           <IsometricBoard
+            ref={boardRef}
             view={view}
             canPickPlayer={needsPlayerPick}
+            isDraggingCard={isDraggingCard}
+            hoveredTargetId={hoveredTargetId}
+            activeFx={activeFx}
             onPickPlayer={handlePlayerCardClick}
           />
 
@@ -376,9 +821,13 @@ export function GameView({ view }: GameViewProps) {
             </div>
           )}
 
-          {/* Urgent Personal HP-Drop Alert (top center, below toolbar) */}
+          {/* Urgent Personal HP-Drop Alert (pushed down cleanly when Card Action Showcase is active) */}
           {showDamageAlert && damageAlert && (
-            <div className="pointer-events-none absolute inset-x-0 top-14 z-20 flex justify-center px-3">
+            <div
+              className={`pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3 transition-all ${
+                activeFx ? 'top-48 sm:top-44' : 'top-14'
+              }`}
+            >
               <div
                 role="status"
                 aria-live="assertive"
@@ -390,27 +839,47 @@ export function GameView({ view }: GameViewProps) {
             </div>
           )}
 
-          {/* Routine Floating Broadcast Pill (tucked bottom-right so the summit temple stays unobstructed) */}
-          {showBigBroadcast && latestLog && !(selectingGoldDare && isMyDayTurn) && (
-            <div className="pointer-events-none absolute bottom-10 right-3 z-20 flex justify-end sm:bottom-2.5">
-              <div
-                className={`line-clamp-2 max-w-[min(82vw,340px)] rounded-xl border px-3 py-1.5 text-right text-[11px] font-bold shadow-2xl backdrop-blur-md transition-all sm:max-w-[380px] ${
-                  latestLog.tone === 'alarm'
-                    ? 'border-red-400 bg-red-950/90 text-red-100'
-                    : latestLog.tone === 'gold'
-                      ? 'border-amber-400 bg-amber-950/90 text-amber-100'
-                      : latestLog.tone === 'danger'
-                        ? 'border-rose-400 bg-rose-950/90 text-rose-100'
-                        : 'border-cyan-400/50 bg-slate-950/85 text-cyan-100'
-                }`}
-              >
-                {latestLog.text}
+          {/* Routine Floating Broadcast Pill (tucked bottom-right; hidden while targeting or showcase active) */}
+          {showBigBroadcast &&
+            latestLog &&
+            !showTargetTray &&
+            !activeFx &&
+            !(selectingGoldDare && isMyDayTurn) && (
+              <div className="pointer-events-none absolute bottom-10 right-3 z-20 flex justify-end sm:bottom-2.5">
+                <div
+                  className={`line-clamp-2 max-w-[min(82vw,340px)] rounded-xl border px-3 py-1.5 text-right text-[11px] font-bold shadow-2xl backdrop-blur-md transition-all sm:max-w-[380px] ${
+                    latestLog.tone === 'alarm'
+                      ? 'border-red-400 bg-red-950/90 text-red-100'
+                      : latestLog.tone === 'gold'
+                        ? 'border-amber-400 bg-amber-950/90 text-amber-100'
+                        : latestLog.tone === 'danger'
+                          ? 'border-rose-400 bg-rose-950/90 text-rose-100'
+                          : 'border-cyan-400/50 bg-slate-950/85 text-cyan-100'
+                  }`}
+                >
+                  {latestLog.text}
+                </div>
               </div>
-            </div>
+            )}
+
+          {/* Pop-up Usable Targets Tray / Self-Cast Drop Zone (anchored over board so hand never jumps!) */}
+          {showTargetTray && (
+            <CardTargetTray
+              view={view}
+              activeCard={activeCard}
+              selectedHiddenAttack={selectedHiddenAttack}
+              selectedDareId={selectingGoldDare ? selectedDareId : null}
+              isDragging={isDraggingCard}
+              isOverSelfZone={Boolean(dragState?.isOverSelfZone)}
+              hoveredTargetId={hoveredTargetId}
+              onHoverTarget={(id) => updateHoveredTarget(id, false)}
+              onPickPlayer={handlePlayerCardClick}
+              onCancel={cancelAllTargeting}
+            />
           )}
 
           {/* 3-of-4 Gold Dare Picker Floating Strip */}
-          {selectingGoldDare && isMyDayTurn && (
+          {selectingGoldDare && isMyDayTurn && !selectedDareId && (
             <div className="wood-panel absolute inset-x-3 bottom-3 z-30 rounded-2xl border-2 border-amber-400 p-3 shadow-2xl">
               <div className="mb-2 flex items-center justify-between text-xs font-black text-amber-200">
                 <span>🔥 第 1 步：挑选 1 份大冒险合约（消耗 {dareCost} 元宝），再点击左侧对手目标！</span>
@@ -536,43 +1005,6 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
-            {/* Cross-screen Floating Target Quick-Bar (Mobile + 8-Player Friendly!) */}
-            {needsPlayerPick && activePickLabel && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border-2 border-rose-400 bg-rose-950/85 px-3 py-2 text-xs shadow-lg">
-                <span className="font-black text-rose-100">
-                  🎯 选择目标释放【{activePickLabel}】（也可直接点棋盘棋子）：
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {aliveOpponents.map((opp) => (
-                    <button
-                      key={opp.id}
-                      onClick={() => handlePlayerCardClick(opp)}
-                      className="flex items-center gap-1.5 rounded-lg border border-rose-300/60 bg-black/45 px-2.5 py-1 font-bold text-amber-100 transition hover:bg-rose-600 hover:text-white"
-                    >
-                      <span
-                        className="inline-block h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: opp.colorHex }}
-                      />
-                      <span>{opp.name}</span>
-                      <span className="text-[10px] opacity-80">
-                        {opp.position + 1}格 · {opp.health}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <button
-                  onClick={() => {
-                    setSelectedCardUid(null);
-                    setSelectedHiddenAttack(null);
-                    setSelectingGoldDare(false);
-                  }}
-                  className="ml-auto rounded-lg border border-stone-500 px-2 py-1 text-[11px] text-stone-200 hover:bg-stone-800"
-                >
-                  取消
-                </button>
-              </div>
-            )}
-
             {/* Regular-Phase Ghost Prank Bar for Eliminated Players */}
             {myPublic && !myPublic.isAlive && me && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-400/45 bg-purple-950/55 px-3 py-2 text-xs text-purple-100">
@@ -636,26 +1068,29 @@ export function GameView({ view }: GameViewProps) {
               )}
 
               {/* Fanned 3D Category-Themed Mixed Hand Cards */}
-              <div className="hand-fan-container min-w-0 flex-1 overflow-x-auto">
+              <div ref={handDockRef} className="hand-fan-container min-w-0 flex-1 overflow-x-auto">
                 <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2 px-3 pb-3 pt-8">
                   {me && me.hand.length === 0 && (
                     <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
                   )}
                   {me?.hand.map((card, idx) => {
                     const isSelected = selectedCardUid === card.uid;
+                    const isDragging = dragState?.card.uid === card.uid;
                     const mid = (me.hand.length - 1) / 2;
                     const fanDeg = Math.max(-7, Math.min(7, (idx - mid) * 2.2));
                     const archY = Math.round(Math.abs(idx - mid) * 3);
-                    const disabled = !isMyDayTurn || Boolean(myPublic?.isSilencedCards) || me.cardsPlayedThisTurn >= 2;
+                    const disabled = !canPlayCards;
                     return (
                       <HandCard
                         key={card.uid}
                         card={card}
                         disabled={disabled}
                         isSelected={isSelected}
+                        isDragging={isDragging}
                         fanDeg={fanDeg}
                         archY={archY}
                         onClick={handleCardClick}
+                        onPointerDown={handleCardPointerDown}
                       />
                     );
                   })}
@@ -719,10 +1154,31 @@ export function GameView({ view }: GameViewProps) {
         )}
       </footer>
 
+      {/* Live Global Card Action Broadcast Spotlight (visible to all players & spectators) */}
+      <CardActionShowcase
+        view={view}
+        activeFx={activeFx}
+        previousFx={previousFx}
+        now={now}
+        hasTopSubBanner={Boolean(
+          (myPublic && !myPublic.isAlive && me?.deathSummary) ||
+            me?.peekedNextTimeOfDay ||
+            me?.activePartyPrompt,
+        )}
+        onDismiss={() => {
+          activeFxRef.current = null;
+          setActiveFx(null);
+          setPreviousFx(null);
+        }}
+      />
+
+      {/* Full-viewport Card Drag Ghost & Curved Aiming Arrow */}
+      {dragState && <CardDragGhost drag={dragState} hoveredTarget={hoveredTargetPlayer} />}
+
       {/* Bribe & Pact Window / Finale Arena / Interrupts / Night Modal / Game Over */}
       <BribePactModal view={view} />
       <FinaleArenaModal view={view} />
-      <InterruptModals view={view} />
+      <InterruptModals view={view} activeFx={activeFx} />
     </div>
   );
 }

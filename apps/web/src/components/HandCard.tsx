@@ -1,13 +1,15 @@
-import { useId } from 'react';
+import { useId, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CardActionTag, CardInstance } from '@cataclysm/shared';
 
 interface HandCardProps {
   card: CardInstance;
   disabled: boolean;
   isSelected: boolean;
+  isDragging?: boolean;
   fanDeg: number;
   archY: number;
   onClick: (card: CardInstance) => void;
+  onPointerDown?: (card: CardInstance, e: ReactPointerEvent<HTMLButtonElement>) => void;
 }
 
 const FAMILY_LABELS: Record<CardInstance['family'], string> = {
@@ -740,40 +742,65 @@ function ChaosCardFace({ card }: { card: CardInstance }) {
 
 /* ==================== MAIN EXPORT ==================== */
 
-export function HandCard({ card, disabled, isSelected, fanDeg, archY, onClick }: HandCardProps) {
-  const familyLabel = FAMILY_LABELS[card.family];
-  const tag = getActionTag(card);
+export function getCardShellClass(family: CardInstance['family']): string {
+  return family === 'uno'
+    ? 'card-shell-uno'
+    : family === 'poker'
+      ? 'card-shell-poker'
+      : family === 'stratagem'
+        ? 'card-shell-stratagem'
+        : 'card-shell-chaos';
+}
 
-  const shellCls =
-    card.family === 'uno'
-      ? 'card-shell-uno'
-      : card.family === 'poker'
-        ? 'card-shell-poker'
-        : card.family === 'stratagem'
-          ? 'card-shell-stratagem'
-          : 'card-shell-chaos';
-
+export function CardFaceArt({ card }: { card: CardInstance }) {
   return (
-    <button
-      type="button"
-      data-card-family={card.family}
-      data-card-kind={card.kind}
-      disabled={disabled}
-      aria-pressed={isSelected}
-      aria-label={`${card.name}，${familyLabel}，${card.shortDesc ?? card.description}`}
-      title={`${card.name}（${familyLabel} · ${tag.full}）\n${card.description}`}
-      onClick={() => onClick(card)}
-      style={{
-        transform: `rotate(${fanDeg}deg) translateY(${archY}px)`,
-      }}
-      className={`tactile-card group relative h-[152px] w-[112px] shrink-0 rounded-[13px] text-left disabled:cursor-not-allowed disabled:opacity-70 disabled:saturate-[0.76] ${shellCls} ${
-        disabled ? '' : 'cursor-pointer'
-      } ${isSelected ? 'tactile-card-selected ring-2 ring-amber-300 ring-offset-2 ring-offset-stone-950' : ''}`}
-    >
+    <>
       {card.family === 'uno' && <UnoCardFace card={card} />}
       {card.family === 'poker' && <PokerCardFace card={card} />}
       {card.family === 'stratagem' && <StratagemCardFace card={card} />}
       {card.family === 'chaos' && <ChaosCardFace card={card} />}
+    </>
+  );
+}
+
+export function HandCard({
+  card,
+  disabled,
+  isSelected,
+  isDragging = false,
+  fanDeg,
+  archY,
+  onClick,
+  onPointerDown,
+}: HandCardProps) {
+  const familyLabel = FAMILY_LABELS[card.family];
+  const tag = getActionTag(card);
+  const shellCls = getCardShellClass(card.family);
+
+  return (
+    <button
+      type="button"
+      draggable={false}
+      data-card-uid={card.uid}
+      data-card-family={card.family}
+      data-card-kind={card.kind}
+      disabled={disabled}
+      aria-pressed={isSelected || isDragging}
+      aria-label={`${card.name}，${familyLabel}，${card.shortDesc ?? card.description}${card.requiresTarget ? '，拖拽或点击选择目标使用' : '，向上拖拽或点击使用'}`}
+      title={`${card.name}（${familyLabel} · ${tag.full}）\n${card.description}\n${disabled ? '' : card.requiresTarget ? '提示：按住拖拽到目标对象/棋盘棋子，或点击弹出目标列表' : '提示：向上拖拽至棋盘释放，或直接点击打出'}`}
+      onClick={() => onClick(card)}
+      onPointerDown={disabled ? undefined : (e) => onPointerDown?.(card, e)}
+      onDragStart={(e) => e.preventDefault()}
+      style={{
+        transform: isDragging ? `translateY(6px) scale(0.95)` : `rotate(${fanDeg}deg) translateY(${archY}px)`,
+      }}
+      className={`tactile-card group relative h-[152px] w-[112px] shrink-0 select-none touch-pan-x rounded-[13px] text-left disabled:cursor-not-allowed disabled:opacity-70 disabled:saturate-[0.76] ${shellCls} ${
+        disabled ? '' : isDragging ? 'cursor-grabbing' : 'cursor-grab'
+      } ${isDragging ? 'tactile-card-dragging opacity-25 ring-2 ring-dashed ring-amber-300/80' : ''} ${
+        isSelected && !isDragging ? 'tactile-card-selected ring-2 ring-amber-300 ring-offset-2 ring-offset-stone-950' : ''
+      }`}
+    >
+      <CardFaceArt card={card} />
     </button>
   );
 }

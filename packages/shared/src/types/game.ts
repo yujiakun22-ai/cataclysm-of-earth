@@ -15,12 +15,61 @@ export type WealthStatus = '囊中羞涩' | '小有积蓄' | '富甲一方';
 export type CardActionTag = 'attack' | 'position' | 'utility';
 export type SoloLessonId = 1 | 2 | 3;
 
+export type ActionBeamScope = 'player' | 'self' | 'all' | 'tile';
+
+export type ActionBeamSourceType = 'card' | 'hidden' | 'dare' | 'skill';
+
+export type ActionBeamVfx =
+  | 'poker_slash'
+  | 'uno_bomb'
+  | 'uno_reverse'
+  | 'uno_skip'
+  | 'uno_wild'
+  | 'snatch'
+  | 'divert'
+  | 'deceive'
+  | 'nullify'
+  | 'borrow_knife'
+  | 'lure'
+  | 'maze_drop'
+  | 'why_alarm'
+  | 'treasure'
+  | 'hidden_dark'
+  | 'cataclysm'
+  | 'swap'
+  | 'gold_dare'
+  | 'cash_power';
+
+export const DEFAULT_ACTION_BEAM_DURATION_MS = 5200;
+
 export interface ActionBeamView {
   id: string;
   fromPlayerId: string;
+  fromPlayerName: string;
   toPlayerId: string;
+  toPlayerName?: string;
+  targetScope: ActionBeamScope;
+  extraTargetIds?: string[];
+  fromTileIndex: number;
+  toTileIndex: number;
   label: string;
+  sourceType: ActionBeamSourceType;
+  cardFamily?: CardFamily;
+  cardKind?: CardKind;
+  cardSuit?: CardInstance['suit'];
+  cardRank?: number;
+  cardUnoColor?: CardInstance['unoColor'];
+  vfx: ActionBeamVfx;
+  icon: string;
+  accentHex: string;
   colorHex: string;
+  actionVerb: string;
+  effectSummary: string;
+  detailText?: string;
+  outcomeText?: string;
+  outcomeTone?: 'info' | 'danger' | 'alarm' | 'gold' | 'shield';
+  blockedBy?: 'shield' | 'pact_reflect';
+  durationMs: number;
   timestamp: number;
 }
 

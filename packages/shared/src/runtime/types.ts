@@ -98,6 +98,7 @@ export interface ServerDefendInterrupt {
   resumePhase: GamePhase;
   retreatOnResolve?: number;
   partyTruthQuestion?: string;
+  beamId?: string;
 }
 
 export interface ServerWhyQteInterrupt {
@@ -109,6 +110,7 @@ export interface ServerWhyQteInterrupt {
   trapOptionId: string;
   deadlineMs: number;
   resumePhase: GamePhase;
+  beamId?: string;
 }
 
 export type ServerInterrupt = ServerDefendInterrupt | ServerWhyQteInterrupt;

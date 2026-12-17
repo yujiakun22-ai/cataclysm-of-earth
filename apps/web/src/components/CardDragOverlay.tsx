@@ -1,0 +1,512 @@
+import { useMemo } from 'react';
+import { Crosshair, Crown, Sparkles, X } from 'lucide-react';
+import {
+  DARE_CONTRACTS,
+  HIDDEN_ATTACK_POOL,
+  type CardInstance,
+  type ClientGameView,
+  type DareContractId,
+  type HiddenAttackId,
+  type PlayerPublicView,
+} from '@cataclysm/shared';
+import { buildPawnStyleMap } from '../canvas/pawnStyles';
+import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
+import { CardFaceArt, getCardShellClass } from './HandCard';
+import { getCardAccentHex, getCardIcon, getSelfDropInfo, getTargetPreviewHint } from './cardActionMeta';
+
+export interface ActiveCardDrag {
+  card: CardInstance;
+  pointerId: number;
+  originX: number;
+  originY: number;
+  pointerX: number;
+  pointerY: number;
+  snapX: number | null;
+  snapY: number | null;
+  hoveredTargetId: string | null;
+  isOverSelfZone: boolean;
+  movedDistance: number;
+}
+
+interface CardTargetTrayProps {
+  view: ClientGameView;
+  activeCard: CardInstance | null;
+  selectedHiddenAttack: HiddenAttackId | null;
+  selectedDareId: DareContractId | null;
+  isDragging: boolean;
+  isOverSelfZone: boolean;
+  hoveredTargetId: string | null;
+  onHoverTarget: (playerId: string | null) => void;
+  onPickPlayer: (player: PlayerPublicView) => void;
+  onCancel: () => void;
+}
+
+function renderStatusChips(p: PlayerPublicView) {
+  const chips: Array<{ key: string; label: string; cls: string }> = [];
+  if (p.hasPactReflect) chips.push({ key: 'ref', label: '🔄反噬', cls: 'bg-fuchsia-500/30 text-fuchsia-100 border-fuchsia-300/60' });
+  if (p.hasShield) chips.push({ key: 'shd', label: '🛡️护盾', cls: 'bg-sky-500/30 text-sky-100 border-sky-300/60' });
+  if (p.isRooted) chips.push({ key: 'root', label: '⛓️定身', cls: 'bg-amber-500/30 text-amber-100 border-amber-300/60' });
+  if (p.isTipsy) chips.push({ key: 'tip', label: '🍺微醺', cls: 'bg-rose-500/25 text-rose-100 border-rose-300/50' });
+  if (p.isCursedDice) chips.push({ key: 'cur', label: '🎲异骰', cls: 'bg-purple-500/30 text-purple-100 border-purple-300/50' });
+  if (p.isSilencedCards) chips.push({ key: 'sil', label: '🤐禁牌', cls: 'bg-stone-500/35 text-stone-100 border-stone-300/50' });
+  return chips;
+}
+
+export function CardTargetTray({
+  view,
+  activeCard,
+  selectedHiddenAttack,
+  selectedDareId,
+  isDragging,
+  isOverSelfZone,
+  hoveredTargetId,
+  onHoverTarget,
+  onPickPlayer,
+  onCancel,
+}: CardTargetTrayProps) {
+  const meId = view.me?.playerId ?? null;
+  const aliveOpponents = useMemo(
+    () =>
+      view.players
+        .filter((p) => p.isAlive && p.id !== meId)
+        .sort((a, b) => b.position - a.position),
+    [view.players, meId],
+  );
+  const styleMap = useMemo(() => buildPawnStyleMap(view.players), [view.players]);
+  const leaderPos = aliveOpponents[0]?.position ?? -1;
+
+  // Non-targeted card dragged upward -> show unmistakable self/global drop zone
+  if (activeCard && !activeCard.requiresTarget && isDragging) {
+    const info = getSelfDropInfo(activeCard, view);
+    return (
+      <div className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
+        <div
+          data-drop-zone="self"
+          className={`target-tray-pop pointer-events-auto flex w-full max-w-lg flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-5 py-4 text-center backdrop-blur-md transition-all duration-150 ${
+            isOverSelfZone ? 'scale-[1.03]' : 'opacity-95'
+          }`}
+          style={{
+            borderColor: isOverSelfZone ? '#fde047' : info.accentHex,
+            background: isOverSelfZone
+              ? `linear-gradient(155deg, rgba(16, 48, 38, 0.94), rgba(14, 22, 34, 0.96))`
+              : `linear-gradient(155deg, rgba(30, 22, 24, 0.92), rgba(13, 16, 30, 0.94))`,
+            boxShadow: isOverSelfZone
+              ? `0 0 36px ${info.accentHex}88, 0 18px 36px rgba(0,0,0,0.65)`
+              : `0 0 22px ${info.accentHex}44, 0 14px 30px rgba(0,0,0,0.58)`,
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-xl leading-none">{info.icon}</span>
+            <span
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-black text-stone-950"
+              style={{ backgroundColor: isOverSelfZone ? '#fde047' : info.accentHex }}
+            >
+              {info.targetBadge}
+            </span>
+            <span className="text-sm font-black text-amber-50">【{activeCard.name}】</span>
+          </div>
+          <p className="text-xs font-bold text-amber-100/95">{info.effectHint}</p>
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black transition ${
+              isOverSelfZone
+                ? 'bg-emerald-400 text-stone-950 shadow-[0_0_16px_rgba(52,211,153,0.75)]'
+                : 'border border-amber-300/35 bg-black/45 text-amber-200'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {isOverSelfZone ? '松手立即释放！' : `${info.scopeLabel}（拖回手牌区取消）`}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const pickSource = selectedDareId
+    ? {
+        type: 'dare' as const,
+        id: selectedDareId,
+        label: `大冒险·${DARE_CONTRACTS[selectedDareId].name}`,
+        desc: DARE_CONTRACTS[selectedDareId].description,
+        icon: '🔥',
+        accentHex: '#f59e0b',
+      }
+    : selectedHiddenAttack && HIDDEN_ATTACK_POOL[selectedHiddenAttack].requiresTarget
+      ? {
+          type: 'hidden' as const,
+          id: selectedHiddenAttack,
+          label: `隐藏·${HIDDEN_ATTACK_POOL[selectedHiddenAttack].name}`,
+          desc: HIDDEN_ATTACK_POOL[selectedHiddenAttack].description,
+          icon: '🌑',
+          accentHex: '#c084fc',
+        }
+      : activeCard && activeCard.requiresTarget
+        ? {
+            type: 'card' as const,
+            card: activeCard,
+            label: activeCard.name,
+            desc: activeCard.shortDesc ?? activeCard.description,
+            icon: getCardIcon(activeCard),
+            accentHex: getCardAccentHex(activeCard),
+          }
+        : null;
+
+  if (!pickSource) return null;
+
+  const hoveredPlayer = hoveredTargetId
+    ? aliveOpponents.find((p) => p.id === hoveredTargetId) ?? null
+    : null;
+
+  return (
+    <div className="pointer-events-none absolute inset-x-2.5 bottom-3 z-30 flex justify-center sm:inset-x-4">
+      <div
+        role="region"
+        aria-label={`选择${pickSource.label}的使用对象`}
+        className="target-tray-pop pointer-events-auto w-full max-w-[880px] rounded-2xl border-2 px-3 py-2.5 shadow-2xl backdrop-blur-md sm:px-4 sm:py-3"
+        style={{
+          borderColor: hoveredPlayer ? '#fde047' : `${pickSource.accentHex}cc`,
+          background:
+            'linear-gradient(165deg, rgba(36, 22, 24, 0.94) 0%, rgba(15, 16, 30, 0.96) 100%)',
+          boxShadow: hoveredPlayer
+            ? `0 0 34px ${pickSource.accentHex}75, 0 18px 40px rgba(0,0,0,0.72)`
+            : `0 0 24px ${pickSource.accentHex}45, 0 16px 36px rgba(0,0,0,0.68)`,
+        }}
+      >
+        {/* Header bar */}
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black text-stone-950 shadow-sm"
+              style={{ backgroundColor: pickSource.accentHex }}
+            >
+              <span>{pickSource.icon}</span>
+              <span>{pickSource.label}</span>
+            </span>
+            <span className="text-xs font-black text-amber-100">
+              {hoveredPlayer ? (
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <Crosshair className="h-3.5 w-3.5" />
+                  已锁定【{hoveredPlayer.name}】— {isDragging ? '松手立即释放！' : '点击立即释放！'}
+                </span>
+              ) : isDragging ? (
+                '拖到下方对象、左侧头像或棋盘棋子上松手使用'
+              ) : (
+                '可使用对象：点击下方目标、棋盘棋子或左侧头像（也可按住卡牌拖拽）'
+              )}
+            </span>
+          </div>
+
+          {!isDragging ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-400/45 bg-black/45 px-2.5 py-1 text-[11px] font-bold text-stone-200 transition hover:border-amber-300 hover:bg-stone-800 hover:text-white"
+            >
+              <X className="h-3 w-3" /> 取消
+            </button>
+          ) : (
+            <span className="shrink-0 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-stone-300">
+              拖回空白处或按 Esc 取消
+            </span>
+          )}
+        </div>
+
+        {/* Eligible opponent target drop cards */}
+        {aliveOpponents.length === 0 ? (
+          <div className="rounded-xl bg-black/35 py-3 text-center text-xs font-bold text-stone-300">
+            当前没有可指定的存活对手
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-stretch justify-center gap-2">
+            {aliveOpponents.map((opp) => {
+              const isHovered = hoveredTargetId === opp.id;
+              const isLeader = aliveOpponents.length > 1 && opp.position === leaderPos && opp.position > 0;
+              const pawnStyle = styleMap.get(opp.id)!;
+              const chips = renderStatusChips(opp);
+              const preview = getTargetPreviewHint(
+                pickSource.type === 'card'
+                  ? { type: 'card', card: pickSource.card }
+                  : pickSource.type === 'hidden'
+                    ? { type: 'hidden', id: pickSource.id }
+                    : { type: 'dare', id: pickSource.id },
+                opp,
+              );
+              const previewCls =
+                preview.tone === 'warn'
+                  ? 'text-amber-200 bg-amber-500/20 border-amber-300/45'
+                  : preview.tone === 'danger'
+                    ? 'text-rose-100 bg-rose-500/25 border-rose-300/45'
+                    : preview.tone === 'gold'
+                      ? 'text-yellow-100 bg-yellow-500/20 border-yellow-300/45'
+                      : 'text-sky-100 bg-sky-500/20 border-sky-300/45';
+
+              return (
+                <button
+                  key={opp.id}
+                  type="button"
+                  data-drop-player-id={opp.id}
+                  onMouseEnter={() => {
+                    if (!isDragging) onHoverTarget(opp.id);
+                  }}
+                  onMouseLeave={() => {
+                    if (!isDragging && hoveredTargetId === opp.id) onHoverTarget(null);
+                  }}
+                  onClick={() => onPickPlayer(opp)}
+                  className={`group relative flex min-w-[146px] max-w-[215px] flex-1 flex-col justify-between gap-1.5 rounded-xl border-2 px-2.5 py-2 text-left transition-all duration-150 ${
+                    isHovered ? '-translate-y-1 scale-[1.04]' : 'hover:-translate-y-0.5'
+                  }`}
+                  style={{
+                    borderColor: isHovered ? '#fde047' : `${pickSource.accentHex}70`,
+                    background: isHovered
+                      ? `linear-gradient(155deg, ${pickSource.accentHex}38, rgba(24, 14, 22, 0.96))`
+                      : 'linear-gradient(155deg, rgba(16, 18, 30, 0.88), rgba(10, 11, 20, 0.94))',
+                    boxShadow: isHovered
+                      ? `0 0 22px ${pickSource.accentHex}90, inset 0 1px 0 rgba(255,255,255,0.45)`
+                      : '0 4px 12px rgba(0,0,0,0.42)',
+                  }}
+                >
+                  {isHovered && (
+                    <span
+                      className="absolute -top-2.5 right-2 rounded-full border border-stone-950 px-2 py-0.5 text-[9.5px] font-black text-stone-950 shadow-md"
+                      style={{ backgroundColor: '#fde047' }}
+                    >
+                      {isDragging ? '🎯 松手释放' : '🎯 点击释放'}
+                    </span>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="avatar relative h-9 w-9 shrink-0"
+                      style={{ backgroundColor: opp.colorHex }}
+                      aria-hidden="true"
+                    >
+                      <PawnPortraitSvg styleId={pawnStyle.id} colorHex={opp.colorHex} className="h-[88%] w-[88%]" />
+                      {isLeader && (
+                        <Crown
+                          className="absolute -right-1.5 -top-2 fill-amber-400 text-amber-100 drop-shadow"
+                          size={13}
+                        />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1">
+                        <span className="truncate text-xs font-black text-white">{opp.name}</span>
+                        {isLeader && (
+                          <span className="shrink-0 rounded bg-amber-400/25 px-1 py-[1px] text-[9px] font-black text-amber-200">
+                            领跑
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[10px] font-bold text-stone-300">
+                        <span className="text-amber-200">第 {opp.position + 1} 格</span>
+                        <span>·</span>
+                        <span className="text-rose-200">{opp.health}</span>
+                        <span>·</span>
+                        <span>🃏{opp.handCount}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {chips.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {chips.slice(0, 3).map((c) => (
+                        <span
+                          key={c.key}
+                          className={`rounded border px-1 py-[1px] text-[9px] font-black leading-none ${c.cls}`}
+                        >
+                          {c.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className={`truncate rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${previewCls}`}>
+                    {preview.text}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface CardDragGhostProps {
+  drag: ActiveCardDrag;
+  hoveredTarget: PlayerPublicView | null;
+}
+
+export function CardDragGhost({ drag, hoveredTarget }: CardDragGhostProps) {
+  const { card, originX, originY, pointerX, pointerY, snapX, snapY, isOverSelfZone } = drag;
+  const accent = getCardAccentHex(card);
+  const icon = getCardIcon(card);
+  const shellCls = getCardShellClass(card.family);
+
+  // Non-targeted card: float lifted card directly under pointer with tactile tilt
+  if (!card.requiresTarget) {
+    const tilt = Math.max(-14, Math.min(14, (pointerX - originX) * 0.045));
+    const scale = isOverSelfZone ? 0.88 : 0.96;
+    return (
+      <div className="pointer-events-none fixed inset-0 z-[58] overflow-hidden" aria-hidden="true">
+        <div
+          className="absolute left-0 top-0 opacity-95"
+          style={{
+            transform: `translate3d(${pointerX - 58}px, ${pointerY - 122}px, 0) rotate(${tilt}deg) scale(${scale})`,
+            transformOrigin: 'center center',
+            transition: 'filter 0.12s ease',
+          }}
+        >
+          {isOverSelfZone && (
+            <div className="mb-1.5 flex justify-center">
+              <span className="whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-500 px-2.5 py-0.5 text-[11px] font-black text-stone-950 shadow-[0_0_16px_rgba(16,185,129,0.85)]">
+                ✨ 松手释放
+              </span>
+            </div>
+          )}
+          <div
+            className={`relative h-[156px] w-[116px] rounded-[13px] ${shellCls}`}
+            style={{
+              boxShadow: isOverSelfZone
+                ? `0 0 32px ${accent}, 0 20px 38px rgba(0,0,0,0.75)`
+                : `0 0 18px ${accent}99, 0 18px 34px rgba(0,0,0,0.72)`,
+            }}
+          >
+            <CardFaceArt card={card} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Targeted card: lifted card anchored near slot + curved glowing SVG aiming arrow to pointer/snapped target
+  const aimX = snapX ?? pointerX;
+  const aimY = snapY ?? pointerY;
+  const locked = Boolean(hoveredTarget);
+  const strokeColor = locked ? '#fde047' : accent;
+
+  const anchorX = originX;
+  const anchorY = Math.max(120, originY - 26);
+  const startX = anchorX;
+  const startY = anchorY - 48;
+
+  const dx = aimX - startX;
+  const dy = aimY - startY;
+  const dist = Math.hypot(dx, dy);
+  const arcLift = Math.min(180, Math.max(48, dist * 0.28));
+  const cx = (startX + aimX) * 0.5 + Math.max(-42, Math.min(42, -dx * 0.12));
+  const cy = Math.min(startY, aimY) - arcLift;
+
+  // Tangent angle at end of quadratic Bezier (t = 1) is direction (aim - control)
+  const angleRad = Math.atan2(aimY - cy, aimX - cx);
+  const angleDeg = (angleRad * 180) / Math.PI;
+  const cardTilt = Math.max(-16, Math.min(16, (aimX - anchorX) * 0.04));
+
+  const pathD = `M ${startX} ${startY} Q ${cx} ${cy} ${aimX} ${aimY}`;
+  const badgeLeft =
+    typeof window !== 'undefined' ? Math.max(110, Math.min(window.innerWidth - 110, aimX)) : aimX;
+  const badgeTop = Math.max(28, aimY - 38);
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-[58] overflow-hidden" aria-hidden="true">
+      {/* Lifted card preview glowing at hand anchor */}
+      <div
+        className="absolute left-0 top-0"
+        style={{
+          transform: `translate3d(${anchorX - 58}px, ${anchorY - 78}px, 0) rotate(${cardTilt}deg) scale(1.06)`,
+          transformOrigin: 'center bottom',
+        }}
+      >
+        <div
+          className={`relative h-[156px] w-[116px] rounded-[13px] ring-2 ${shellCls}`}
+          style={{
+            boxShadow: `0 0 32px ${strokeColor}cc, 0 22px 42px rgba(0,0,0,0.8)`,
+            borderColor: strokeColor,
+          }}
+        >
+          <CardFaceArt card={card} />
+        </div>
+      </div>
+
+      {/* Curved glowing targeting arrow & crosshair reticle */}
+      <svg className="absolute inset-0 h-full w-full overflow-visible">
+        {/* Soft outer bloom stroke */}
+        <path
+          d={pathD}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth={locked ? 16 : 12}
+          strokeOpacity={locked ? 0.34 : 0.24}
+          strokeLinecap="round"
+        />
+        {/* Solid crisp core spine */}
+        <path
+          d={pathD}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth={locked ? 5.5 : 4}
+          strokeOpacity="0.88"
+          strokeLinecap="round"
+        />
+        {/* Animated flowing energy chevrons/dashes */}
+        <path
+          d={pathD}
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth={locked ? 3.5 : 2.6}
+          strokeDasharray="10 14"
+          strokeLinecap="round"
+          className="drag-aim-flow"
+        />
+
+        {/* Origin socket glow */}
+        <circle cx={startX} cy={startY} r="7" fill={strokeColor} fillOpacity="0.9" stroke="#ffffff" strokeWidth="2" />
+
+        {/* Arrowhead at aim point */}
+        {dist > 14 && (
+          <g transform={`translate(${aimX} ${aimY}) rotate(${angleDeg})`}>
+            <polygon
+              points="12,0 -13,-11 -7,0 -13,11"
+              fill={strokeColor}
+              stroke="#0f172a"
+              strokeWidth="2.4"
+              strokeLinejoin="round"
+            />
+          </g>
+        )}
+
+        {/* Targeting reticle ring */}
+        <g transform={`translate(${aimX} ${aimY})`}>
+          <circle
+            r={locked ? 26 : 17}
+            fill={locked ? `${strokeColor}26` : 'none'}
+            stroke={strokeColor}
+            strokeWidth={locked ? 3 : 2}
+            strokeDasharray={locked ? '8 5' : '5 5'}
+            className="drag-reticle-spin"
+          />
+          {locked && (
+            <circle r="34" fill="none" stroke={accent} strokeWidth="2" strokeOpacity="0.65" className="drag-reticle-pulse" />
+          )}
+        </g>
+      </svg>
+
+      {/* Compact live callout tag floating above reticle */}
+      <div
+        className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border-2 px-3 py-1 text-xs font-black shadow-2xl backdrop-blur-md"
+        style={{
+          left: `${badgeLeft}px`,
+          top: `${badgeTop}px`,
+          borderColor: locked ? '#fde047' : accent,
+          backgroundColor: locked ? 'rgba(20, 12, 18, 0.96)' : 'rgba(15, 20, 34, 0.92)',
+          color: locked ? '#fef08a' : '#f8fafc',
+          boxShadow: locked ? `0 0 22px ${accent}99` : '0 8px 20px rgba(0,0,0,0.65)',
+        }}
+      >
+        {locked && hoveredTarget
+          ? `${icon} ${card.name} ➔ ${hoveredTarget.name} · 松手释放`
+          : `${icon} ${card.name} · 拖向目标`}
+      </div>
+    </div>
+  );
+}

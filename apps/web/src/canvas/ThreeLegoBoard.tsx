@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
@@ -13,16 +13,31 @@ import {
   type ClientGameView,
   type PlayerPublicView,
 } from '@cataclysm/shared';
+import type { ActiveActionFx } from '../components/cardActionMeta';
 import { SUMMIT_DAIS_Y, spireCoreRadius, tileWorldPose } from './themes';
 import { buildPawnStyleMap, computeTileSlots3D, shortPawnName } from './pawnStyles';
 import { buildPawnModel3D, createLightBeamTexture } from './pawnModel3D';
 import { buildSokaizanSpire } from './spireSceneBuilder';
+import { createCardActionFx3D, type CardActionFx3DController } from './cardActionFx3D';
 
 export type CameraPreset = 'hero' | 'top';
+
+export interface BoardPickHit {
+  player: PlayerPublicView;
+  clientX: number;
+  clientY: number;
+}
+
+export interface BoardPickerHandle {
+  pickPlayerAtClientPoint: (clientX: number, clientY: number) => BoardPickHit | null;
+}
 
 interface ThreeLegoBoardProps {
   view: ClientGameView;
   canPickPlayer: boolean;
+  isDraggingCard?: boolean;
+  hoveredTargetId?: string | null;
+  activeFx?: ActiveActionFx | null;
   onPickPlayer?: (p: PlayerPublicView) => void;
   onHoverTile: (t: BoardTile | null) => void;
   onPinTile: (t: BoardTile) => void;
@@ -166,20 +181,34 @@ function sampleSpiralHop(anim: PawnAnim3D, rawT: number, out: THREE.Vector3): vo
   out.y += Math.sin(localT * Math.PI) * hopH;
 }
 
-export function ThreeLegoBoard({
-  view,
-  canPickPlayer,
-  onPickPlayer,
-  onHoverTile,
-  onPinTile,
-  onFallback25D,
-  autoFollow,
-  cameraPreset,
-  presetSignal,
-  rotateSignal,
-  resetSignal,
-  focusMeSignal,
-}: ThreeLegoBoardProps) {
+interface PickablePawnMeta {
+  player: PlayerPublicView;
+  pawnGroup: THREE.Group;
+  ring: THREE.Mesh;
+  labelEl: HTMLElement;
+  midY: number;
+}
+
+export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>(function ThreeLegoBoard(
+  {
+    view,
+    canPickPlayer,
+    isDraggingCard = false,
+    hoveredTargetId = null,
+    activeFx = null,
+    onPickPlayer,
+    onHoverTile,
+    onPinTile,
+    onFallback25D,
+    autoFollow,
+    cameraPreset,
+    presetSignal,
+    rotateSignal,
+    resetSignal,
+    focusMeSignal,
+  },
+  ref,
+) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ClientGameView>(view);
   viewRef.current = view;
@@ -188,6 +217,12 @@ export function ThreeLegoBoard({
   autoFollowRef.current = autoFollow;
   const presetRef = useRef<CameraPreset>(cameraPreset);
   presetRef.current = cameraPreset;
+  const isDraggingCardRef = useRef(isDraggingCard);
+  isDraggingCardRef.current = isDraggingCard;
+  const hoveredTargetIdRef = useRef<string | null>(hoveredTargetId);
+  hoveredTargetIdRef.current = hoveredTargetId;
+  const activeFxRef = useRef<ActiveActionFx | null>(activeFx);
+  activeFxRef.current = activeFx;
 
   const callbacksRef = useRef({
     canPickPlayer,
@@ -208,6 +243,8 @@ export function ThreeLegoBoard({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const camTweenRef = useRef<CameraTween | null>(null);
   const manualPauseUntilRef = useRef(0);
+  const fxFollowPauseUntilRef = useRef(0);
+  const lastFramedFxIdRef = useRef<string | null>(null);
   const lastFollowedRef = useRef<{ playerId: string | null; tileIdx: number | null }>({
     playerId: null,
     tileIdx: null,
@@ -217,6 +254,7 @@ export function ThreeLegoBoard({
   const pawnMeshesRef = useRef<Map<string, THREE.Group>>(new Map());
   const pawnAnimMapRef = useRef<Map<string, PawnAnim3D>>(new Map());
   const pawnLabelsRef = useRef<PawnLabelEntry[]>([]);
+  const pickableMetaRef = useRef<Map<string, PickablePawnMeta>>(new Map());
   const activeHaloRef = useRef<THREE.Mesh | null>(null);
   const meRingRef = useRef<THREE.Mesh | null>(null);
   const meBeaconRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
@@ -224,6 +262,13 @@ export function ThreeLegoBoard({
   const pickableObjectsRef = useRef<THREE.Object3D[]>([]);
   const diceStateRef = useRef<{ lastTs: number; spinUntil: number }>({ lastTs: 0, spinUntil: 0 });
   const syncDynamicRef = useRef<(() => void) | null>(null);
+  const fxControllerRef = useRef<CardActionFx3DController | null>(null);
+  const pickAtClientPointRef = useRef<((clientX: number, clientY: number) => BoardPickHit | null) | null>(null);
+
+  useImperativeHandle(ref, () => ({
+    pickPlayerAtClientPoint: (clientX: number, clientY: number) =>
+      pickAtClientPointRef.current?.(clientX, clientY) ?? null,
+  }));
 
   const flyToRef = useRef<
     | ((opts: {
@@ -386,6 +431,7 @@ export function ThreeLegoBoard({
     }
 
     if (!autoFollow || canPickPlayer || view.phase !== 'DAY_TURN_MAIN') return;
+    if (Date.now() < fxFollowPauseUntilRef.current) return;
     const active = view.players.find((p) => p.id === view.activePlayerId && p.isAlive);
     if (!active) return;
 
@@ -625,9 +671,18 @@ export function ThreeLegoBoard({
     const spire = buildSokaizanSpire(scene, viewRef.current.lastDiceRoll?.rawRoll ?? 20);
     const trackedTexSet = new Set(spire.textures);
 
-    // 3. Dynamic Entity Layer (Pawns, Maze Walls, Dark Rifts, Ghost Wisps, Reachable Rings, Action Beam)
+    // 3. Dynamic Entity Layer (Pawns, Maze Walls, Dark Rifts, Ghost Wisps, Reachable Rings)
     const dynamicGroup = new THREE.Group();
     scene.add(dynamicGroup);
+
+    // 3f. Dedicated persistent Card Action VFX layer (survives snapshot rebuilds at silky 60fps!)
+    const fxGroup = new THREE.Group();
+    scene.add(fxGroup);
+    const fxController = createCardActionFx3D(fxGroup, (root) => disposeObject3D(root, trackedTexSet));
+    fxControllerRef.current = fxController;
+    if (activeFxRef.current) {
+      fxController.sync(activeFxRef.current, viewRef.current, prefersReducedMotion());
+    }
 
     const rebuildDynamicEntities = () => {
       const curView = viewRef.current;
@@ -636,6 +691,7 @@ export function ThreeLegoBoard({
       dynamicGroup.clear();
       pawnMeshesRef.current.clear();
       pawnLabelsRef.current = [];
+      pickableMetaRef.current.clear();
       pickableObjectsRef.current = [];
       activeHaloRef.current = null;
       meRingRef.current = null;
@@ -951,18 +1007,20 @@ export function ThreeLegoBoard({
             activeHaloRef.current = halo;
           }
 
+          let lockRingMesh: THREE.Mesh | null = null;
           if (canBePicked) {
             const lockRing = new THREE.Mesh(
-              new THREE.TorusGeometry(0.36 * pawnScale, 0.044, 10, 28),
+              new THREE.TorusGeometry(0.38 * pawnScale, 0.048, 10, 28),
               new THREE.MeshStandardMaterial({
                 color: 0xf43f5e,
                 emissive: 0xf43f5e,
-                emissiveIntensity: 2.0,
+                emissiveIntensity: 2.1,
               }),
             );
             lockRing.rotation.x = Math.PI / 2;
             lockRing.position.y = 0.1;
             pawnGroup.add(lockRing);
+            lockRingMesh = lockRing;
 
             built.group.traverse((child) => {
               if (child instanceof THREE.Mesh) {
@@ -1018,51 +1076,19 @@ export function ThreeLegoBoard({
           nameObj.renderOrder = isMe ? 30 : canBePicked ? 18 : isActive ? 15 : 5;
           pawnGroup.add(nameObj);
           pawnLabelsRef.current.push({ el: nameEl, isMe, pawnGroup });
+          if (canBePicked && lockRingMesh) {
+            pickableMetaRef.current.set(player.id, {
+              player,
+              pawnGroup,
+              ring: lockRingMesh,
+              labelEl: nameEl,
+              midY: scaledTopY * 0.62,
+            });
+          }
 
           dynamicGroup.add(pawnGroup);
           pawnMeshesRef.current.set(player.id, pawnGroup);
         });
-      }
-
-      // 3e. 3D Exterior-Arcing Action Beam (sweeps cleanly around the outside of the tall spire!)
-      if (curView.lastActionBeam && nowMs - curView.lastActionBeam.timestamp < 1850) {
-        const beam = curView.lastActionBeam;
-        const fromP = curView.players.find((p) => p.id === beam.fromPlayerId);
-        const toP = curView.players.find((p) => p.id === beam.toPlayerId);
-        if (fromP && toP) {
-          const p1 = tileWorldPose(fromP.position);
-          const p2 = tileWorldPose(toP.position);
-          const start = new THREE.Vector3(p1.x, p1.y + 0.72, p1.z);
-          const end = new THREE.Vector3(p2.x, p2.y + 0.72, p2.z);
-          const dTheta = shortestAngleDelta(p1.angle, p2.angle);
-          const midA = p1.angle + dTheta * 0.5;
-          const midR = Math.max(p1.radius, p2.radius, 2.2) + 2.4 + Math.abs(dTheta) * 0.65;
-          const mid = new THREE.Vector3(
-            Math.sin(midA) * midR,
-            Math.max(start.y, end.y) + 1.85,
-            Math.cos(midA) * midR,
-          );
-          const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
-          const tube = new THREE.Mesh(
-            new THREE.TubeGeometry(curve, 30, 0.062, 8, false),
-            new THREE.MeshStandardMaterial({
-              color: new THREE.Color(beam.colorHex),
-              emissive: new THREE.Color(beam.colorHex),
-              emissiveIntensity: 1.85,
-              transparent: true,
-              opacity: 0.94,
-            }),
-          );
-          dynamicGroup.add(tube);
-
-          const beamEl = document.createElement('div');
-          beamEl.className = 'beam-label-3d';
-          beamEl.textContent = `⚡ ${beam.label}`;
-          const beamObj = new CSS2DObject(beamEl);
-          beamObj.position.copy(curve.getPoint(0.5));
-          beamObj.renderOrder = 40;
-          dynamicGroup.add(beamObj);
-        }
       }
     };
 
@@ -1096,8 +1122,61 @@ export function ThreeLegoBoard({
       return (hits[0].object.userData.tile as BoardTile | undefined) ?? null;
     };
 
+    const projectPawnToClient = (meta: PickablePawnMeta, rect: DOMRect) => {
+      const world = meta.pawnGroup.position.clone();
+      world.y += meta.midY;
+      world.project(camera);
+      return {
+        clientX: rect.left + (world.x * 0.5 + 0.5) * rect.width,
+        clientY: rect.top + (-world.y * 0.5 + 0.5) * rect.height,
+        ndcZ: world.z,
+      };
+    };
+
+    pickAtClientPointRef.current = (clientX: number, clientY: number): BoardPickHit | null => {
+      if (!callbacksRef.current.canPickPlayer || pickableMetaRef.current.size === 0) return null;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const direct = pickFrontPawn();
+      if (direct) {
+        const meta = pickableMetaRef.current.get(direct.id);
+        if (meta) {
+          const proj = projectPawnToClient(meta, rect);
+          return { player: direct, clientX: proj.clientX, clientY: proj.clientY };
+        }
+        return { player: direct, clientX, clientY };
+      }
+
+      // Generous screen-space magnetic radius so dropping onto a 3D pawn feels effortless
+      const maxDistPx = 42;
+      let best: { meta: PickablePawnMeta; dist: number; cx: number; cy: number } | null = null;
+      for (const meta of pickableMetaRef.current.values()) {
+        if (meta.labelEl.classList.contains('pawn-label-occluded')) continue;
+        const proj = projectPawnToClient(meta, rect);
+        if (proj.ndcZ < -1 || proj.ndcZ > 1) continue;
+        const d = Math.hypot(clientX - proj.clientX, clientY - proj.clientY);
+        if (d <= maxDistPx && (!best || d < best.dist)) {
+          best = { meta, dist: d, cx: proj.clientX, cy: proj.clientY };
+        }
+      }
+      return best ? { player: best.meta.player, clientX: best.cx, clientY: best.cy } : null;
+    };
+
     const handlePointerMove = (ev: PointerEvent) => {
-      if (ev.pointerType !== 'mouse') return;
+      if (ev.pointerType !== 'mouse' || isDraggingCardRef.current) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
 
@@ -1290,6 +1369,29 @@ export function ThreeLegoBoard({
         rotor.rotation.y = t * 8.5;
       }
 
+      // Pulse pickable lock rings & dramatically highlight the drag-hovered target pawn
+      const hoveredId = hoveredTargetIdRef.current;
+      for (const [pid, meta] of pickableMetaRef.current.entries()) {
+        const isHovered = pid === hoveredId;
+        const mat = meta.ring.material as THREE.MeshStandardMaterial;
+        if (isHovered) {
+          const hs = 1.48 + Math.sin(t * 11) * 0.16;
+          meta.ring.scale.set(hs, hs, 1);
+          mat.color.setHex(0xfde047);
+          mat.emissive.setHex(0xfacc15);
+          mat.emissiveIntensity = 3.0;
+        } else {
+          const ps = 1.04 + Math.sin(t * 6.2) * 0.12;
+          meta.ring.scale.set(ps, ps, 1);
+          mat.color.setHex(0xf43f5e);
+          mat.emissive.setHex(0xf43f5e);
+          mat.emissiveIntensity = 2.0;
+        }
+        meta.labelEl.classList.toggle('pawn-label-locked', isHovered);
+      }
+
+      fxController.update(perfMs, dt);
+
       if (composer) composer.render();
       else renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
@@ -1304,6 +1406,7 @@ export function ThreeLegoBoard({
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
       controls.dispose();
+      fxController.dispose();
       disposeObject3D(scene, trackedTexSet);
       for (const tex of spire.textures) tex.dispose();
       composer?.dispose();
@@ -1314,6 +1417,9 @@ export function ThreeLegoBoard({
       meBeaconRef.current = null;
       propellerRefs.current = [];
       pawnLabelsRef.current = [];
+      pickableMetaRef.current.clear();
+      fxControllerRef.current = null;
+      pickAtClientPointRef.current = null;
       controlsRef.current = null;
       cameraRef.current = null;
       camTweenRef.current = null;
@@ -1322,19 +1428,74 @@ export function ThreeLegoBoard({
     };
   }, []);
 
+  // Disable OrbitControls while dragging a card so dragging across the board never spins the camera
+  useEffect(() => {
+    if (controlsRef.current) {
+      controlsRef.current.enabled = !isDraggingCard;
+    }
+  }, [isDraggingCard]);
+
   // Re-sync dynamic 3D entities whenever game state or target-pick state changes
   useEffect(() => {
     syncDynamicRef.current?.();
   }, [view, canPickPlayer]);
 
-  // Clear expired action beam after 1.9s
+  // Sync dedicated 3D Card Action VFX controller & gently frame both caster and target on new cast
   useEffect(() => {
-    if (!view.lastActionBeam) return;
-    const elapsed = Date.now() - view.lastActionBeam.timestamp;
-    if (elapsed >= 1900) return;
-    const timer = setTimeout(() => syncDynamicRef.current?.(), Math.max(80, 1920 - elapsed));
-    return () => clearTimeout(timer);
-  }, [view.lastActionBeam?.id]);
+    fxControllerRef.current?.sync(activeFx, viewRef.current, prefersReducedMotion());
+    if (!activeFx) return;
+    const { beam } = activeFx;
+    if (lastFramedFxIdRef.current === beam.id) return;
+    lastFramedFxIdRef.current = beam.id;
+
+    if (
+      !autoFollowRef.current ||
+      callbacksRef.current.canPickPlayer ||
+      isDraggingCardRef.current ||
+      Date.now() < manualPauseUntilRef.current - 2500
+    ) {
+      return;
+    }
+
+    const flyTo = flyToRef.current;
+    if (!flyTo) return;
+    const aspect = cameraRef.current?.aspect ?? 1.55;
+    fxFollowPauseUntilRef.current = Date.now() + 2100;
+
+    if (beam.targetScope === 'all') {
+      flyTo({
+        phi: 0.56,
+        radius: heroDistanceForAspect(aspect) * 1.12,
+        target: new THREE.Vector3(0, 4.4, 0),
+        durationMs: 650,
+        force: false,
+      });
+      return;
+    }
+
+    const p1 = tileWorldPose(beam.fromTileIndex);
+    if (beam.targetScope === 'self' || beam.fromTileIndex === beam.toTileIndex) {
+      const g = computeFollowGoal(beam.fromTileIndex, false);
+      flyTo({ ...g, durationMs: 560, force: false });
+      return;
+    }
+
+    const p2 = tileWorldPose(beam.toTileIndex);
+    const dTheta = shortestAngleDelta(p1.angle, p2.angle);
+    const midAngle = p1.angle + dTheta * 0.5;
+    const wideSpan = Math.abs(dTheta);
+    const targetPhi = clamp(0.84 - wideSpan * 0.16, 0.44, 0.96);
+    const targetRadius = heroDistanceForAspect(aspect) * (wideSpan > 1.3 ? 1.14 : 1.05);
+    const targetY = clamp((p1.y + p2.y) * 0.5 + 0.6, 3.6, 6.2);
+    flyTo({
+      theta: midAngle,
+      phi: targetPhi,
+      radius: targetRadius,
+      target: new THREE.Vector3(0, targetY, 0),
+      durationMs: 620,
+      force: false,
+    });
+  }, [activeFx?.beam.id, activeFx?.beam.outcomeText, activeFx?.expiresAtMs]);
 
   return <div ref={mountRef} className="relative z-0 isolate h-full w-full select-none" />;
-}
+});

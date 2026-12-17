@@ -1,7 +1,12 @@
 import {
   ACCUSATION_COST,
+  DEFAULT_ACTION_BEAM_DURATION_MS,
   ELDER_THUNDER_DAMAGE,
   FRAGMENTS_PER_MARK,
+  type ActionBeamScope,
+  type ActionBeamSourceType,
+  type ActionBeamVfx,
+  type ActionBeamView,
   type BribeDemand,
   type CardInstance,
   type GameLogEntry,
@@ -50,6 +55,13 @@ const BOT_NAMES = [
   'AI·唐悠悠',
   'AI·曾小贤',
 ];
+
+const UNO_ACCENT_HEX: Record<NonNullable<CardInstance['unoColor']>, string> = {
+  red: '#ef4444',
+  blue: '#3b82f6',
+  green: '#22c55e',
+  yellow: '#facc15',
+};
 
 const ALL_RACES: RaceId[] = ['human', 'demon', 'immortal', 'fiend'];
 
@@ -225,14 +237,74 @@ export class GameRoomEngine {
     }
   }
 
-  private recordActionBeam(from: ServerPlayerState, to: ServerPlayerState, label: string): void {
+  private recordActionBeam(opts: {
+    from: ServerPlayerState;
+    to?: ServerPlayerState;
+    targetScope: ActionBeamScope;
+    extraTargetIds?: string[];
+    fromTileIndex?: number;
+    toTileIndex?: number;
+    label: string;
+    sourceType: ActionBeamSourceType;
+    card?: CardInstance;
+    vfx: ActionBeamVfx;
+    icon: string;
+    accentHex: string;
+    actionVerb: string;
+    effectSummary: string;
+    detailText?: string;
+    blockedBy?: 'shield' | 'pact_reflect';
+    durationMs?: number;
+  }): string {
+    const id = `beam_${Date.now()}_${Math.floor(this.rng() * 100000)}`;
+    const toPlayer = opts.to ?? opts.from;
     this.state.lastActionBeam = {
-      id: `beam_${Date.now()}_${Math.floor(this.rng() * 10000)}`,
-      fromPlayerId: from.id,
-      toPlayerId: to.id,
-      label,
-      colorHex: from.colorHex,
+      id,
+      fromPlayerId: opts.from.id,
+      fromPlayerName: opts.from.name,
+      toPlayerId: toPlayer.id,
+      ...(opts.to ? { toPlayerName: opts.to.name } : {}),
+      targetScope: opts.targetScope,
+      ...(opts.extraTargetIds && opts.extraTargetIds.length > 0
+        ? { extraTargetIds: [...opts.extraTargetIds] }
+        : {}),
+      fromTileIndex: opts.fromTileIndex ?? opts.from.position,
+      toTileIndex: opts.toTileIndex ?? toPlayer.position,
+      label: opts.label,
+      sourceType: opts.sourceType,
+      ...(opts.card
+        ? {
+            cardFamily: opts.card.family,
+            cardKind: opts.card.kind,
+            ...(opts.card.suit ? { cardSuit: opts.card.suit } : {}),
+            ...(opts.card.rank !== undefined ? { cardRank: opts.card.rank } : {}),
+            ...(opts.card.unoColor ? { cardUnoColor: opts.card.unoColor } : {}),
+          }
+        : {}),
+      vfx: opts.vfx,
+      icon: opts.icon,
+      accentHex: opts.accentHex,
+      colorHex: opts.accentHex,
+      actionVerb: opts.actionVerb,
+      effectSummary: opts.effectSummary,
+      ...(opts.detailText ? { detailText: opts.detailText } : {}),
+      ...(opts.blockedBy ? { blockedBy: opts.blockedBy } : {}),
+      durationMs: opts.durationMs ?? DEFAULT_ACTION_BEAM_DURATION_MS,
       timestamp: Date.now(),
+    };
+    return id;
+  }
+
+  private attachBeamOutcome(
+    beamId: string | undefined,
+    outcomeText: string,
+    outcomeTone: NonNullable<ActionBeamView['outcomeTone']> = 'info',
+  ): void {
+    if (!beamId || !this.state.lastActionBeam || this.state.lastActionBeam.id !== beamId) return;
+    this.state.lastActionBeam = {
+      ...this.state.lastActionBeam,
+      outcomeText,
+      outcomeTone,
     };
   }
 
@@ -1463,7 +1535,32 @@ export class GameRoomEngine {
       this.addLog(ZHANBO_LINES.crit20, 'gold', 'ZHANBO');
       const target = this.pickLeadingOpponent(player.id);
       if (target) {
-        this.startDefendInterrupt(player, target, '20点暴击·连续攻击', 1, 2);
+        const res = this.startDefendInterrupt(player, target, '20点暴击·连续攻击', 1, 2);
+        const beamId = this.recordActionBeam({
+          from: player,
+          to: target,
+          targetScope: 'player',
+          label: '20点暴击·连击',
+          sourceType: 'skill',
+          vfx: 'gold_dare',
+          icon: '🔥',
+          accentHex: '#f59e0b',
+          actionVerb: '暴击连打',
+          effectSummary:
+            res === 'pact_reflect'
+              ? `遭 ${target.name} 契约反噬，反弹 2 点血量`
+              : res === 'shield'
+                ? `${target.name} 护盾碎裂并挡下攻击`
+                : `逼迫 ${target.name} 连续应对 2 发防御抉择`,
+          detailText:
+            res === 'pact_reflect'
+              ? `${target.name} 的契约反噬暗印触发，免疫暴击连击并反弹 ${player.name} 2 点血量！`
+              : res === 'shield'
+                ? `${target.name} 消耗护盾硬扛下了这次 20 点暴击连击！`
+                : `20 面骰掷出天选 20！${target.name} 需连续 2 次在【弃光手牌】或【说真心话】之间抉择。`,
+          ...(res !== 'pending' ? { blockedBy: res } : {}),
+        });
+        if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
       }
     }
 
@@ -1605,14 +1702,13 @@ export class GameRoomEngine {
       if (!target) return { ok: false, error: '请选择有效的存活目标玩家' };
     }
 
+    const fromTileBefore = player.position;
+    const toTileBefore = target?.position ?? player.position;
+
     player.hand.splice(cardIdx, 1);
     this.state.discard.push(card);
     player.cardsPlayedThisTurn += 1;
     this.extendDayTurnBuffer();
-
-    if (target) {
-      this.recordActionBeam(player, target, card.name);
-    }
 
     if (player.roleId === 'mage' && card.family === 'stratagem') {
       player.gold += 1;
@@ -1622,23 +1718,114 @@ export class GameRoomEngine {
     switch (card.kind) {
       case 'poker_strike': {
         this.addLog(`${player.name} 打出【${card.name}】猛攻 ${target!.name}！`, 'danger', 'SYSTEM');
-        this.startDefendInterrupt(player, target!, card.name, 1, 1);
+        const res = this.startDefendInterrupt(player, target!, card.name, 1, 1);
+        const beamId = this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'poker_slash',
+          icon: '⚔️',
+          accentHex: '#f43f5e',
+          actionVerb: '发动猛攻',
+          effectSummary:
+            res === 'pact_reflect'
+              ? `触发契约反噬！${player.name} 反受 2 点伤害`
+              : res === 'shield'
+                ? `${target!.name} 护盾碎裂，成功格挡`
+                : `逼迫【弃光手牌】或【说出真心话】`,
+          detailText:
+            res === 'pact_reflect'
+              ? `${target!.name} 的【契约反噬】暗印炸裂，免疫本次突袭并反弹 ${player.name} 2 点血量！`
+              : res === 'shield'
+                ? `${target!.name} 的护盾挡下了【${card.name}】的突袭，护盾随之破碎。`
+                : `等待 ${target!.name} 抉择：弃光全部手牌守秘，或说出真心话（+2 元宝并公开 1 条情报）。`,
+          ...(res !== 'pending' ? { blockedBy: res } : {}),
+        });
+        if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
       }
       case 'uno_plus2': {
         this.addLog(`${player.name} 扔出【UNO +2 炸弹】轰向 ${target!.name}！`, 'danger', 'SYSTEM');
-        this.startDefendInterrupt(player, target!, 'UNO +2 炸弹', 1, 1, 1);
+        const res = this.startDefendInterrupt(player, target!, 'UNO +2 炸弹', 1, 1, 1);
+        const accent = card.unoColor ? UNO_ACCENT_HEX[card.unoColor] : '#ef4444';
+        const beamId = this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'uno_bomb',
+          icon: '💣',
+          accentHex: accent,
+          actionVerb: '扔出炸弹',
+          effectSummary:
+            res === 'pact_reflect'
+              ? `触发契约反噬！${player.name} 反受 2 点伤害`
+              : res === 'shield'
+                ? `${target!.name} 护盾挡下炸弹`
+                : `防御二选一 · 结算后额外后退 1 格`,
+          detailText:
+            res === 'pact_reflect'
+              ? `${target!.name} 触发【契约反噬】，炸弹被弹回并令 ${player.name} 承受 2 点血量伤害！`
+              : res === 'shield'
+                ? `${target!.name} 消耗护盾抵消了整颗【UNO +2 炸弹】！`
+                : `${target!.name} 必须先响应【防御二选一】，随后将被爆炸气浪额外击退 1 格！`,
+          ...(res !== 'pending' ? { blockedBy: res } : {}),
+        });
+        if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
       }
       case 'uno_reverse': {
         this.state.turnDirection = this.state.turnDirection === 1 ? -1 : 1;
         player.hand.push(...this.drawCards(1));
+        const dirLabel = this.state.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针';
+        const accent = card.unoColor ? UNO_ACCENT_HEX[card.unoColor] : '#38bdf8';
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'all',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'uno_reverse',
+          icon: '🔄',
+          accentHex: accent,
+          actionVerb: '逆转全场',
+          effectSummary: `行动方向变为【${dirLabel}】· 摸 1 张牌`,
+          detailText: `${player.name} 强行调转了创界山白天轮转顺序（当前 ${dirLabel}），并顺手摸取 1 张牌！`,
+        });
         this.addLog(`${player.name} 打出【UNO 反转方向】！行动顺序立刻反转，并摸 1 张牌！`, 'info', 'ZHANBO');
         break;
       }
       case 'uno_skip': {
         target!.isTipsy = true;
         player.hand.push(...this.drawCards(1));
+        const accent = card.unoColor ? UNO_ACCENT_HEX[card.unoColor] : '#22c55e';
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'uno_skip',
+          icon: '🚫',
+          accentHex: accent,
+          actionVerb: '贴上禁令',
+          effectSummary: `施加【微醺减速】· ${player.name} 摸 1 牌`,
+          detailText: `${target!.name} 陷入微醺减速（下次掷骰跑图点数 -3），${player.name} 额外摸取 1 张手牌。`,
+        });
         this.addLog(`${player.name} 对 ${target!.name} 打出【UNO 跳过禁令】，使其陷入减速微醺！`, 'info', 'SYSTEM');
         break;
       }
@@ -1648,11 +1835,27 @@ export class GameRoomEngine {
         player.isCursedDice = false;
         player.isRooted = false;
         player.hand.push(...this.drawCards(1));
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'uno_wild',
+          icon: '🌈',
+          accentHex: '#a855f7',
+          actionVerb: '释放万能',
+          effectSummary: '清除负面状态 · +2 元宝 · 摸 1 牌',
+          detailText: `${player.name} 净化了自身的微醺/异种骰/定身状态，同时获得 +2 金元宝并摸 1 张牌！`,
+        });
         this.addLog(`${player.name} 打出【UNO 变色万能牌】！净化负面状态、+2 元宝并摸 1 牌！`, 'gold', 'ZHANBO');
         break;
       }
       case 'stratagem_snatch': {
-        if (target!.hand.length > 0) {
+        const stoleCard = target!.hand.length > 0;
+        if (stoleCard) {
           const i = Math.floor(this.rng() * target!.hand.length);
           const [stolen] = target!.hand.splice(i, 1);
           player.hand.push(stolen);
@@ -1661,12 +1864,51 @@ export class GameRoomEngine {
           target!.gold -= 1;
           player.gold += 1;
         }
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'snatch',
+          icon: '🪢',
+          accentHex: '#f59e0b',
+          actionVerb: '施展锦囊',
+          effectSummary: stoleCard ? '顺走 1 张随机手牌并搜刮元宝' : '目标空手 · 顺带搜刮元宝',
+          detailText: stoleCard
+            ? `${player.name} 从 ${target!.name} 手中随机顺走了 1 张暗牌，并顺手搜刮其金元宝（具体牌面保密）。`
+            : `${target!.name} 当前没有手牌，${player.name} 转而顺手搜刮其金元宝。`,
+        });
         this.addLog(`${player.name} 施展【顺手牵羊】，从 ${target!.name} 处摸走手牌和元宝！`, 'gold', 'SYSTEM');
         break;
       }
       case 'stratagem_divert': {
         target!.position = Math.max(0, target!.position - 3);
         player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 1);
+        const movedBack = toTileBefore - target!.position;
+        const movedFwd = player.position - fromTileBefore;
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'divert',
+          icon: '💨',
+          accentHex: '#fb923c',
+          actionVerb: '施展锦囊',
+          effectSummary:
+            movedBack > 0
+              ? `${target!.name} 后退 ${movedBack} 格 · 自身前进 ${movedFwd} 格`
+              : `${target!.name} 已在起点 · 自身前进 ${movedFwd} 格`,
+          detailText: `${target!.name} 从第 ${toTileBefore + 1} 格退至第 ${target!.position + 1} 格，${player.name} 推进至第 ${player.position + 1} 格！`,
+        });
         this.addLog(
           `${player.name} 施展【围魏救赵】！${target!.name} 被迫后退 3 格，自己前进 1 格！`,
           'info',
@@ -1678,15 +1920,52 @@ export class GameRoomEngine {
       case 'stratagem_deceive': {
         player.hand.push(...this.drawCards(2));
         player.hasShield = true;
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'deceive',
+          icon: '🛡️',
+          accentHex: '#38bdf8',
+          actionVerb: '施展锦囊',
+          effectSummary: '摸 2 张牌 · 获得法力护盾',
+          detailText: `${player.name} 主动展开【瞒天过海】，补充 2 张手牌并在周身升起可抵挡 1 次攻击/大冒险的护盾。`,
+        });
         this.addLog(`${player.name} 施展【瞒天过海】，摸 2 张牌并开启法力护盾！`, 'info', 'SYSTEM');
         break;
       }
       case 'stratagem_nullify': {
+        const cleared: string[] = [];
+        if (player.isTipsy) cleared.push('微醺');
+        if (player.isCursedDice) cleared.push('异种骰');
+        if (player.isRooted) cleared.push('定身');
         player.isTipsy = false;
         player.isCursedDice = false;
         player.isRooted = false;
         this.healPlayer(player, 1, '锦囊·无懈可击');
         player.gold += 1;
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'nullify',
+          icon: '☯️',
+          accentHex: '#10b981',
+          actionVerb: '施展锦囊',
+          effectSummary: '清负面 · 恢复 1 点元气 · +1 元宝',
+          detailText:
+            cleared.length > 0
+              ? `${player.name} 立刻解除了【${cleared.join(' / ')}】，并恢复 1 点血量上限内元气与 +1 金元宝！`
+              : `${player.name} 运转【无懈可击】，恢复元气并获得 +1 金元宝！`,
+        });
         this.addLog(`${player.name} 打出【无懈可击】，解除全部负面状态并恢复元气 +1 元宝！`, 'gold', 'SYSTEM');
         break;
       }
@@ -1697,13 +1976,57 @@ export class GameRoomEngine {
           'danger',
           'ZHANBO',
         );
-        this.startDefendInterrupt(player, target!, '借刀杀人', 1, 1);
+        const res = this.startDefendInterrupt(player, target!, '借刀杀人', 1, 1);
+        const beamId = this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'borrow_knife',
+          icon: '🗡️',
+          accentHex: '#e11d48',
+          actionVerb: '借刀强袭',
+          effectSummary:
+            res === 'pact_reflect'
+              ? `触发契约反噬！${player.name} 反受 2 点伤害`
+              : res === 'shield'
+                ? `${target!.name} 护盾挡下刀锋`
+                : `借 ${bladeOwner.name} 之刃逼迫【防御二选一】`,
+          detailText:
+            res === 'pact_reflect'
+              ? `${target!.name} 触发【契约反噬】，免疫借刀强袭并反弹 ${player.name} 2 点血量！`
+              : res === 'shield'
+                ? `${target!.name} 消耗护盾格挡了来自 ${bladeOwner.name} 方向的刀锋！`
+                : `${player.name} 借全场领先者 ${bladeOwner.name} 之手挥刃直指 ${target!.name}，等待对方抉择！`,
+          ...(res !== 'pending' ? { blockedBy: res } : {}),
+        });
+        if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
       }
       case 'stratagem_lure': {
         target!.hand.push(...this.drawCards(1));
         target!.isRooted = true;
         player.gold += 1;
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'lure',
+          icon: '⛓️',
+          accentHex: '#eab308',
+          actionVerb: '施展锦囊',
+          effectSummary: `塞 1 牌并【定身】1 回合 · 自身 +1 元宝`,
+          detailText: `${player.name} 塞给 ${target!.name} 1 张牌作为诱饵，使其下回合无法掷骰前进，自己获得 +1 元宝！`,
+        });
         this.addLog(
           `${player.name} 施展【欲擒故纵】！大方送 ${target!.name} 1 张牌，但将其定身 1 回合！`,
           'info',
@@ -1719,9 +2042,22 @@ export class GameRoomEngine {
         const victim = bribeTarget ?? this.pickLeadingOpponent(player.id) ?? player;
         const wallIdx = Math.min(this.getGoalTileIndex() - 1, Math.max(1, victim.position + 2));
         this.state.tiles[wallIdx].hasMazeWall = true;
-        if (victim.id !== player.id) {
-          this.recordActionBeam(player, victim, '乐高迷宫高墙');
-        }
+        this.recordActionBeam({
+          from: player,
+          to: victim,
+          targetScope: 'tile',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: wallIdx,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'maze_drop',
+          icon: '🧱',
+          accentHex: '#f97316',
+          actionVerb: '召唤高墙',
+          effectSummary: `在第 ${wallIdx + 1} 格砸下乐高迷宫高墙`,
+          detailText: `展博上帝响应召唤，精准堵在 ${victim.name} 前方的第 ${wallIdx + 1} 格！撞墙将立刻止步！`,
+        });
         this.addLog(
           `${player.name} 上交【乐高迷宫卡】！${ZHANBO_LINES.mazeDrop}（精准堵在 ${victim.name} 前方的第 ${wallIdx + 1} 格）`,
           'danger',
@@ -1731,11 +2067,44 @@ export class GameRoomEngine {
       }
       case 'chaos_why_trap': {
         this.startWhyQteInterrupt(player, target!);
+        const beamId = this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: '灵魂拷问',
+          sourceType: 'card',
+          card,
+          vfx: 'why_alarm',
+          icon: '🚨',
+          accentHex: '#d946ef',
+          actionVerb: '发起拷问',
+          effectSummary: '触发 8 秒禁词“为什么”QTE 陷阱！',
+          detailText: `若 ${target!.name} 手滑点中含“为什么”的选项或超时，立刻拉响红警报并罚喝冰锐！`,
+        });
+        if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
       }
       case 'chaos_treasure': {
         player.gold += 2;
         player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 2);
+        const moved = player.position - fromTileBefore;
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: player.position,
+          label: card.name,
+          sourceType: 'card',
+          card,
+          vfx: 'treasure',
+          icon: '🎁',
+          accentHex: '#facc15',
+          actionVerb: '开启宝箱',
+          effectSummary: `+2 金元宝 · 直冲前进 ${moved} 格`,
+          detailText: `${player.name} 打开展博藏起来的圣衣宝箱，获得 +2 金元宝并一路推进至第 ${player.position + 1} 格！`,
+        });
         this.addLog(`${player.name} 开启【圣衣宝箱】！获得 +2 元宝并冲刺 2 格！`, 'gold', 'ZHANBO');
         this.checkVictory();
         break;
@@ -1762,15 +2131,30 @@ export class GameRoomEngine {
       if (!target) return { ok: false, error: '请选择有效的存活目标玩家' };
     }
 
+    const fromTileBefore = player.position;
+    const toTileBefore = target?.position ?? player.position;
+
     // Consume hidden attack
     player.hiddenAttacks.splice(idx, 1);
-    if (target) {
-      this.recordActionBeam(player, target, def.name);
-    }
 
     switch (attackId) {
       case 'dim_strike': {
         target!.isCursedDice = true;
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'hidden_dark',
+          icon: '📉',
+          accentHex: '#a855f7',
+          actionVerb: '释放暗牌',
+          effectSummary: '下回合改掷【0/1/2 异种骰】',
+          detailText: `${target!.name} 遭降维打击，下回合 20 面骰退化为只能走 0/1/2 格的异种骰！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【01·降维打击】！${target!.name} 下回合被迫改掷 0/1/2 异种骰！`, 'night', 'ZHANBO');
         break;
       }
@@ -1778,17 +2162,48 @@ export class GameRoomEngine {
         const tmp = player.position;
         player.position = Math.min(this.getGoalTileIndex() - 1, target!.position);
         target!.position = tmp;
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'swap',
+          icon: '🌀',
+          accentHex: '#c084fc',
+          actionVerb: '互换位置',
+          effectSummary: `第 ${fromTileBefore + 1} 格 ⇄ 第 ${toTileBefore + 1} 格`,
+          detailText: `${player.name} 与 ${target!.name} 强行互换了棋盘位置！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【02·偷梁换柱】，与 ${target!.name} 强行互换位置！`, 'night', 'ZHANBO');
         break;
       }
       case 'sky_maze': {
         const wallIdx = Math.min(this.getGoalTileIndex() - 1, Math.max(1, target!.position + 1));
         this.state.tiles[wallIdx].hasMazeWall = true;
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'tile',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: wallIdx,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'maze_drop',
+          icon: '🧱',
+          accentHex: '#fb923c',
+          actionVerb: '天降高墙',
+          effectSummary: `在第 ${wallIdx + 1} 格直接竖起高墙`,
+          detailText: `高墙精准砸在 ${target!.name} 正前方的第 ${wallIdx + 1} 格！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【03·天降迷宫】，在第 ${wallIdx + 1} 格直接竖起高墙！`, 'danger', 'ZHANBO');
         break;
       }
       case 'steal_copy': {
-        if (target!.hand.length > 0) {
+        const copied = target!.hand.length > 0;
+        if (copied) {
           const picked = target!.hand[Math.floor(this.rng() * target!.hand.length)];
           player.hand.push({ ...picked, uid: `copy_${Date.now()}_${Math.floor(this.rng() * 9999)}` });
         }
@@ -1796,12 +2211,45 @@ export class GameRoomEngine {
           target!.gold -= 1;
           player.gold += 1;
         }
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'snatch',
+          icon: '🪞',
+          accentHex: '#a855f7',
+          actionVerb: '暗渡复制',
+          effectSummary: copied ? '复制 1 张底牌并顺带搜刮元宝' : '目标空手 · 顺带搜刮元宝',
+          detailText: copied
+            ? `${player.name} 秘密复制了 ${target!.name} 的 1 张手牌（牌面保密），并顺带搜刮其元宝。`
+            : `${target!.name} 当前空手，${player.name} 转而顺带搜刮其元宝。`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【04·暗渡陈仓】，复制了 ${target!.name} 的底牌并顺走 1 元宝！`, 'night', 'ZHANBO');
         break;
       }
       case 'double_why': {
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【05·连环逼问】，对 ${target!.name} 发动高压灵魂拷问！`, 'alarm', 'ZHANBO');
         this.startWhyQteInterrupt(player, target!);
+        const beamId = this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'why_alarm',
+          icon: '🚨',
+          accentHex: '#ec4899',
+          actionVerb: '连环逼问',
+          effectSummary: '发动高压 8 秒“为什么”QTE 陷阱！',
+          detailText: `${target!.name} 必须立刻作答，点中禁忌词或超时将触发红警报并罚喝冰锐！`,
+        });
+        if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
       }
       case 'force_bacardi': {
@@ -1813,11 +2261,42 @@ export class GameRoomEngine {
           v.isTipsy = true;
           this.applyDamage(v, 1, '隐藏攻击·强制冰锐', player);
         }
+        const names = victims.map((v) => v.name).join('、') || '领跑对手';
+        this.recordActionBeam({
+          from: player,
+          to: victims[0],
+          targetScope: victims.length === 1 ? 'player' : 'all',
+          extraTargetIds: victims.map((v) => v.id),
+          fromTileIndex: fromTileBefore,
+          toTileIndex: victims[0]?.position ?? fromTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'why_alarm',
+          icon: '🍾',
+          accentHex: '#f43f5e',
+          actionVerb: '强制灌酒',
+          effectSummary: `${names} HP -1 且【微醺减速】`,
+          detailText: `领跑的 ${names} 被迫干杯百加得冰锐，各自承受 1 点伤害并陷入微醺！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【06·强制冰锐】，领跑对手被迫干杯（HP -1 且微醺）！`, 'alarm', 'ZHANBO');
         break;
       }
       case 'extend_night': {
         this.state.forcedNextTimeOfDay = 'NIGHT';
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'all',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'hidden_dark',
+          icon: '🌙',
+          accentHex: '#6366f1',
+          actionVerb: '操纵天象',
+          effectSummary: '锁定下一轮必定为【黑桃黑夜】',
+          detailText: `${player.name} 暗中改写昼夜判定牌，下一轮全楼将准时停电进入黑夜！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【07·黑夜延长】，强行锁定下一轮为【黑桃黑夜】！`, 'night', 'ZHANBO');
         break;
       }
@@ -1829,12 +2308,41 @@ export class GameRoomEngine {
           const stolen = Math.min(2, richest.gold);
           richest.gold -= stolen;
           player.gold += stolen;
+          this.recordActionBeam({
+            from: player,
+            to: richest,
+            targetScope: 'player',
+            fromTileIndex: fromTileBefore,
+            toTileIndex: richest.position,
+            label: `隐藏·${def.name}`,
+            sourceType: 'hidden',
+            vfx: 'snatch',
+            icon: '💰',
+            accentHex: '#facc15',
+            actionVerb: '元宝虹吸',
+            effectSummary: `从 ${richest.name} 吸走 ${stolen} 个金元宝`,
+            detailText: `暗影虹吸锁定了最富有的 ${richest.name}，当场吸走 ${stolen} 颗金元宝！`,
+          });
           this.addLog(`🌑 ${player.name} 释放隐藏攻击【08·元宝虹吸】，从 ${richest.name} 吸走 ${stolen} 个金元宝！`, 'gold', 'ZHANBO');
         }
         break;
       }
       case 'pact_reflect': {
         player.hasPactReflect = true;
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'deceive',
+          icon: '🔄',
+          accentHex: '#c084fc',
+          actionVerb: '展开暗印',
+          effectSummary: '获得【契约反噬】反伤护印',
+          detailText: `${player.name} 周身浮现诡异反伤暗印：下次受击时免伤并反弹攻击者 2 点血量！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【09·契约反噬】，周身浮现诡异反伤暗印！`, 'night', 'ZHANBO');
         break;
       }
@@ -1846,6 +2354,20 @@ export class GameRoomEngine {
             if (p.hand.length > 0) this.state.discard.push(p.hand.pop()!);
           }
         }
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'all',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: fromTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'uno_reverse',
+          icon: '🌪️',
+          accentHex: '#f43f5e',
+          actionVerb: '席卷全场',
+          effectSummary: '顺位反转 · 其余全员退 1 格并弃 1 牌',
+          detailText: `逆转风暴席卷七重圣峰！行动方向翻转，除 ${player.name} 外所有存活玩家后退 1 格并弃 1 牌！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【10·UNO 逆转风暴】！顺位反转，其余人全员退 1 格弃 1 牌！`, 'danger', 'ZHANBO');
         break;
       }
@@ -1853,6 +2375,21 @@ export class GameRoomEngine {
         target!.hasShield = false;
         target!.isRooted = true;
         this.applyDamage(target!, 1, '隐藏攻击·点卡封印', player);
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: `隐藏·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'lure',
+          icon: '🔒',
+          accentHex: '#e11d48',
+          actionVerb: '封印重击',
+          effectSummary: '破盾 · HP -1 · 定身 1 回合',
+          detailText: `点卡封印击碎 ${target!.name} 的护盾，造成 1 点伤害并令其下回合无法移动！`,
+        });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【11·点卡封印】，破除 ${target!.name} 护盾并定身扣 1 血！`, 'danger', 'ZHANBO');
         break;
       }
@@ -1861,6 +2398,22 @@ export class GameRoomEngine {
         const nextPos = Math.max(ringFloor, target!.position - 10);
         const drop = target!.position - nextPos;
         target!.position = nextPos;
+        this.recordActionBeam({
+          from: player,
+          to: target!,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: toTileBefore,
+          label: `终极·${def.name}`,
+          sourceType: 'hidden',
+          vfx: 'cataclysm',
+          icon: '🌋',
+          accentHex: '#ef4444',
+          actionVerb: '撕裂大地',
+          effectSummary: `暴退 ${drop} 格（跌至第 ${nextPos + 1} 格）！`,
+          detailText: `${player.name} 撕裂了 ${target!.name} 脚下的乐高底板，将其从第 ${toTileBefore + 1} 格一路震退至第 ${nextPos + 1} 格！`,
+          durationMs: 6000,
+        });
         this.addLog(
           `🌋 ${player.name} 释放终极隐藏攻击【12·大地裂变】！！撕裂乐高底板，${target!.name} 暴退 ${drop} 格！`,
           'alarm',
@@ -1884,16 +2437,46 @@ export class GameRoomEngine {
     player.kunlunEnergy = 0;
     this.incrementQuest(player, 1);
 
+    const fromTileBefore = player.position;
     if (mode === 'BOOST_SELF') {
       player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 4);
       player.hand.push(...this.drawCards(1, true));
+      this.recordActionBeam({
+        from: player,
+        targetScope: 'self',
+        fromTileIndex: fromTileBefore,
+        toTileIndex: player.position,
+        label: '点卡钞能力·冲刺',
+        sourceType: 'skill',
+        vfx: 'cash_power',
+        icon: '💳',
+        accentHex: '#22d3ee',
+        actionVerb: '爆发钞能力',
+        effectSummary: `怒冲前进 ${player.position - fromTileBefore} 格 · 摸 1 张精选神卡`,
+        detailText: `${player.name} 消耗 3 点点卡能量，强行推进至第 ${player.position + 1} 格并摸取 1 张精选牌！`,
+      });
       this.addLog(`${ZHANBO_LINES.kunlunCash} ${player.name} 怒冲 4 格并摸取 1 张神卡！`, 'gold', 'ZHANBO');
     } else {
       const leader = this.pickLeadingOpponent(player.id);
       if (leader) {
-        this.recordActionBeam(player, leader, '点卡钞能力');
+        const leaderBefore = leader.position;
         leader.position = Math.max(0, leader.position - 4);
         leader.hasShield = false;
+        this.recordActionBeam({
+          from: player,
+          to: leader,
+          targetScope: 'player',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: leaderBefore,
+          label: '点卡钞能力·击退',
+          sourceType: 'skill',
+          vfx: 'cash_power',
+          icon: '⚡',
+          accentHex: '#22d3ee',
+          actionVerb: '钞能力轰击',
+          effectSummary: `击退 ${leaderBefore - leader.position} 格 · 击碎护盾`,
+          detailText: `${leader.name} 被钞能力从第 ${leaderBefore + 1} 格打退至第 ${leader.position + 1} 格并碎盾！`,
+        });
         this.addLog(`${ZHANBO_LINES.kunlunCash} ${leader.name} 被钞能力强行打退 4 格并碎盾！`, 'danger', 'ZHANBO');
       }
     }
@@ -1920,9 +2503,10 @@ export class GameRoomEngine {
       dareId && DARE_CONTRACTS[dareId] ? dareId : this.state.availableDares[0] ?? 'heavy_burden';
     const dare = DARE_CONTRACTS[pickedId];
 
+    const fromTileBefore = player.position;
+    const toTileBefore = target.position;
     player.gold -= cost;
     if (player.roleId === 'thief') this.incrementQuest(player, 1);
-    this.recordActionBeam(player, target, `大冒险·${dare.name}`);
 
     this.addLog(
       `${player.name} 豪掷金元宝对 ${target.name} 下达【大冒险合约·${dare.name}】！${ZHANBO_LINES.goldDare}`,
@@ -1936,14 +2520,34 @@ export class GameRoomEngine {
 
     if (target.hasShield) {
       target.hasShield = false;
+      this.recordActionBeam({
+        from: player,
+        to: target,
+        targetScope: 'player',
+        fromTileIndex: fromTileBefore,
+        toTileIndex: toTileBefore,
+        label: `大冒险·${dare.name}`,
+        sourceType: 'dare',
+        vfx: 'gold_dare',
+        icon: '🔥',
+        accentHex: '#f59e0b',
+        actionVerb: '下达大冒险',
+        effectSummary: `${target.name} 护盾碎裂，硬扛下大冒险`,
+        detailText: `${target.name} 消耗护盾抵消了【${dare.name}】的惩罚！`,
+        blockedBy: 'shield',
+      });
       this.addLog(`${target.name} 消耗护盾硬扛下了【${dare.name}】！`, 'info', 'SYSTEM');
       return { ok: true };
     }
 
+    let dareSummary = dare.name;
+    let dareDetail = dare.description;
     switch (pickedId) {
       case 'heavy_burden': {
         target.position = Math.max(0, target.position - 2);
         target.isCursedDice = true;
+        dareSummary = `后退 ${toTileBefore - target.position} 格 · 改掷【0/1/2 异种骰】`;
+        dareDetail = `${target.name} 接下【负重前行】，从第 ${toTileBefore + 1} 格退至第 ${target.position + 1} 格且下回合改掷异种骰！`;
         this.addLog(`${target.name} 接下【负重前行】：后退 2 格且下回合只能掷 0/1/2 异种骰！`, 'danger', 'SYSTEM');
         break;
       }
@@ -1952,6 +2556,8 @@ export class GameRoomEngine {
           c.revealedUntilRound = this.state.round + 2;
         }
         this.applyDamage(target, 1, '大冒险·明牌裸奔', player);
+        dareSummary = '全手牌公开 2 轮 · HP -1';
+        dareDetail = `${target.name} 接下【明牌裸奔】，全部手牌向全场公开 2 轮并承受 1 点伤害！`;
         this.addLog(`${target.name} 接下【明牌裸奔】：全部手牌向全场公开 2 轮且 HP -1！`, 'danger', 'SYSTEM');
         break;
       }
@@ -1960,11 +2566,15 @@ export class GameRoomEngine {
         const tScore = Math.floor(this.rng() * 13) + 1;
         if (tScore > pScore) {
           target.gold += 2;
+          dareSummary = `${target.name}(${tScore}点) 反杀 ${player.name}(${pScore}点) · 反赢 +2 元宝`;
+          dareDetail = `背水单挑大逆转！${target.name} 点数胜出，反赢 +2 颗金元宝！`;
           this.addLog(`【背水单挑】${target.name}(${tScore}点) 反杀 ${player.name}(${pScore}点)！反赢 +2 金元宝！`, 'gold', 'ZHANBO');
         } else {
           target.position = Math.max(0, target.position - 3);
           if (target.hand.length > 0) this.state.discard.push(target.hand.pop()!);
           this.applyDamage(target, 1, '大冒险·背水单挑落败', player);
+          dareSummary = `${player.name}(${pScore}点) 碾压 · 退 ${toTileBefore - target.position} 格弃 1 牌 HP -1`;
+          dareDetail = `背水单挑落败！${target.name}(${tScore}点) 退至第 ${target.position + 1} 格、弃 1 牌并承受 1 点伤害！`;
           this.addLog(`【背水单挑】${player.name}(${pScore}点) 碾压 ${target.name}(${tScore}点)！目标退 3 格弃 1 牌 HP -1！`, 'danger', 'ZHANBO');
         }
         break;
@@ -1975,10 +2585,29 @@ export class GameRoomEngine {
         for (let i = 0; i < 2 && target.hand.length > 0; i++) {
           this.state.discard.push(target.hand.pop()!);
         }
+        dareSummary = '弃 2 牌 · 微醺 · 下回合禁止出牌';
+        dareDetail = `${target.name} 接下【沉默誓言】，丢弃最多 2 张手牌、陷入微醺且下回合禁牌！`;
         this.addLog(`${target.name} 接下【沉默誓言】：弃 2 牌、微醺且下回合禁止出牌！`, 'danger', 'SYSTEM');
         break;
       }
     }
+
+    this.recordActionBeam({
+      from: player,
+      to: target,
+      targetScope: 'player',
+      fromTileIndex: fromTileBefore,
+      toTileIndex: toTileBefore,
+      label: `大冒险·${dare.name}`,
+      sourceType: 'dare',
+      vfx: 'gold_dare',
+      icon: '🔥',
+      accentHex: '#f59e0b',
+      actionVerb: '下达大冒险',
+      effectSummary: dareSummary,
+      detailText: dareDetail,
+      durationMs: 5600,
+    });
 
     this.checkVictory();
     return { ok: true };
@@ -2099,7 +2728,7 @@ export class GameRoomEngine {
     damage: number,
     hits: number,
     retreatOnResolve?: number,
-  ): void {
+  ): 'pact_reflect' | 'shield' | 'pending' {
     // Pact Reflect check!
     if (defender.hasPactReflect) {
       defender.hasPactReflect = false;
@@ -2110,21 +2739,25 @@ export class GameRoomEngine {
         'ZHANBO',
       );
       this.checkVictory();
-      return;
+      return 'pact_reflect';
     }
 
     if (defender.hasShield) {
       defender.hasShield = false;
       this.addLog(`${defender.name} 的护盾完美挡住了来自 ${attacker.name} 的【${sourceLabel}】！`, 'info', 'SYSTEM');
-      return;
+      return 'shield';
     }
 
     const partyQuestion = this.state.config.enablePartyTruthDare
       ? PARTY_TRUTH_QUESTIONS[Math.floor(this.rng() * PARTY_TRUTH_QUESTIONS.length)]
       : undefined;
 
+    const now = Date.now();
     if (this.state.phase === 'DAY_TURN_MAIN' && this.state.phaseDeadlineMs) {
-      this.state.pausedTurnRemainingMs = Math.max(10_000, this.state.phaseDeadlineMs - Date.now());
+      this.state.pausedTurnRemainingMs = Math.max(10_000, this.state.phaseDeadlineMs - now);
+    }
+    if (this.state.config.botSpeed !== 'fast') {
+      this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
     const interruptMs = this.state.players.length >= 6 ? 14_000 : 18_000;
 
@@ -2136,12 +2769,13 @@ export class GameRoomEngine {
       sourceLabel,
       damage,
       remainingHits: hits,
-      deadlineMs: Date.now() + interruptMs,
+      deadlineMs: now + interruptMs,
       resumePhase: 'DAY_TURN_MAIN',
       retreatOnResolve,
       partyTruthQuestion: partyQuestion,
     };
     this.state.phaseDeadlineMs = this.state.activeInterrupt.deadlineMs;
+    return 'pending';
   }
 
   private resolveDefendChoice(
@@ -2156,6 +2790,9 @@ export class GameRoomEngine {
       return { ok: false, error: '只有被攻击的玩家才能做出防御抉择' };
     }
 
+    let outcomeText = '';
+    let outcomeTone: NonNullable<ActionBeamView['outcomeTone']> = 'info';
+
     if (choice === 'DISCARD_ALL') {
       if (!canDiscardAllToDefend(player.hand.length)) {
         return { ok: false, error: '手牌少于 2 张时无法选择“弃光手牌”，必须说出真心话！' };
@@ -2163,6 +2800,8 @@ export class GameRoomEngine {
       const discardedCount = player.hand.length;
       this.state.discard.push(...player.hand);
       player.hand = [];
+      outcomeText = `${player.name} 弃光全部 ${discardedCount} 张手牌，死守秘密`;
+      outcomeTone = 'shield';
       this.addLog(
         `${player.name} 狠心弃光了全部 ${discardedCount} 张手牌，死守秘密并抵消了【${intr.sourceLabel}】！`,
         'info',
@@ -2189,7 +2828,9 @@ export class GameRoomEngine {
         rng: this.rng,
       });
       player.truthDisclosures.push(fakeDisclosure);
-      // Notice: log looks IDENTICAL to a real Truth disclosure so nobody knows they bluffed!
+      // Notice: log & outcomeText look IDENTICAL to a real Truth disclosure so nobody knows they bluffed!
+      outcomeText = `${player.name} 说出真心话（+2 元宝）· ${fakeDisclosure.summary}`;
+      outcomeTone = 'gold';
       this.addLog(
         `${player.name} 选择说出真心话（免伤 +2 金元宝）！${fakeDisclosure.summary}`,
         'gold',
@@ -2198,6 +2839,8 @@ export class GameRoomEngine {
     } else {
       player.gold += 2;
       const disclosure = this.discloseTruth(player);
+      outcomeText = `${player.name} 说出真心话（+2 元宝）· ${disclosure.summary}`;
+      outcomeTone = 'gold';
       this.addLog(
         `${player.name} 选择说出真心话（免伤 +2 金元宝）！${disclosure.summary}`,
         'gold',
@@ -2206,8 +2849,15 @@ export class GameRoomEngine {
     }
 
     if (intr.retreatOnResolve) {
+      const beforePos = player.position;
       player.position = Math.max(0, player.position - intr.retreatOnResolve);
+      const actualRetreat = beforePos - player.position;
+      outcomeText +=
+        actualRetreat > 0
+          ? `（额外后退 ${actualRetreat} 格至第 ${player.position + 1} 格）`
+          : '（已在起点，无法再退）';
     }
+    this.attachBeamOutcome(intr.beamId, outcomeText, outcomeTone);
 
     if (intr.remainingHits > 1 && player.isAlive) {
       intr.remainingHits -= 1;
@@ -2228,8 +2878,12 @@ export class GameRoomEngine {
   }
 
   private startWhyQteInterrupt(attacker: ServerPlayerState, target: ServerPlayerState): void {
+    const now = Date.now();
     if (this.state.phase === 'DAY_TURN_MAIN' && this.state.phaseDeadlineMs) {
-      this.state.pausedTurnRemainingMs = Math.max(10_000, this.state.phaseDeadlineMs - Date.now());
+      this.state.pausedTurnRemainingMs = Math.max(10_000, this.state.phaseDeadlineMs - now);
+    }
+    if (this.state.config.botSpeed !== 'fast') {
+      this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
     const template = WHY_QTE_PROMPTS[Math.floor(this.rng() * WHY_QTE_PROMPTS.length)];
     const rawOptions = shuffleArray(
@@ -2277,7 +2931,13 @@ export class GameRoomEngine {
 
     if (hitTrap) {
       this.triggerWhyAlarm(player, '手滑点中灵魂拷问里的“为什么”');
+      this.attachBeamOutcome(
+        intr.beamId,
+        `🚨 ${player.name} 中招触发“为什么”红警报，罚喝冰锐！`,
+        'alarm',
+      );
     } else {
+      this.attachBeamOutcome(intr.beamId, `${player.name} 冷静躲过了灵魂拷问陷阱！`, 'shield');
       this.addLog(`${player.name} 冷静躲过了灵魂拷问陷阱，稳如老狗！`, 'info', 'SYSTEM');
     }
     this.checkVictory();
@@ -2753,6 +3413,11 @@ export class GameRoomEngine {
         if (now >= intr.deadlineMs && defender) {
           const attacker = this.state.players.find((p) => p.id === intr.attackerId);
           this.applyDamage(defender, intr.damage, `${intr.sourceLabel}（响应超时）`, attacker);
+          this.attachBeamOutcome(
+            intr.beamId,
+            `${defender.name} 犹豫超时，硬吃 ${intr.damage} 点伤害！`,
+            'danger',
+          );
           const resumePhase = intr.resumePhase;
           this.state.activeInterrupt = null;
           this.state.phase = resumePhase;

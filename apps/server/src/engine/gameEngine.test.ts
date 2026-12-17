@@ -575,4 +575,178 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(endView.debrief.some((d) => d.category === 'bluff' && d.text.includes('瞒天过海'))).toBe(true);
     expect(endView.players.find((p) => p.id === p2.id)?.gold).toBe(p2.gold);
   });
+
+  it('records rich, anti-cheat-safe ActionBeamView metadata for targeted, self, global, maze, and shielded cards plus live outcomes', () => {
+    const engine = new GameRoomEngine('VFX001', '展博', 'sock_v1', createSeededRng(4242));
+    const host = engine.state.players[0];
+    engine.updateConfig(host.id, { maxPlayers: 4 });
+    engine.fillBots(host.id);
+    engine.startGame(host.id);
+
+    engine.state.activePlayerIndex = 0;
+    const target = engine.state.players[1];
+    const observer = engine.state.players[2];
+    host.roleId = 'mage';
+    host.position = 4;
+    target.position = 10;
+    target.hasShield = false;
+    target.gold = 3;
+    target.hand = [
+      {
+        uid: 'secret_victim_card',
+        kind: 'uno_wild',
+        family: 'uno',
+        name: 'UNO 变色万能牌',
+        description: 'secret',
+        requiresTarget: false,
+        isAttack: false,
+      },
+    ];
+
+    // 1. Displacement targeted card captures pre-move tile indices & never leaks mage passive
+    host.hand.unshift({
+      uid: 'divert_vfx',
+      kind: 'stratagem_divert',
+      family: 'stratagem',
+      name: '围魏救赵',
+      description: 'desc',
+      requiresTarget: true,
+      isAttack: false,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'divert_vfx', targetPlayerId: target.id }).ok).toBe(true);
+    const divertView = projectRoomForViewer(engine.state, observer.id, false);
+    expect(divertView.lastActionBeam).toMatchObject({
+      fromPlayerId: host.id,
+      fromPlayerName: host.name,
+      toPlayerId: target.id,
+      toPlayerName: target.name,
+      targetScope: 'player',
+      fromTileIndex: 4,
+      toTileIndex: 10,
+      vfx: 'divert',
+      cardKind: 'stratagem_divert',
+      cardFamily: 'stratagem',
+      sourceType: 'card',
+    });
+    expect(divertView.lastActionBeam!.durationMs).toBeGreaterThanOrEqual(4500);
+    expect(divertView.lastActionBeam!.effectSummary).not.toContain('法师');
+    expect(divertView.lastActionBeam!.detailText).not.toContain('法师');
+
+    // 2. Self card & global card & maze card
+    host.cardsPlayedThisTurn = 0;
+    host.hand.unshift({
+      uid: 'rev_vfx',
+      kind: 'uno_reverse',
+      family: 'uno',
+      name: 'UNO 反转方向',
+      description: 'rev',
+      unoColor: 'blue',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'rev_vfx' }).ok).toBe(true);
+    expect(engine.state.lastActionBeam?.targetScope).toBe('all');
+    expect(engine.state.lastActionBeam?.vfx).toBe('uno_reverse');
+    expect(engine.state.lastActionBeam?.cardUnoColor).toBe('blue');
+
+    host.cardsPlayedThisTurn = 0;
+    host.hand.unshift({
+      uid: 'dec_vfx',
+      kind: 'stratagem_deceive',
+      family: 'stratagem',
+      name: '瞒天过海',
+      description: 'dec',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'dec_vfx' }).ok).toBe(true);
+    expect(engine.state.lastActionBeam?.targetScope).toBe('self');
+    expect(engine.state.lastActionBeam?.vfx).toBe('deceive');
+
+    host.cardsPlayedThisTurn = 0;
+    host.hand.unshift({
+      uid: 'maze_vfx',
+      kind: 'chaos_maze',
+      family: 'chaos',
+      name: '乐高迷宫卡',
+      description: 'maze',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'maze_vfx' }).ok).toBe(true);
+    expect(engine.state.lastActionBeam?.targetScope).toBe('tile');
+    expect(engine.state.lastActionBeam?.vfx).toBe('maze_drop');
+    expect(engine.state.tiles[engine.state.lastActionBeam!.toTileIndex].hasMazeWall).toBe(true);
+
+    // 3. Snatch never leaks the stolen card name or exact target gold
+    host.cardsPlayedThisTurn = 0;
+    host.hand.unshift({
+      uid: 'snatch_vfx',
+      kind: 'stratagem_snatch',
+      family: 'stratagem',
+      name: '顺手牵羊',
+      description: 'snatch',
+      requiresTarget: true,
+      isAttack: false,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'snatch_vfx', targetPlayerId: target.id }).ok).toBe(true);
+    const snatchBeam = engine.state.lastActionBeam!;
+    expect(snatchBeam.vfx).toBe('snatch');
+    expect(snatchBeam.effectSummary).not.toContain('变色万能');
+    expect(snatchBeam.detailText).not.toContain('变色万能');
+
+    // 4. Shield block records blockedBy='shield'
+    target.hasShield = true;
+    host.cardsPlayedThisTurn = 0;
+    host.hand.unshift({
+      uid: 'stk_shield',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♥K',
+      description: 'stk',
+      suit: 'heart',
+      rank: 13,
+      requiresTarget: true,
+      isAttack: true,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'stk_shield', targetPlayerId: target.id }).ok).toBe(true);
+    expect(engine.state.lastActionBeam?.blockedBy).toBe('shield');
+    expect(engine.state.lastActionBeam?.cardSuit).toBe('heart');
+
+    // 5. FAKE_TRUTH resolution updates outcomeText cleanly without leaking bluff, and prior snapshot stays isolated
+    target.hasShield = false;
+    target.hand.unshift({
+      uid: 'tgt_deceive',
+      kind: 'stratagem_deceive',
+      family: 'stratagem',
+      name: '瞒天过海',
+      description: 'dec',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    host.cardsPlayedThisTurn = 0;
+    host.hand.unshift({
+      uid: 'stk_bluff',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♠K',
+      description: 'stk',
+      suit: 'spade',
+      rank: 13,
+      requiresTarget: true,
+      isAttack: true,
+    });
+    expect(engine.handleAction(host.id, { type: 'PLAY_CARD', cardUid: 'stk_bluff', targetPlayerId: target.id }).ok).toBe(true);
+    const beforeResolveSnap = projectRoomForViewer(engine.state, observer.id, false);
+    const beamId = beforeResolveSnap.lastActionBeam!.id;
+    expect(beforeResolveSnap.lastActionBeam!.outcomeText).toBeUndefined();
+
+    expect(engine.handleAction(target.id, { type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' }).ok).toBe(true);
+    const afterResolveSnap = projectRoomForViewer(engine.state, observer.id, false);
+    expect(afterResolveSnap.lastActionBeam!.id).toBe(beamId);
+    expect(afterResolveSnap.lastActionBeam!.outcomeText).toContain('说出真心话');
+    expect(afterResolveSnap.lastActionBeam!.outcomeText).not.toContain('瞒天过海');
+    expect(afterResolveSnap.lastActionBeam!.outcomeText).not.toContain('伪造');
+    expect(beforeResolveSnap.lastActionBeam!.outcomeText).toBeUndefined();
+  });
 });

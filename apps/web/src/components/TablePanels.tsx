@@ -7,6 +7,7 @@ import {
 import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
 import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
+import type { ActiveActionFx } from './cardActionMeta';
 
 type ViewProps = { view: ClientGameView };
 
@@ -159,40 +160,96 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
   );
 }
 
-export function Roster({ view, pick, prompt }: ViewProps & {
-  pick: (p: PlayerPublicView) => void; prompt: string | null;
+export function Roster({
+  view,
+  pick,
+  prompt,
+  hoveredTargetId = null,
+  isDraggingCard = false,
+  activeFx = null,
+  onHoverTarget,
+}: ViewProps & {
+  pick: (p: PlayerPublicView) => void;
+  prompt: string | null;
+  hoveredTargetId?: string | null;
+  isDraggingCard?: boolean;
+  activeFx?: ActiveActionFx | null;
+  onHoverTarget?: (playerId: string | null) => void;
 }) {
   const [opened, setOpened] = useState('');
   const detail = view.players.find(p => p.id === opened);
   const me = view.me;
   const styleMap = buildPawnStyleMap(view.players);
+  const fxBeam = activeFx?.beam ?? null;
   return (
     <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 lg:flex-col">
       <div className="hidden items-center justify-between border-b border-amber-300/20 px-1.5 pb-1.5 text-xs font-black text-amber-200 lg:flex">
         <span>在座玩家 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
         <Eye size={14}/>
       </div>
-      {prompt && <div className="rounded-xl bg-rose-950 p-2 text-xs text-rose-100">{prompt} · 选择对手</div>}
+      {prompt && (
+        <div className="rounded-xl border border-rose-300/60 bg-rose-950/95 p-2 text-xs font-black text-rose-100 shadow-inner">
+          🎯 {prompt} · {isDraggingCard ? '拖到对手松手' : '选择对手'}
+        </div>
+      )}
       {view.players.map(p => {
         const mine = me?.playerId === p.id;
         const active = p.id === view.activePlayerId;
         const eligible = !!prompt && !mine && p.isAlive;
+        const isLocked = eligible && hoveredTargetId === p.id;
+        const isFxCaster = Boolean(fxBeam && fxBeam.fromPlayerId === p.id);
+        const isFxTarget = Boolean(
+          fxBeam &&
+            ((fxBeam.targetScope !== 'self' &&
+              fxBeam.targetScope !== 'all' &&
+              fxBeam.toPlayerId === p.id &&
+              fxBeam.toPlayerId !== fxBeam.fromPlayerId) ||
+              fxBeam.extraTargetIds?.includes(p.id) ||
+              (fxBeam.targetScope === 'all' && fxBeam.fromPlayerId !== p.id && p.isAlive)),
+        );
         const knownRole = p.revealedRoleId ?? me?.inspectedRoles[p.id];
         const excludedCount = !mine && !knownRole ? collectExcludedRoles(p).size : 0;
         const pawnStyle = styleMap.get(p.id)!;
         return (
-          <button key={p.id} title={eligible ? `选择目标（${pawnStyle.label}）` : `查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
+          <button key={p.id}
+            data-drop-player-id={eligible ? p.id : undefined}
+            title={eligible ? `选择目标（${pawnStyle.label}）` : `查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
             disabled={!!prompt && !eligible}
-            className={`seat flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs transition ${
-              eligible
-                ? 'border-rose-400 bg-rose-950/75 ring-1 ring-rose-300'
-                : active
-                  ? 'border-amber-300 bg-gradient-to-r from-amber-500/25 to-amber-950/35 ring-1 ring-amber-300/60'
-                  : mine
-                    ? 'border-cyan-400/55 bg-gradient-to-r from-cyan-500/20 to-cyan-950/30 ring-1 ring-cyan-300/40'
-                    : 'border-amber-200/15 bg-black/30'
+            onMouseEnter={() => { if (eligible && !isDraggingCard) onHoverTarget?.(p.id); }}
+            onMouseLeave={() => { if (!isDraggingCard && hoveredTargetId === p.id) onHoverTarget?.(null); }}
+            className={`seat relative flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs transition ${
+              isLocked
+                ? 'scale-[1.03] border-amber-300 bg-rose-700/80 ring-2 ring-amber-300 shadow-[0_0_20px_rgba(250,204,21,0.55)]'
+                : eligible
+                  ? 'border-rose-400 bg-rose-950/75 ring-1 ring-rose-300'
+                  : isFxTarget
+                    ? 'border-rose-400 bg-rose-950/65 ring-2 ring-rose-400/80'
+                    : isFxCaster
+                      ? 'border-amber-300 bg-amber-900/45 ring-2 ring-amber-300/75'
+                      : active
+                        ? 'border-amber-300 bg-gradient-to-r from-amber-500/25 to-amber-950/35 ring-1 ring-amber-300/60'
+                        : mine
+                          ? 'border-cyan-400/55 bg-gradient-to-r from-cyan-500/20 to-cyan-950/30 ring-1 ring-cyan-300/40'
+                          : 'border-amber-200/15 bg-black/30'
             } ${p.isAlive ? '' : 'opacity-60'}`}
             onClick={() => eligible ? pick(p) : setOpened(p.id)}>
+            {isLocked && (
+              <span className="absolute -top-2 right-2 rounded-full bg-amber-300 px-1.5 py-[1px] text-[9px] font-black text-stone-950 shadow">
+                {isDraggingCard ? '松手释放' : '锁定'}
+              </span>
+            )}
+            {!isLocked && (isFxCaster || isFxTarget) && fxBeam && (
+              <span
+                className="absolute -top-2 right-2 rounded-full border border-black/50 px-1.5 py-[1px] text-[9px] font-black text-stone-950 shadow"
+                style={{ backgroundColor: isFxTarget ? fxBeam.accentHex : '#fde047' }}
+              >
+                {isFxCaster && fxBeam.targetScope === 'self'
+                  ? `${fxBeam.icon} 生效`
+                  : isFxCaster
+                    ? `${fxBeam.icon} 出牌`
+                    : `${fxBeam.icon} 目标`}
+              </span>
+            )}
             <span
               className={`avatar relative shrink-0 ${mine ? 'avatar-me' : ''}`}
               style={{ backgroundColor: p.colorHex }}

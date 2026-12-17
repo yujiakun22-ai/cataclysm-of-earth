@@ -240,7 +240,14 @@ export function projectRoomForViewer(
     activeInterrupt: projectInterrupt(room, isSpectator ? null : viewerPlayerId),
     alarmFlashUntilMs: room.alarmFlashUntilMs,
     lastDiceRoll: room.lastDiceRoll,
-    lastActionBeam: room.lastActionBeam,
+    lastActionBeam: room.lastActionBeam
+      ? {
+          ...room.lastActionBeam,
+          ...(room.lastActionBeam.extraTargetIds
+            ? { extraTargetIds: [...room.lastActionBeam.extraTargetIds] }
+            : {}),
+        }
+      : null,
     lastZhanboLine: room.lastZhanboLine,
     availableDares: [...room.availableDares],
     finale: room.finale ? room.finale.projectView(viewerPlayerId, isSpectator) : null,

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
 import {
   Box,
   Compass,
@@ -10,13 +10,19 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
+import type { ActiveActionFx } from '../components/cardActionMeta';
 import { BOARD_PALETTE, SPIRE_TIERS, tileWorldPose } from './themes';
-import { ThreeLegoBoard, type CameraPreset } from './ThreeLegoBoard';
+import { ThreeLegoBoard, type BoardPickerHandle, type CameraPreset } from './ThreeLegoBoard';
 import { LiteBoard25D } from './LiteBoard25D';
+
+export type { BoardPickHit, BoardPickerHandle } from './ThreeLegoBoard';
 
 interface IsometricBoardProps {
   view: ClientGameView;
   canPickPlayer?: boolean;
+  isDraggingCard?: boolean;
+  hoveredTargetId?: string | null;
+  activeFx?: ActiveActionFx | null;
   onPickPlayer?: (p: PlayerPublicView) => void;
 }
 
@@ -44,12 +50,24 @@ function loadAutoFollow(): boolean {
   return true;
 }
 
-export function IsometricBoard({
-  view,
-  canPickPlayer = false,
-  onPickPlayer,
-}: IsometricBoardProps) {
+export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>(function IsometricBoard(
+  {
+    view,
+    canPickPlayer = false,
+    isDraggingCard = false,
+    hoveredTargetId = null,
+    activeFx = null,
+    onPickPlayer,
+  },
+  ref,
+) {
+  const innerRef = useRef<BoardPickerHandle | null>(null);
   const [renderMode, setRenderMode] = useState<BoardRenderMode>(() => loadBoardMode());
+
+  useImperativeHandle(ref, () => ({
+    pickPlayerAtClientPoint: (clientX: number, clientY: number) =>
+      innerRef.current?.pickPlayerAtClientPoint(clientX, clientY) ?? null,
+  }));
   const [autoFollow, setAutoFollow] = useState<boolean>(() => loadAutoFollow());
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('hero');
   const [presetSignal, setPresetSignal] = useState(0);
@@ -110,8 +128,12 @@ export function IsometricBoard({
     <div className="board-shell relative z-0 isolate h-full w-full overflow-hidden rounded-2xl border shadow-2xl">
       {renderMode === '3d' ? (
         <ThreeLegoBoard
+          ref={innerRef}
           view={view}
           canPickPlayer={canPickPlayer}
+          isDraggingCard={isDraggingCard}
+          hoveredTargetId={hoveredTargetId}
+          activeFx={activeFx}
           onPickPlayer={onPickPlayer}
           onHoverTile={setHoveredTile}
           onPinTile={pin}
@@ -125,8 +147,11 @@ export function IsometricBoard({
         />
       ) : (
         <LiteBoard25D
+          ref={innerRef}
           view={view}
           canPickPlayer={canPickPlayer}
+          hoveredTargetId={hoveredTargetId}
+          activeFx={activeFx}
           onPickPlayer={onPickPlayer}
           onHoverTile={setHoveredTile}
           onPinTile={pin}
@@ -280,8 +305,12 @@ export function IsometricBoard({
         </div>
       )}
 
-      {/* Bottom Hint Bar */}
-      <div className="pointer-events-none absolute bottom-2 left-3 z-10 flex flex-wrap gap-2 text-[11px] text-amber-100/85">
+      {/* Bottom Hint Bar (hidden while targeting tray / card drag overlay is open) */}
+      <div
+        className={`pointer-events-none absolute bottom-2 left-3 z-10 flex flex-wrap gap-2 text-[11px] text-amber-100/85 transition-opacity duration-150 ${
+          canPickPlayer || isDraggingCard ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
         <span className="rounded-md border border-amber-200/20 bg-slate-950/60 px-2 py-0.5 backdrop-blur">
           {renderMode === '3d'
             ? '左键拖拽 360° 旋转 · 滚轮缩放 · 点击格子查规则'
@@ -293,4 +322,4 @@ export function IsometricBoard({
       </div>
     </div>
   );
-}
+});

@@ -173,8 +173,9 @@ export interface FinaleMinigamePlugin<TState = unknown> {
 ### 6.4 真 3D 七重通天创界山与 2.5D 轻享双模实现要点（Three.js + SVG）
 - **360° 螺旋圣峰与 2.5D 展开坐标**：`themes.ts` 中的 `tileWorldPose(index)` 将 42 格沿等弧长收窄的 360° 螺旋（约 2.24 圈、逐圈严格内缩保证高空俯瞰零重叠）分布于 7 层生态悬崖之上（第 42 格居中于 `y = 8.52` 圣殿祭坛）；`tilePoint(index)` 则将其映射为 2.5D 正面七重蛇形天梯，确保轻享视图无需旋转即可一屏全览全部 42 格。
 - **模块化程序化 3D 与高清深度分层**：`spireTextures.ts` 与 `spireSceneBuilder.ts` 零外部模型依赖地生成 256×256 格面釉彩印刻贴图（格号与矢量微标天然参与 3D 深度遮挡，避免背面透字）、胡桃木纹、石材凹凸、流瀑、云海与自定义 GLSL 暮色穹顶/彩虹光环 Shader；悬链/刻度/护栏柱/灯笼使用 `InstancedMesh` 批渲染，可选 MSAA `EffectComposer + UnrealBloomPass + OutputPass`（异常自动回退直出渲染），像素比上限 `1.75` 并带完整 `dispose()` 回收。
-- **球面缓转跟拍与遮挡防护**：`ThreeLegoBoard.tsx` 采用最短角球面插值驱动开场运镜、回合/移动自动缓转跟拍（手动拖拽即刻中断并让出控制权）、选目标自动抬升视角，以及「全景 / 俯瞰 / 转90° / 定位我 / 复位」切换；射线检测与 `CSS2DRenderer` 玩家铭牌均结合 `spireCoreRadius(y)` 过滤/淡化背面遮挡对象。
-- **零 WebGL 兜底**：`BoardArt.tsx` + `LiteBoard25D.tsx` 使用纯 React + SVG 同步呈现七重通天圣峰（星盘外环、悬链、瀑布、彩虹光环与 4 件道具）、棋子、障碍、落点高亮与指向飞线，支持右上角一键切换或无 WebGL 环境自动降级。
+- **球面缓转跟拍与遮挡防护**：`ThreeLegoBoard.tsx` 采用最短角球面插值驱动开场运镜、回合/移动自动缓转跟拍（手动拖拽即刻中断并让出控制权）、选目标自动抬升视角、出牌动作宽景自动构图，以及「全景 / 俯瞰 / 转90° / 定位我 / 复位」切换；射线检测（配屏幕空间 42px 磁吸兜底，供拖拽卡牌直投棋子使用）与 `CSS2DRenderer` 玩家铭牌均结合 `spireCoreRadius(y)` 过滤/淡化背面遮挡对象。
+- **拖拽瞄准与独立常驻特效层**：`CardDragOverlay.tsx` 基于 Pointer Events 实现手牌拖拽、浮动可用对象托盘与发光贝塞尔瞄准箭（拖拽时临时锁定 `OrbitControls`）；`cardActionFx3D.ts` 将卡牌专属 3D 特效挂载在独立 `fxGroup` 中（不随 `state:snapshot` 重建 `dynamicGroup` 而闪烁），前端以本地时钟跟踪 `ActionBeamView.id` 避免跨机时钟偏差，`CardActionShowcase.tsx` 在顶部以 `z-[56]` 同步展示约 5.2 秒的 A ➔ B 播报横幅并实时追加中断结算结果（`FAKE_TRUTH` 与 `TRUTH` 文案完全一致）。
+- **零 WebGL 兜底**：`BoardArt.tsx` + `LiteBoard25D.tsx` 使用纯 React + SVG 同步呈现七重通天圣峰（星盘外环、悬链、瀑布、彩虹光环与 4 件道具）、棋子、障碍、落点高亮、拖拽磁吸拾取与动态卡牌飞线/波纹特效，支持右上角一键切换或无 WebGL 环境自动降级。
 
 ### 6.5 双模通信与 GitHub Pages 零后端 P2P 架构
 - **单一真源跨端引擎（`packages/shared/src/runtime/`）**：主状态机 `CataclysmGameEngine`、3 款终局小游戏插件及 `projectRoomForViewer` 视野裁剪器完全剥离 Node 专属依赖（随机数统一改用 `globalThis.crypto.getRandomValues`，日志通过可选 `EngineLogger` 接口注入），由 `apps/server` 与浏览器端共享同一份规则实现，彻底消除双份维护漂移。

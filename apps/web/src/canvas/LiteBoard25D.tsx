@@ -1,31 +1,68 @@
-import { useId } from 'react';
+import { forwardRef, useId, useImperativeHandle, useRef } from 'react';
 import type { BoardTile, ClientGameView, PlayerPublicView } from '@cataclysm/shared';
+import type { ActiveActionFx } from '../components/cardActionMeta';
 import { BoardArt } from './BoardArt';
-import { LITE_D20_POS, tilePoint } from './themes';
+import { LITE_D20_POS, sceneHeight, sceneWidth, tilePoint } from './themes';
 import { buildPawnStyleMap, computeTileSlots25D, shortPawnName } from './pawnStyles';
 import { PawnFigureSvg25D } from './PawnAvatarSvg';
+import type { BoardPickHit, BoardPickerHandle } from './ThreeLegoBoard';
 
 interface LiteBoard25DProps {
   view: ClientGameView;
   canPickPlayer: boolean;
+  hoveredTargetId?: string | null;
+  activeFx?: ActiveActionFx | null;
   onPickPlayer?: (p: PlayerPublicView) => void;
   onHoverTile: (t: BoardTile | null) => void;
   onPinTile: (t: BoardTile) => void;
 }
 
-export function LiteBoard25D({
-  view,
-  canPickPlayer,
-  onPickPlayer,
-  onHoverTile,
-  onPinTile,
-}: LiteBoard25DProps) {
+export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(function LiteBoard25D(
+  {
+    view,
+    canPickPlayer,
+    hoveredTargetId = null,
+    activeFx = null,
+    onPickPlayer,
+    onHoverTile,
+    onPinTile,
+  },
+  ref,
+) {
   const beamGradId = useId();
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pawnCoordsRef = useRef<Array<{ player: PlayerPublicView; x: number; y: number }>>([]);
   const goalIdx = view.config.goalTileIndex ?? 41;
   const mePriv = view.me;
   const myPlayerId = mePriv?.playerId ?? null;
   const myPub = mePriv ? view.players.find((p) => p.id === mePriv.playerId) : null;
   const styleMap = buildPawnStyleMap(view.players);
+
+  useImperativeHandle(ref, () => ({
+    pickPlayerAtClientPoint: (clientX: number, clientY: number): BoardPickHit | null => {
+      if (!canPickPlayer) return null;
+      const svg = svgRef.current;
+      if (!svg) return null;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      // SVG default preserveAspectRatio="xMidYMid meet"
+      const scale = Math.min(rect.width / sceneWidth, rect.height / sceneHeight);
+      const offsetX = rect.left + (rect.width - sceneWidth * scale) * 0.5;
+      const offsetY = rect.top + (rect.height - sceneHeight * scale) * 0.5;
+
+      let best: { player: PlayerPublicView; dist: number; cx: number; cy: number } | null = null;
+      for (const entry of pawnCoordsRef.current) {
+        if (!entry.player.isAlive || entry.player.id === myPlayerId) continue;
+        const cx = offsetX + entry.x * scale;
+        const cy = offsetY + (entry.y - 16) * scale;
+        const d = Math.hypot(clientX - cx, clientY - cy);
+        if (d <= 40 && (!best || d < best.dist)) {
+          best = { player: entry.player, dist: d, cx, cy };
+        }
+      }
+      return best ? { player: best.player, clientX: best.cx, clientY: best.cy } : null;
+    },
+  }));
 
   const reachableTiles: number[] = [];
   if (mePriv?.canPlayDayAction && !mePriv.dayHasActedPrimary && myPub?.isAlive && !myPub.isRooted) {
@@ -44,15 +81,15 @@ export function LiteBoard25D({
     byTile.set(p.position, list);
   }
 
-  const beam =
-    view.lastActionBeam && Date.now() - view.lastActionBeam.timestamp < 1900
-      ? view.lastActionBeam
-      : null;
+  const beam = activeFx?.beam ?? null;
+  const pawnCoords: Array<{ player: PlayerPublicView; x: number; y: number }> = [];
+  pawnCoordsRef.current = pawnCoords;
 
   return (
     <div className="relative h-full w-full">
       <BoardArt hover={onHoverTile} inspect={onPinTile} />
       <svg
+        ref={svgRef}
         className="pointer-events-none absolute inset-0 h-full w-full"
         viewBox="0 0 940 580"
         aria-hidden="true"
@@ -176,9 +213,11 @@ export function LiteBoard25D({
           return items.map(({ player, slot }) => {
             const px = base.x + slot.dx;
             const py = base.y - 12 + slot.dy;
+            pawnCoords.push({ player, x: px, y: py });
             const isMe = player.id === myPlayerId;
             const isActive = view.activePlayerId === player.id;
             const pickable = canPickPlayer && player.id !== myPlayerId && player.isAlive;
+            const isHovered = pickable && hoveredTargetId === player.id;
             const styleDef = styleMap.get(player.id)!;
             const figScale = slot.scale * 0.84 * (isMe ? 1.18 : isActive ? 1.07 : 1);
             const labelText = isMe
@@ -221,7 +260,28 @@ export function LiteBoard25D({
                   </>
                 )}
                 {pickable && (
-                  <ellipse cy="3" rx={21 * figScale} ry={10 * figScale} fill="#f43f5e" fillOpacity="0.36" stroke="#fda4af" strokeWidth="2.5" />
+                  <>
+                    <circle cy="-16" r="28" fill="transparent" />
+                    <ellipse
+                      cy="3"
+                      rx={(isHovered ? 30 : 22) * figScale}
+                      ry={(isHovered ? 14 : 10.5) * figScale}
+                      fill={isHovered ? '#facc15' : '#f43f5e'}
+                      fillOpacity={isHovered ? '0.48' : '0.36'}
+                      stroke={isHovered ? '#fef08a' : '#fda4af'}
+                      strokeWidth={isHovered ? '3.5' : '2.5'}
+                    />
+                    {isHovered && (
+                      <circle
+                        cy="-16"
+                        r="26"
+                        fill="none"
+                        stroke="#fde047"
+                        strokeWidth="2.5"
+                        strokeDasharray="6 4"
+                      />
+                    )}
+                  </>
                 )}
                 {isActive && (
                   <ellipse
@@ -298,41 +358,154 @@ export function LiteBoard25D({
           });
         })}
 
-        {/* Action beam */}
+        {/* Upgraded real-time 2.5D Card Action VFX */}
         {beam && (() => {
-          const fromP = view.players.find((p) => p.id === beam.fromPlayerId);
-          const toP = view.players.find((p) => p.id === beam.toPlayerId);
-          if (!fromP || !toP) return null;
-          const p1 = tilePoint(fromP.position);
-          const p2 = tilePoint(toP.position);
-          const mx = (p1.x + p2.x) / 2;
-          const my = Math.min(p1.y, p2.y) - 65;
+          const p1 = tilePoint(beam.fromTileIndex);
+          const p2 = tilePoint(beam.toTileIndex);
+          const fromPlayer = view.players.find((p) => p.id === beam.fromPlayerId);
+          const casterHex = fromPlayer?.colorHex ?? beam.accentHex;
+          const accent = beam.blockedBy === 'shield' ? '#38bdf8' : beam.accentHex;
+          const isSelfOrAll = beam.targetScope === 'self' || beam.targetScope === 'all';
+          const isBoomerang = beam.vfx === 'snatch';
+
+          if (beam.targetScope === 'all') {
+            return (
+              <g key={beam.id}>
+                <circle cx="470" cy="310" r="90" fill="none" stroke={accent} strokeWidth="6" strokeOpacity="0.8">
+                  <animate attributeName="r" from="40" to="340" dur="1.3s" repeatCount="2" />
+                  <animate attributeName="stroke-opacity" from="0.9" to="0" dur="1.3s" repeatCount="2" />
+                </circle>
+                <ellipse cx={p1.x} cy={p1.y - 8} rx="34" ry="16" fill={casterHex} fillOpacity="0.3" stroke="#fef08a" strokeWidth="3.5" />
+                {beam.extraTargetIds?.map((tid) => {
+                  const tp = view.players.find((p) => p.id === tid);
+                  if (!tp || tid === beam.fromPlayerId) return null;
+                  const pt = tilePoint(tp.position);
+                  const mx = (p1.x + pt.x) / 2;
+                  const my = Math.min(p1.y, pt.y) - 90;
+                  return (
+                    <path
+                      key={tid}
+                      d={`M ${p1.x} ${p1.y - 22} Q ${mx} ${my} ${pt.x} ${pt.y - 22}`}
+                      fill="none"
+                      stroke={accent}
+                      strokeWidth="5"
+                      strokeDasharray="12 10"
+                      strokeLinecap="round"
+                      className="drag-aim-flow"
+                    />
+                  );
+                })}
+                <g transform="translate(470 292)">
+                  <rect x="-150" y="-26" width="300" height="44" rx="14" fill="rgba(12,16,30,0.92)" stroke={accent} strokeWidth="2.6" />
+                  <text y="-6" textAnchor="middle" fill="#fef08a" fontSize="13.5" fontWeight="900">
+                    {beam.icon} {beam.fromPlayerName} · 【{beam.label}】
+                  </text>
+                  <text y="11" textAnchor="middle" fill="#f8fafc" fontSize="11" fontWeight="800">
+                    {beam.effectSummary}
+                  </text>
+                </g>
+              </g>
+            );
+          }
+
+          if (isSelfOrAll || (p1.x === p2.x && p1.y === p2.y)) {
+            const sameTileTarget =
+              beam.targetScope !== 'self' &&
+              beam.toPlayerName &&
+              beam.toPlayerId !== beam.fromPlayerId;
+            return (
+              <g key={beam.id}>
+                <circle cx={p1.x} cy={p1.y - 22} r="28" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="4">
+                  <animate attributeName="r" values="20;58;20" dur="1.6s" repeatCount="indefinite" />
+                  <animate attributeName="stroke-opacity" values="0.95;0.2;0.95" dur="1.6s" repeatCount="indefinite" />
+                </circle>
+                <ellipse cx={p1.x} cy={p1.y - 8} rx="32" ry="15" fill="none" stroke="#fef08a" strokeWidth="3.5" />
+                <g transform={`translate(${Math.max(155, Math.min(785, p1.x))} ${Math.max(66, p1.y - 78)})`}>
+                  <rect x="-152" y="-24" width="304" height="42" rx="13" fill="rgba(12,16,30,0.92)" stroke={accent} strokeWidth="2.5" />
+                  <text y="-5" textAnchor="middle" fill="#fef08a" fontSize="13" fontWeight="900">
+                    {sameTileTarget
+                      ? `${beam.icon} ${beam.fromPlayerName} ➔ ${beam.toPlayerName} · ${beam.label}`
+                      : `${beam.icon} ${beam.fromPlayerName} · 【${beam.label}】`}
+                  </text>
+                  <text y="11" textAnchor="middle" fill="#f8fafc" fontSize="10.5" fontWeight="800">
+                    {beam.effectSummary}
+                  </text>
+                </g>
+              </g>
+            );
+          }
+
+          const sx = p1.x;
+          const sy = p1.y - 22;
+          const ex = p2.x;
+          const ey = p2.y - 22;
+          const mx = (sx + ex) / 2;
+          const my = Math.max(46, Math.min(sy, ey) - (beam.targetScope === 'tile' ? 145 : 95));
+          const pathD = `M ${sx} ${sy} Q ${mx} ${my} ${ex} ${ey}`;
+          const revPathD = `M ${ex} ${ey} Q ${mx} ${my} ${sx} ${sy}`;
+          const ang = (Math.atan2(ey - my, ex - mx) * 180) / Math.PI;
+          const labelX = Math.max(165, Math.min(775, mx));
+          const labelY = Math.max(58, (sy + 2 * my + ey) / 4 - 22);
+
           return (
-            <g>
+            <g key={beam.id}>
+              {/* Caster & target glowing halos */}
+              <ellipse cx={p1.x} cy={p1.y - 8} rx="30" ry="14" fill={casterHex} fillOpacity="0.28" stroke={casterHex} strokeWidth="3.2" />
+              <ellipse cx={p2.x} cy={p2.y - 8} rx="36" ry="17" fill={accent} fillOpacity="0.34" stroke="#fef08a" strokeWidth="3.5" />
+              <circle cx={ex} cy={ey} r="14" fill="none" stroke={accent} strokeWidth="4.5" strokeOpacity="0">
+                <animate attributeName="r" begin="0.72s" from="10" to="68" dur="0.9s" fill="freeze" />
+                <animate attributeName="stroke-opacity" begin="0.72s" from="0.98" to="0" dur="0.9s" fill="freeze" />
+              </circle>
+
+              {/* Soft outer bloom + crisp core + flowing dashes */}
+              <path d={pathD} fill="none" stroke={accent} strokeWidth="14" strokeOpacity="0.3" strokeLinecap="round" />
+              <path d={pathD} fill="none" stroke={accent} strokeWidth="5.5" strokeLinecap="round" />
               <path
-                d={`M ${p1.x} ${p1.y - 18} Q ${mx} ${my} ${p2.x} ${p2.y - 18}`}
+                d={pathD}
                 fill="none"
-                stroke={beam.colorHex}
-                strokeWidth="4"
+                stroke="#ffffff"
+                strokeWidth="3"
+                strokeDasharray="11 13"
                 strokeLinecap="round"
+                className="drag-aim-flow"
               />
-              <text
-                x={mx}
-                y={my + 10}
-                textAnchor="middle"
-                fill="#fef08a"
-                fontSize="13"
-                fontWeight="900"
-                stroke="#0f172a"
-                strokeWidth="3.5"
-                paintOrder="stroke"
-              >
-                ⚡ {beam.label}
-              </text>
+
+              {/* Directional arrowhead at target */}
+              <g transform={`translate(${ex} ${ey}) rotate(${ang})`}>
+                <polygon points="8,0 -13,-10 -7,0 -13,10" fill="#fef08a" stroke="#0f172a" strokeWidth="2.2" />
+              </g>
+
+              {/* Animated flying projectile icon */}
+              <g>
+                <circle r="15" fill="#0f172a" fillOpacity="0.9" stroke={accent} strokeWidth="3" />
+                <text y="5" textAnchor="middle" fontSize="15">
+                  {beam.icon}
+                </text>
+                <animateMotion dur="0.72s" fill="freeze" path={pathD} />
+              </g>
+              {isBoomerang && (
+                <g opacity="0">
+                  <set attributeName="opacity" to="1" begin="0.72s" />
+                  <circle r="13" fill="#0f172a" stroke="#facc15" strokeWidth="2.8" />
+                  <text y="4.5" textAnchor="middle" fontSize="13">🃏</text>
+                  <animateMotion begin="0.72s" dur="0.62s" fill="freeze" path={revPathD} />
+                </g>
+              )}
+
+              {/* Floating mid-arc callout card */}
+              <g transform={`translate(${labelX} ${labelY})`}>
+                <rect x="-152" y="-26" width="304" height="44" rx="13" fill="rgba(12,16,30,0.93)" stroke={accent} strokeWidth="2.6" />
+                <text y="-6" textAnchor="middle" fill="#fef08a" fontSize="12.5" fontWeight="900">
+                  {beam.icon} {beam.fromPlayerName} ➔ {beam.toPlayerName ?? ''} · {beam.label}
+                </text>
+                <text y="11" textAnchor="middle" fill="#f8fafc" fontSize="10.5" fontWeight="800">
+                  {beam.effectSummary}
+                </text>
+              </g>
             </g>
           );
         })()}
       </svg>
     </div>
   );
-}
+});
