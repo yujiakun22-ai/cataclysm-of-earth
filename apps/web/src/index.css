@@ -124,10 +124,11 @@
   content: "";
   position: absolute;
   inset: -40%;
+  z-index: 20;
   background: linear-gradient(
     115deg,
     transparent 35%,
-    rgba(255, 250, 220, 0.26) 50%,
+    rgba(255, 250, 220, 0.28) 50%,
     transparent 65%
   );
   transform: translateX(-110%);
@@ -155,6 +156,90 @@
     0 12px 0 rgba(120, 53, 15, 0.9),
     0 24px 36px rgba(0, 0, 0, 0.78),
     0 0 28px rgba(251, 191, 36, 0.65);
+}
+
+/* Category-Distinct Physical Card Shells (UNO / Poker / Stratagem / LEGO Chaos) */
+.card-shell-uno {
+  background: #ffffff;
+  padding: 4px;
+  border: 1px solid #d4d4d8;
+}
+
+.uno-ink-shadow {
+  text-shadow:
+    1.5px 1.5px 0 #111111,
+    -1px -1px 0 #111111,
+    1px -1px 0 #111111,
+    -1px 1px 0 #111111;
+}
+
+.uno-wordmark {
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+  text-shadow: 0.5px 0.5px 0 rgba(0, 0, 0, 0.65);
+}
+
+.card-shell-poker {
+  background:
+    repeating-linear-gradient(
+      45deg,
+      rgba(120, 113, 108, 0.025) 0px,
+      rgba(120, 113, 108, 0.025) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(160deg, #ffffff 0%, #faf7f0 58%, #ece6d8 100%);
+  border: 1.5px solid #c9c0b0;
+}
+
+.card-shell-stratagem {
+  background: linear-gradient(155deg, #54331a 0%, #241308 100%);
+  padding: 3.5px;
+  border: 1.5px solid #d4a24c;
+}
+
+.card-stratagem-paper {
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(110, 69, 30, 0.045) 0px,
+      rgba(110, 69, 30, 0.045) 1px,
+      transparent 1px,
+      transparent 6px
+    ),
+    radial-gradient(circle at 60% 42%, #f4e5c3 0%, #e1c48d 58%, #c19553 100%);
+  box-shadow: inset 0 0 16px rgba(72, 36, 10, 0.42);
+}
+
+.stratagem-vertical-title {
+  font-family: "KaiTi", "STKaiti", "BiauKai", "Songti SC", "SimSun", "Noto Serif SC", Georgia, serif;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  line-height: 1;
+  letter-spacing: 0.05em;
+}
+
+.card-shell-chaos {
+  background: #14110f;
+  padding: 1.5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.lego-hazard-stripe {
+  background: repeating-linear-gradient(
+    -45deg,
+    #facc15 0px,
+    #facc15 5px,
+    #18181b 5px,
+    #18181b 10px
+  );
+  border-top: 1px solid rgba(0, 0, 0, 0.55);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.65);
+}
+
+.lego-plate-bg {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 2px, transparent 2.4px);
+  background-size: 13px 13px;
+  background-position: 4px 4px;
 }
 
 /* Slim custom scrollbar */
@@ -348,5 +433,8 @@
   .seat .avatar { width: 38px; height: 38px; }
   .seat span span:not(:first-child), .feed p, .feed-heading { font-size: 13px; }
   .feed-heading { padding-block: 14px; }
-  .game-table footer .tactile-card { width: clamp(114px, 8.4vw, 144px); }
+  .game-table footer .tactile-card {
+    width: clamp(114px, 8.2vw, 134px);
+    height: clamp(154px, 10.8vw, 172px);
+  }
 }

@@ -18,7 +18,6 @@ import {
   DARE_CONTRACTS,
   HIDDEN_ATTACK_POOL,
   ROLE_DEFINITIONS,
-  type CardActionTag,
   type CardInstance,
   type ClientGameView,
   type HiddenAttackId,
@@ -29,6 +28,7 @@ import { IsometricBoard } from '../canvas/IsometricBoard';
 import { InterruptModals } from './InterruptModals';
 import { BribePactModal } from './BribePactModal';
 import { FinaleArenaModal } from './FinaleArenaModal';
+import { HandCard } from './HandCard';
 import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../stores/gameStore';
 
@@ -37,31 +37,6 @@ import { TABLE_THEMES, type TableTheme } from '../canvas/themes';
 
 interface GameViewProps {
   view: ClientGameView;
-}
-
-function cardStyleByFamily(card: CardInstance): string {
-  switch (card.family) {
-    case 'stratagem':
-      return 'border-amber-400/70 bg-gradient-to-b from-amber-950/95 to-stone-950 text-amber-100';
-    case 'uno':
-      return 'border-rose-400/80 bg-gradient-to-b from-rose-900/95 to-indigo-950 text-rose-50';
-    case 'poker':
-      return 'border-slate-300/75 bg-gradient-to-b from-slate-100 to-slate-200 text-slate-900';
-    case 'chaos':
-      return 'border-orange-400/80 bg-gradient-to-b from-orange-900/95 to-purple-950 text-orange-50';
-  }
-}
-
-function actionTagMeta(card: CardInstance): { label: string; cls: string } {
-  const tag: CardActionTag =
-    card.actionTag ?? (card.isAttack ? 'attack' : card.requiresTarget ? 'position' : 'utility');
-  if (tag === 'attack') {
-    return { label: '⚔️ 攻击逼话', cls: 'bg-rose-500/85 text-white' };
-  }
-  if (tag === 'position') {
-    return { label: '🏃 抢位控场', cls: 'bg-sky-500/85 text-slate-950' };
-  }
-  return { label: '🛡️ 发育解控', cls: 'bg-emerald-400/90 text-slate-950' };
 }
 
 export function GameView({ view }: GameViewProps) {
@@ -486,7 +461,7 @@ export function GameView({ view }: GameViewProps) {
       </div>
 
       {/* BOTTOM DOCK */}
-      <footer className="wood-panel border-x-0 border-b-0 px-4 py-3">
+      <footer className="wood-panel border-x-0 border-b-0 px-4 pb-2 pt-1.5">
         {view.isSpectator ? (
           <div className="py-2 text-center text-sm font-bold text-amber-200">
             👀 你当前处于【观战模式】，已自动隐藏所有玩家私密手牌、暗拍与暗身份防作弊。
@@ -672,43 +647,31 @@ export function GameView({ view }: GameViewProps) {
                 </div>
               )}
 
-              {/* Fanned 3D Hearthstone-Style Mixed Hand Cards */}
-              <div className="hand-fan-container flex min-w-0 flex-1 items-end justify-start gap-2.5 overflow-x-auto px-2 pb-2 pt-4 lg:justify-center">
-                {me && me.hand.length === 0 && (
-                  <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
-                )}
-                {me?.hand.map((card, idx) => {
-                  const isSelected = selectedCardUid === card.uid;
-                  const tag = actionTagMeta(card);
-                  const mid = (me.hand.length - 1) / 2;
-                  const fanDeg = Math.max(-8, Math.min(8, (idx - mid) * 2.4));
-                  const archY = Math.round(Math.abs(idx - mid) * 3.5);
-                  return (
-                    <button
-                      key={card.uid}
-                      disabled={!isMyDayTurn || myPublic?.isSilencedCards || me.cardsPlayedThisTurn >= 2}
-                      title={card.description}
-                      onClick={() => handleCardClick(card)}
-                      style={{
-                        transform: `rotate(${fanDeg}deg) translateY(${archY}px)`,
-                      }}
-                      className={`tactile-card group relative flex h-34 w-28 shrink-0 flex-col justify-between rounded-xl border-2 p-2 text-left disabled:opacity-55 ${cardStyleByFamily(
-                        card,
-                      )} ${isMyDayTurn ? 'cursor-pointer' : 'opacity-75'} ${
-                        isSelected ? 'tactile-card-selected ring-2 ring-amber-300' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1 text-[9px] font-black">
-                        <span className={`rounded px-1 py-0.5 leading-none shadow-sm ${tag.cls}`}>{tag.label}</span>
-                        {card.requiresTarget && <span>🎯</span>}
-                      </div>
-                      <div className="text-xs font-black leading-tight drop-shadow-sm">{card.name}</div>
-                      <div className="rounded-md bg-black/20 px-1.5 py-1 text-[10px] font-bold leading-snug">
-                        {card.shortDesc ?? card.description}
-                      </div>
-                    </button>
-                  );
-                })}
+              {/* Fanned 3D Category-Themed Mixed Hand Cards */}
+              <div className="hand-fan-container min-w-0 flex-1 overflow-x-auto">
+                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2 px-3 pb-3 pt-8">
+                  {me && me.hand.length === 0 && (
+                    <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
+                  )}
+                  {me?.hand.map((card, idx) => {
+                    const isSelected = selectedCardUid === card.uid;
+                    const mid = (me.hand.length - 1) / 2;
+                    const fanDeg = Math.max(-7, Math.min(7, (idx - mid) * 2.2));
+                    const archY = Math.round(Math.abs(idx - mid) * 3);
+                    const disabled = !isMyDayTurn || Boolean(myPublic?.isSilencedCards) || me.cardsPlayedThisTurn >= 2;
+                    return (
+                      <HandCard
+                        key={card.uid}
+                        card={card}
+                        disabled={disabled}
+                        isSelected={isSelected}
+                        fanDeg={fanDeg}
+                        archY={archY}
+                        onClick={handleCardClick}
+                      />
+                    );
+                  })}
+                </div>
               </div>
 
               {/* 2-Step Guided Physical 2.5D Action Controls */}
