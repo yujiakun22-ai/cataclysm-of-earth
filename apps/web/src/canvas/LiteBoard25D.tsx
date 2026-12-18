@@ -1,14 +1,16 @@
 import { forwardRef, useId, useImperativeHandle, useRef } from 'react';
-import type { BoardTile, ClientGameView, PlayerPublicView } from '@cataclysm/shared';
+import { SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
 import type { ActiveActionFx } from '../components/cardActionMeta';
 import { BoardArt } from './BoardArt';
 import { LITE_D20_POS, sceneHeight, sceneWidth, tilePoint } from './themes';
 import { buildPawnStyleMap, computeTileSlots25D, shortPawnName } from './pawnStyles';
 import { PawnFigureSvg25D } from './PawnAvatarSvg';
 import type { BoardPickHit, BoardPickerHandle } from './ThreeLegoBoard';
+import type { SeasonClimateSpec } from './climateSystem';
 
 interface LiteBoard25DProps {
   view: ClientGameView;
+  seasonSpec: SeasonClimateSpec;
   operatingPlayerId?: string | null;
   canPickPlayer: boolean;
   hoveredTargetId?: string | null;
@@ -21,6 +23,7 @@ interface LiteBoard25DProps {
 export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(function LiteBoard25D(
   {
     view,
+    seasonSpec,
     operatingPlayerId = null,
     canPickPlayer,
     hoveredTargetId = null,
@@ -35,7 +38,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
   const activeBeamGradId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pawnCoordsRef = useRef<Array<{ player: PlayerPublicView; x: number; y: number }>>([]);
-  const goalIdx = view.config.goalTileIndex ?? 41;
+  const goalIdx = view.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
   const mePriv = view.me;
   const myPlayerId = mePriv?.playerId ?? null;
   const activeId = operatingPlayerId ?? view.activePlayerId;
@@ -49,8 +52,8 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
       if (!svg) return null;
       const rect = svg.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
-      // SVG default preserveAspectRatio="xMidYMid meet"
-      const scale = Math.min(rect.width / sceneWidth, rect.height / sceneHeight);
+      // Both BoardArt and overlay SVG share preserveAspectRatio="xMidYMid slice"
+      const scale = Math.max(rect.width / sceneWidth, rect.height / sceneHeight);
       const offsetX = rect.left + (rect.width - sceneWidth * scale) * 0.5;
       const offsetY = rect.top + (rect.height - sceneHeight * scale) * 0.5;
 
@@ -58,9 +61,9 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
       for (const entry of pawnCoordsRef.current) {
         if (!entry.player.isAlive || entry.player.id === myPlayerId) continue;
         const cx = offsetX + entry.x * scale;
-        const cy = offsetY + (entry.y - 16) * scale;
+        const cy = offsetY + (entry.y - 24) * scale;
         const d = Math.hypot(clientX - cx, clientY - cy);
-        if (d <= 40 && (!best || d < best.dist)) {
+        if (d <= 48 && (!best || d < best.dist)) {
           best = { player: entry.player, dist: d, cx, cy };
         }
       }
@@ -91,11 +94,12 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
 
   return (
     <div className="relative h-full w-full">
-      <BoardArt hover={onHoverTile} inspect={onPinTile} />
+      <BoardArt seasonSpec={seasonSpec} hover={onHoverTile} inspect={onPinTile} />
       <svg
         ref={svgRef}
         className="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox="0 0 940 580"
+        viewBox="0 0 1600 900"
+        preserveAspectRatio="xMidYMid slice"
         aria-hidden="true"
       >
         <defs>
@@ -112,58 +116,57 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
         </defs>
         {/* Night dim overlay */}
         {view.timeOfDay === 'NIGHT' && (
-          <rect x="0" y="0" width="940" height="580" fill="#0b1026" opacity="0.38" />
+          <rect x="0" y="0" width="1600" height="900" fill="#050c1b" opacity="0.46" />
         )}
 
-        {/* D20 numeric text on SVG astrolabe die */}
+        {/* D20 numeric text anchored right onto the painted bottom-left crystal sapphire D20 */}
         <text
           x={LITE_D20_POS.x}
-          y={LITE_D20_POS.y + 5}
+          y={LITE_D20_POS.y + 8}
           textAnchor="middle"
-          fill="#fff6cf"
-          fontSize="14"
+          fill="#f2f9ff"
+          fontSize="24"
           fontWeight="900"
-          stroke="#10253f"
-          strokeWidth="2.5"
+          stroke="#0a1f36"
+          strokeWidth="4.5"
           paintOrder="stroke"
         >
           {view.lastDiceRoll?.rawRoll ?? 20}
         </text>
 
-        {/* Reachable tiles highlight */}
+        {/* Reachable tiles highlight (isometric diamond halo matching carved stone tiles) */}
         {reachableTiles.map((idx) => {
           const pt = tilePoint(idx);
           const dyn = view.tiles[idx];
           const danger = Boolean(dyn?.hasDarkRift || dyn?.hasMazeWall);
+          const rx = 34 * pt.scale;
+          const ry = 17 * pt.scale;
           return (
-            <ellipse
+            <polygon
               key={`reach_${idx}`}
-              cx={pt.x}
-              cy={pt.y - 6}
-              rx={28}
-              ry={14}
+              points={`${pt.x},${pt.y - ry} ${pt.x + rx},${pt.y} ${pt.x},${pt.y + ry} ${pt.x - rx},${pt.y}`}
               fill={danger ? '#f43f5e' : '#38bdf8'}
-              fillOpacity="0.24"
-              stroke={danger ? '#fda4af' : '#7dd3fc'}
-              strokeWidth="2.5"
+              fillOpacity="0.28"
+              stroke={danger ? '#fda4af' : '#bae6fd'}
+              strokeWidth="3.2"
             />
           );
         })}
 
         {/* Short lesson goal flag */}
-        {goalIdx < 41 && (() => {
+        {goalIdx < SUMMIT_TILE_INDEX && (() => {
           const g = tilePoint(goalIdx);
           return (
-            <g transform={`translate(${g.x} ${g.y - 16})`}>
-              <ellipse rx="30" ry="15" fill="#facc15" fillOpacity="0.25" stroke="#fef08a" strokeWidth="2.5" />
+            <g transform={`translate(${g.x} ${g.y - 20})`}>
+              <ellipse rx={36 * g.scale} ry={18 * g.scale} fill="#facc15" fillOpacity="0.28" stroke="#fef08a" strokeWidth="3" />
               <text
-                y="-12"
+                y="-14"
                 textAnchor="middle"
                 fill="#fef08a"
-                fontSize="13"
+                fontSize="18"
                 fontWeight="900"
                 stroke="#111827"
-                strokeWidth="3"
+                strokeWidth="4"
                 paintOrder="stroke"
               >
                 🏁终点
@@ -221,15 +224,15 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
             });
 
           return items.map(({ player, slot }) => {
-            const px = base.x + slot.dx;
-            const py = base.y - 12 + slot.dy;
+            const px = base.x + slot.dx * 1.45 * base.scale;
+            const py = base.y - 12 * base.scale + slot.dy * 1.35 * base.scale;
             pawnCoords.push({ player, x: px, y: py });
             const isMe = player.id === myPlayerId;
             const isActive = activeId === player.id;
             const pickable = canPickPlayer && player.id !== myPlayerId && player.isAlive;
             const isHovered = pickable && hoveredTargetId === player.id;
             const styleDef = styleMap.get(player.id)!;
-            const figScale = slot.scale * 0.84 * (isMe ? 1.18 : isActive ? 1.09 : 1);
+            const figScale = slot.scale * base.scale * 1.32 * (isMe ? 1.16 : isActive ? 1.08 : 1);
             const labelText = isMe
               ? `${isActive ? '⚡ ' : ''}我·${isCrowded ? styleDef.label : shortPawnName(player.name, 4)}`
               : isActive
@@ -237,14 +240,14 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 : isCrowded
                   ? shortPawnName(player.name, pickable ? 3 : sorted.length >= 4 ? 1 : 2)
                   : shortPawnName(player.name, 5);
-            const labelW = Math.max(26, labelText.length * 9 + 14);
+            const labelW = Math.max(42, labelText.length * 13 + 22);
             const labelY = isMe
-              ? -58
+              ? -78 * base.scale
               : isActive
                 ? tileHasMe
-                  ? -78
-                  : Math.min(-56, -44 - slot.labelLift)
-                : -44 - slot.labelLift;
+                  ? -106 * base.scale
+                  : Math.min(-74 * base.scale, (-60 - slot.labelLift * 1.3) * base.scale)
+                : (-58 - slot.labelLift * 1.3) * base.scale;
 
             return (
               <g
@@ -359,19 +362,19 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 {(isMe || isActive) && (
                   <polygon
                     className="pawn-beacon-25d"
-                    points="0,-46 -6,-55 6,-55"
+                    points="0,-58 -8,-70 8,-70"
                     fill={isActive ? '#fef08a' : '#67e8f9'}
                     stroke={isActive ? '#422006' : '#083344'}
-                    strokeWidth="1.4"
+                    strokeWidth="1.8"
                   />
                 )}
                 <g transform={`translate(0 ${labelY})`}>
                   <rect
                     x={-labelW / 2}
-                    y="-12"
+                    y="-17"
                     width={labelW}
-                    height="15"
-                    rx="7.5"
+                    height="22"
+                    rx="11"
                     fill={
                       isMe
                         ? isActive
@@ -381,28 +384,28 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                           ? '#4c0519'
                           : isActive
                             ? '#301c08'
-                            : 'rgba(12,16,28,0.88)'
+                            : 'rgba(10,15,24,0.92)'
                     }
                     stroke={
                       isMe
                         ? isActive
                           ? '#fde047'
-                          : '#22d3ee'
+                          : '#38bdf8'
                         : pickable
                           ? '#fb7185'
                           : isActive
                             ? '#fde047'
-                            : 'rgba(255,255,255,0.3)'
+                            : 'rgba(216,180,124,0.55)'
                     }
-                    strokeWidth={isMe || isActive ? '1.7' : '1'}
+                    strokeWidth={isMe || isActive ? '2.2' : '1.4'}
                   />
-                  <circle cx={-labelW / 2 + 6} cy="-4.5" r="2.6" fill={player.colorHex} />
+                  <circle cx={-labelW / 2 + 9} cy="-6" r="3.8" fill={player.colorHex} />
                   <text
-                    x="3.5"
-                    y="-1.2"
+                    x="5"
+                    y="-1.5"
                     textAnchor="middle"
                     fill={isMe ? (isActive ? '#fef08a' : '#cffafe') : isActive ? '#fef08a' : '#f8fafc'}
-                    fontSize={isMe ? '9.5' : isCrowded ? '8.5' : '9.5'}
+                    fontSize={isMe ? '13.5' : isCrowded ? '12' : '13'}
                     fontWeight="900"
                   >
                     {labelText}
@@ -426,8 +429,8 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           if (beam.targetScope === 'all') {
             return (
               <g key={beam.id}>
-                <circle cx="470" cy="310" r="90" fill="none" stroke={accent} strokeWidth="6" strokeOpacity="0.8">
-                  <animate attributeName="r" from="40" to="340" dur="1.3s" repeatCount="2" />
+                <circle cx="800" cy="450" r="140" fill="none" stroke={accent} strokeWidth="8" strokeOpacity="0.8">
+                  <animate attributeName="r" from="60" to="560" dur="1.3s" repeatCount="2" />
                   <animate attributeName="stroke-opacity" from="0.9" to="0" dur="1.3s" repeatCount="2" />
                 </circle>
                 <ellipse cx={p1.x} cy={p1.y - 8} rx="34" ry="16" fill={casterHex} fillOpacity="0.3" stroke="#fef08a" strokeWidth="3.5" />
@@ -450,7 +453,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                     />
                   );
                 })}
-                <g transform="translate(470 292)">
+                <g transform="translate(800 430)">
                   <rect x="-150" y="-26" width="300" height="44" rx="14" fill="rgba(12,16,30,0.92)" stroke={accent} strokeWidth="2.6" />
                   <text y="-6" textAnchor="middle" fill="#fef08a" fontSize="13.5" fontWeight="900">
                     {beam.icon} {beam.fromPlayerName} · 【{beam.label}】
@@ -475,7 +478,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                   <animate attributeName="stroke-opacity" values="0.95;0.2;0.95" dur="1.6s" repeatCount="indefinite" />
                 </circle>
                 <ellipse cx={p1.x} cy={p1.y - 8} rx="32" ry="15" fill="none" stroke="#fef08a" strokeWidth="3.5" />
-                <g transform={`translate(${Math.max(155, Math.min(785, p1.x))} ${Math.max(66, p1.y - 78)})`}>
+                <g transform={`translate(${Math.max(240, Math.min(1360, p1.x))} ${Math.max(96, p1.y - 102)})`}>
                   <rect x="-152" y="-24" width="304" height="42" rx="13" fill="rgba(12,16,30,0.92)" stroke={accent} strokeWidth="2.5" />
                   <text y="-5" textAnchor="middle" fill="#fef08a" fontSize="13" fontWeight="900">
                     {sameTileTarget
@@ -499,8 +502,8 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           const pathD = `M ${sx} ${sy} Q ${mx} ${my} ${ex} ${ey}`;
           const revPathD = `M ${ex} ${ey} Q ${mx} ${my} ${sx} ${sy}`;
           const ang = (Math.atan2(ey - my, ex - mx) * 180) / Math.PI;
-          const labelX = Math.max(165, Math.min(775, mx));
-          const labelY = Math.max(58, (sy + 2 * my + ey) / 4 - 22);
+          const labelX = Math.max(240, Math.min(1360, mx));
+          const labelY = Math.max(90, (sy + 2 * my + ey) / 4 - 28);
 
           return (
             <g key={beam.id}>

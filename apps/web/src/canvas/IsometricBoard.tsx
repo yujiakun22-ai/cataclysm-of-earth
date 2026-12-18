@@ -1,6 +1,8 @@
-import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   Box,
+  CloudLightning,
+  CloudRain,
   Compass,
   Crosshair,
   Eye,
@@ -8,12 +10,22 @@ import {
   Mountain,
   RotateCcw,
   RotateCw,
+  Snowflake,
+  Wind,
 } from 'lucide-react';
 import { SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
 import type { ActiveActionFx } from '../components/cardActionMeta';
-import { BOARD_PALETTE, SPIRE_TIERS, tileWorldPose } from './themes';
+import { BOARD_PALETTE, BOARD_TILE_COUNT, SPIRE_TIERS, tileWorldPose } from './themes';
 import { ThreeLegoBoard, type BoardPickerHandle, type CameraPreset } from './ThreeLegoBoard';
 import { LiteBoard25D } from './LiteBoard25D';
+import {
+  AUTO_SEASON_SECONDS,
+  SEASON_ORDER,
+  SEASON_SPECS,
+  resolveSeasonForGameTime,
+  type ClimateMode,
+  type SeasonId,
+} from './climateSystem';
 
 export type { BoardPickHit, BoardPickerHandle } from './ThreeLegoBoard';
 
@@ -30,6 +42,26 @@ interface IsometricBoardProps {
 type BoardRenderMode = '3d' | '2.5d';
 const MODE_KEY = 'cataclysm_board_render_mode';
 const FOLLOW_KEY = 'cataclysm_board_auto_follow';
+const CLIMATE_KEY = 'cataclysm_board_climate_mode';
+
+function loadClimateMode(): ClimateMode {
+  try {
+    const saved = localStorage.getItem(CLIMATE_KEY);
+    if (saved === 'auto' || saved === 'spring' || saved === 'summer' || saved === 'autumn' || saved === 'winter') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
+
+function SeasonGlyph({ season, className = 'h-3 w-3' }: { season: SeasonId; className?: string }) {
+  if (season === 'spring') return <CloudRain className={className} />;
+  if (season === 'summer') return <CloudLightning className={className} />;
+  if (season === 'autumn') return <Wind className={className} />;
+  return <Snowflake className={className} />;
+}
 
 function loadBoardMode(): BoardRenderMode {
   try {
@@ -78,6 +110,39 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
   const [pinnedTile, setPinnedTile] = useState<BoardTile | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [focusMeSignal, setFocusMeSignal] = useState(0);
+  const [climateMode, setClimateMode] = useState<ClimateMode>(() => loadClimateMode());
+  const [climateMenuOpen, setClimateMenuOpen] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  // Live match clock powering automatic seasonal & climatic evolution over game time
+  useEffect(() => {
+    setElapsedSec(0);
+  }, [view.roomCode]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const selectClimateMode = (next: ClimateMode) => {
+    setClimateMode(next);
+    setClimateMenuOpen(false);
+    try {
+      localStorage.setItem(CLIMATE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const { season: activeSeason, spec: seasonSpec, progressInSeason } = resolveSeasonForGameTime(
+    climateMode,
+    view.round,
+    elapsedSec,
+  );
+  const nextSeasonId = SEASON_ORDER[(SEASON_ORDER.indexOf(activeSeason) + 1) % SEASON_ORDER.length];
+  const secsToNextSeason = Math.max(1, Math.ceil((1 - progressInSeason) * AUTO_SEASON_SECONDS));
 
   const canFocusMe = Boolean(
     view.me && view.players.some((p) => p.id === view.me?.playerId && p.isAlive),
@@ -125,6 +190,11 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
 
   const info = hoveredTile ?? pinnedTile;
   const infoTier = info ? SPIRE_TIERS[tileWorldPose(info.index).tierIndex] : null;
+  const goalIdx = view.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
+  const aliveClimbers = view.players.filter((p) => p.isAlive);
+  const myPlayerId = view.me?.playerId ?? null;
+  const leaderPos = aliveClimbers.reduce((best, p) => Math.max(best, p.position), 0);
+  const leaderTier = SPIRE_TIERS[tileWorldPose(leaderPos).tierIndex];
 
   return (
     <div className="board-shell relative z-0 isolate h-full w-full overflow-hidden rounded-2xl border shadow-2xl">
@@ -132,6 +202,7 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         <ThreeLegoBoard
           ref={innerRef}
           view={view}
+          seasonSpec={seasonSpec}
           operatingPlayerId={operatingPlayerId}
           canPickPlayer={canPickPlayer}
           isDraggingCard={isDraggingCard}
@@ -152,6 +223,7 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         <LiteBoard25D
           ref={innerRef}
           view={view}
+          seasonSpec={seasonSpec}
           operatingPlayerId={operatingPlayerId}
           canPickPlayer={canPickPlayer}
           hoveredTargetId={hoveredTargetId}
@@ -162,26 +234,112 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         />
       )}
 
-      {/* Top-Left Mountain Emblem */}
-      <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-xl border border-amber-200/25 bg-slate-950/60 px-3 py-1.5 shadow-lg backdrop-blur-sm">
-        <div className="text-[10px] font-bold tracking-[.38em] text-amber-200/90">
-          {BOARD_PALETTE.subtitle}
+      {/* Top-Left Forged-Iron Mountain Emblem + Interactive Dynamic Season & Climate Badge */}
+      <div className="absolute left-3 top-3 z-20 flex flex-wrap items-start gap-2">
+        <div
+          className="iron-crest pointer-events-none rounded-xl px-3.5 py-2 shadow-xl backdrop-blur-md"
+          style={{ boxShadow: `0 10px 26px rgba(0,0,0,0.62), 0 0 18px ${seasonSpec.hudGlowHex}` }}
+        >
+          <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.34em] text-[#d8b47c]">
+            <SeasonGlyph season={activeSeason} className="h-3 w-3" />
+            <span>{BOARD_PALETTE.subtitle}</span>
+          </div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span className="text-sm font-black tracking-[0.14em] text-slate-100 drop-shadow sm:text-base">
+              {BOARD_PALETTE.name}
+            </span>
+            <span className="hidden rounded border border-sky-200/20 bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-bold text-sky-200/90 sm:inline">
+              {leaderTier.name}
+            </span>
+          </div>
         </div>
-        <div className="text-sm font-black tracking-widest text-amber-100 sm:text-base">
-          {BOARD_PALETTE.name}
+
+        {/* Interactive Season & Weather Switcher Pill */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setClimateMenuOpen((v) => !v)}
+            title={`${seasonSpec.lore}（点击查看或切换季节气候）`}
+            className={`flex flex-col items-start rounded-xl border px-2.5 py-1.5 text-left shadow-lg backdrop-blur-md transition hover:brightness-115 ${seasonSpec.badgeBgClass} ${seasonSpec.badgeBorderClass} ${seasonSpec.badgeTextClass}`}
+          >
+            <div className="flex items-center gap-1.5 text-[11px] font-black">
+              <SeasonGlyph season={activeSeason} className="h-3.5 w-3.5 shrink-0" />
+              <span>{seasonSpec.badgeText}</span>
+              <span className="rounded bg-black/35 px-1 py-[0.5px] text-[9px] font-bold opacity-85">
+                {climateMode === 'auto' ? '随时间演进' : '已锁定'}
+              </span>
+            </div>
+            <div className="mt-1 flex w-full items-center gap-1.5">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/45">
+                <div
+                  className="h-full rounded-full transition-all duration-700"
+                  style={{
+                    width: `${climateMode === 'auto' ? Math.max(8, Math.round(progressInSeason * 100)) : 100}%`,
+                    backgroundColor: seasonSpec.accentHex,
+                  }}
+                />
+              </div>
+              {climateMode === 'auto' && (
+                <span className="font-mono text-[9px] opacity-80">
+                  →{SEASON_SPECS[nextSeasonId].name} {secsToNextSeason}s
+                </span>
+              )}
+            </div>
+          </button>
+
+          {climateMenuOpen && (
+            <div className="ornate-panel absolute left-0 top-full z-30 mt-1.5 w-60 rounded-xl p-2.5 text-xs shadow-2xl backdrop-blur-md">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-black text-[#efd8b0]">
+                <span>创界山四季气候</span>
+                <button
+                  type="button"
+                  onClick={() => selectClimateMode('auto')}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                    climateMode === 'auto'
+                      ? 'bg-sky-400/25 text-sky-200 ring-1 ring-sky-300/60'
+                      : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                  }`}
+                >
+                  自动流转
+                </button>
+              </div>
+              <p className="mb-2 text-[10px] leading-relaxed text-slate-300">{seasonSpec.lore}</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {SEASON_ORDER.map((sid) => {
+                  const sp = SEASON_SPECS[sid];
+                  const active = activeSeason === sid;
+                  return (
+                    <button
+                      key={sid}
+                      type="button"
+                      onClick={() => selectClimateMode(sid)}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+                        active
+                          ? `${sp.badgeBgClass} ${sp.badgeBorderClass} ${sp.badgeTextClass} ring-1 ring-white/40`
+                          : 'border-white/10 bg-black/35 text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <SeasonGlyph season={sid} className="h-3.5 w-3.5 shrink-0" />
+                      <span>{sp.name}·{sp.weatherLabel.slice(0, 2)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Top-Right 3D Orbit, Auto-Follow & Mode Controls */}
+      {/* Top-Right Forged-Iron Camera & Mode Controls */}
       <div className="absolute right-3 top-3 z-20 flex max-w-[70%] flex-wrap items-center justify-end gap-1.5">
         {renderMode === '3d' && canFocusMe && (
           <button
             type="button"
             onClick={handleFocusMe}
             title="平滑拉近并转向自己的棋子"
-            className="flex items-center gap-1 rounded-lg border border-cyan-300/55 bg-cyan-950/80 px-2 py-1 text-[11px] font-black text-cyan-100 backdrop-blur transition hover:border-cyan-200 hover:bg-cyan-900"
+            className="flex items-center gap-1 rounded-lg border border-sky-300/45 bg-[#122030]/88 px-2 py-1 text-[11px] font-black text-sky-100 shadow backdrop-blur transition hover:border-sky-200 hover:bg-[#193047]"
           >
-            <Crosshair className="h-3 w-3 text-cyan-300" />
+            <Crosshair className="h-3 w-3 text-sky-300" />
             <span>定位我</span>
           </button>
         )}
@@ -191,32 +349,40 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
               type="button"
               aria-pressed={autoFollow}
               onClick={toggleAutoFollow}
-              title={autoFollow ? '自动缓转跟拍已开启：轮换回合时自动转向当前行动者（拖拽可随时接管）' : '自动缓转跟拍已关闭：点击开启'}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold backdrop-blur transition ${
+              title={
                 autoFollow
-                  ? 'border-emerald-300/55 bg-emerald-950/80 text-emerald-100 hover:bg-emerald-900/90'
-                  : 'border-stone-400/35 bg-slate-950/75 text-stone-300 hover:border-stone-300 hover:text-white'
+                  ? '自动缓转跟拍已开启：轮换回合时自动转向当前行动者（拖拽可随时接管）'
+                  : '自动缓转跟拍已关闭：点击开启'
+              }
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold shadow backdrop-blur transition ${
+                autoFollow
+                  ? 'border-emerald-400/45 bg-[#112421]/88 text-emerald-100 hover:bg-[#18342f]'
+                  : 'border-slate-500/40 bg-[#141c27]/85 text-slate-300 hover:border-slate-300 hover:text-white'
               }`}
             >
-              <Compass className={`h-3 w-3 ${autoFollow ? 'text-emerald-300' : 'text-stone-400'}`} />
+              <Compass className={`h-3 w-3 ${autoFollow ? 'text-emerald-300' : 'text-slate-400'}`} />
               <span className="hidden sm:inline">{autoFollow ? '跟拍开' : '跟拍关'}</span>
             </button>
 
             <button
               type="button"
               onClick={togglePreset}
-              title={cameraPreset === 'hero' ? '切换至高空俯瞰，一屏全览 42 格' : '切回 26° 英雄全景仰望视角'}
-              className="flex items-center gap-1 rounded-lg border border-amber-300/40 bg-slate-950/80 px-2 py-1 text-[11px] font-bold text-amber-100 backdrop-blur transition hover:border-amber-200 hover:bg-slate-900"
+              title={
+                cameraPreset === 'hero'
+                  ? `切换至高空俯瞰，一屏全览 ${BOARD_TILE_COUNT} 格山脉`
+                  : '切回低仰角史诗攀登视角'
+              }
+              className="flex items-center gap-1 rounded-lg border border-[#b8925e]/45 bg-[#141c27]/88 px-2 py-1 text-[11px] font-bold text-[#ead2a8] shadow backdrop-blur transition hover:border-[#d8b47c] hover:bg-[#1e2938]"
             >
               {cameraPreset === 'hero' ? (
                 <>
-                  <Eye className="h-3 w-3 text-amber-300" />
+                  <Eye className="h-3 w-3 text-[#d8b47c]" />
                   <span>俯瞰</span>
                 </>
               ) : (
                 <>
-                  <Mountain className="h-3 w-3 text-amber-300" />
-                  <span>全景</span>
+                  <Mountain className="h-3 w-3 text-sky-200" />
+                  <span>攀登视角</span>
                 </>
               )}
             </button>
@@ -226,7 +392,7 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
               onClick={() => setRotateSignal((n) => n + 1)}
               title="顺时针平滑旋转 90° 查看侧面/背面格位"
               aria-label="旋转视角 90 度"
-              className="flex items-center gap-1 rounded-lg border border-amber-300/35 bg-slate-950/80 px-2 py-1 text-[11px] font-bold text-amber-100 backdrop-blur transition hover:border-amber-200 hover:bg-slate-900"
+              className="flex items-center gap-1 rounded-lg border border-[#b8925e]/35 bg-[#141c27]/85 px-2 py-1 text-[11px] font-bold text-slate-200 shadow backdrop-blur transition hover:border-[#d8b47c] hover:text-white"
             >
               <RotateCw className="h-3 w-3" />
               <span className="hidden md:inline">转90°</span>
@@ -235,9 +401,9 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
             <button
               type="button"
               onClick={handleReset}
-              title="复位正面全景视角"
+              title="复位正面攀登全景视角"
               aria-label="复位视角"
-              className="flex items-center gap-1 rounded-lg border border-amber-300/35 bg-slate-950/80 px-2 py-1 text-[11px] font-bold text-amber-100 backdrop-blur transition hover:border-amber-200 hover:bg-slate-900"
+              className="flex items-center gap-1 rounded-lg border border-[#b8925e]/35 bg-[#141c27]/85 px-2 py-1 text-[11px] font-bold text-slate-200 shadow backdrop-blur transition hover:border-[#d8b47c] hover:text-white"
             >
               <RotateCcw className="h-3 w-3" />
               <span className="hidden md:inline">复位</span>
@@ -247,12 +413,12 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         <button
           type="button"
           onClick={() => switchMode(renderMode === '3d' ? '2.5d' : '3d')}
-          title="切换 3D 浮空圣峰 / 2.5D 轻享省电视图"
-          className="flex items-center gap-1 rounded-lg border border-amber-300/50 bg-slate-950/85 px-2.5 py-1 text-[11px] font-black text-amber-200 backdrop-blur transition hover:border-amber-200 hover:bg-slate-900"
+          title="切换 3D 凛冬铁峰 / 2.5D 轻享展开视图"
+          className="flex items-center gap-1 rounded-lg border border-[#b8925e]/55 bg-[#141c27]/90 px-2.5 py-1 text-[11px] font-black text-[#efd8b0] shadow backdrop-blur transition hover:border-[#e6c896] hover:bg-[#1e2a39]"
         >
           {renderMode === '3d' ? (
             <>
-              <Box className="h-3.5 w-3.5 text-cyan-300" /> 3D
+              <Box className="h-3.5 w-3.5 text-sky-300" /> 3D
             </>
           ) : (
             <>
@@ -262,22 +428,76 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         </button>
       </div>
 
+      {/* Right-Edge Forged-Iron Vertical Altitude Gauge (海拔 1-60 格 · 五大海拔带实时进度) */}
+      <div
+        className={`iron-crest pointer-events-none absolute right-3 top-1/2 z-10 hidden -translate-y-1/2 flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 shadow-xl backdrop-blur-md transition-opacity duration-150 sm:flex ${
+          canPickPlayer || isDraggingCard ? 'opacity-25' : 'opacity-95'
+        }`}
+        aria-label={`海拔进度标尺 1 至 ${goalIdx + 1} 格`}
+      >
+        <div className="text-center leading-tight">
+          <div className="text-[10px] font-black tracking-wider text-sky-100">海拔</div>
+          <div className="font-mono text-[9px] font-bold text-[#d8b47c]">1-{goalIdx + 1}格</div>
+        </div>
+
+        <div className="relative h-44 w-2.5 overflow-visible rounded-full border border-[#b8925e]/50 bg-[#0b1018]/90 shadow-inner">
+          {/* 5 Altitude Biome Color Bands stacked bottom -> top */}
+          <div className="flex h-full w-full flex-col-reverse overflow-hidden rounded-full opacity-90">
+            {SPIRE_TIERS.map((tier) => (
+              <div
+                key={tier.index}
+                className="flex-1 border-t border-black/35 first:border-t-0"
+                style={{ backgroundColor: tier.gaugeHex }}
+                title={`${tier.name}（${tier.stepRange[0]}–${tier.stepRange[1]}格）`}
+              />
+            ))}
+          </div>
+
+          {/* Live climber position pins */}
+          {aliveClimbers.map((p) => {
+            const pct = Math.max(0, Math.min(100, (p.position / Math.max(1, goalIdx)) * 100));
+            const isMe = p.id === myPlayerId;
+            const isOp = p.id === operatingPlayerId;
+            return (
+              <span
+                key={p.id}
+                className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full border transition-all duration-300 ${
+                  isMe
+                    ? 'z-20 h-3 w-3 border-white shadow-[0_0_8px_rgba(125,211,252,0.95)]'
+                    : isOp
+                      ? 'z-10 h-2.5 w-2.5 border-amber-200 shadow-[0_0_8px_rgba(250,204,21,0.9)]'
+                      : 'h-2 w-2 border-black/75'
+                }`}
+                style={{
+                  bottom: `${pct}%`,
+                  backgroundColor: p.colorHex,
+                }}
+              />
+            );
+          })}
+        </div>
+
+        <div className="text-center font-mono text-[9px] font-black text-sky-200/90">
+          ▲{leaderPos + 1}
+        </div>
+      </div>
+
       {/* Tile Hover / Pin Info Card */}
       {info && (
-        <div className="ornate-panel pointer-events-none absolute left-3 top-14 z-[21] max-w-xs rounded-xl px-3 py-2 text-xs shadow-xl backdrop-blur">
-          <div className="flex flex-wrap items-center gap-1.5 font-black text-amber-200">
+        <div className="ornate-panel pointer-events-none absolute left-3 top-[68px] z-[21] max-w-xs rounded-xl px-3 py-2 text-xs shadow-xl backdrop-blur">
+          <div className="flex flex-wrap items-center gap-1.5 font-black text-[#efd8b0]">
             <span>第 {info.stepNumber} 格</span>
             <span>·</span>
             <span>{info.label}</span>
             {infoTier && (
-              <span className="rounded bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-100/90">
-                第 {infoTier.index + 1} 重 · {infoTier.name}
+              <span className="rounded border border-sky-200/20 bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-bold text-sky-100">
+                {infoTier.name}
               </span>
             )}
           </div>
-          <p className="mt-1 text-stone-200">{info.description}</p>
+          <p className="mt-1 text-slate-200">{info.description}</p>
           {view.tiles[info.index]?.hasMazeWall && (
-            <p className="mt-1 font-semibold text-orange-300">🧱 当前存在圣峰迷宫高墙！</p>
+            <p className="mt-1 font-semibold text-orange-300">🧱 当前存在峭壁迷宫高墙！</p>
           )}
           {view.tiles[info.index]?.hasDarkRift && (
             <p className="mt-1 font-semibold text-fuchsia-300">🕳️ 当前潜伏魔王暗黑裂隙！</p>
@@ -290,15 +510,15 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         </div>
       )}
 
-      {/* Recent D20 Roll Floating Plaque */}
+      {/* Recent D20 Roll Floating Plaque (offset left of right-edge altitude gauge so they never overlap) */}
       {view.lastDiceRoll && Date.now() - view.lastDiceRoll.timestamp < 9000 && (
-        <div className="ornate-panel pointer-events-none absolute right-3 top-12 z-20 rounded-xl border-cyan-400/55 px-3.5 py-2 text-right shadow-xl backdrop-blur">
-          <div className="text-[11px] text-cyan-200">
+        <div className="ornate-panel pointer-events-none absolute right-3 top-14 z-20 rounded-xl border-sky-400/55 px-3.5 py-2 text-right shadow-xl backdrop-blur sm:right-16">
+          <div className="text-[11px] text-sky-200">
             🎲 {view.lastDiceRoll.playerName} 掷出{view.lastDiceRoll.isCursedDice ? '异种骰' : ' 20 面骰'}
           </div>
           <div className="flex items-baseline justify-end gap-2">
-            <span className="text-2xl font-black text-cyan-200">{view.lastDiceRoll.rawRoll}</span>
-            <span className="text-xs font-semibold text-amber-300">
+            <span className="text-2xl font-black text-sky-200">{view.lastDiceRoll.rawRoll}</span>
+            <span className="text-xs font-semibold text-[#e8c688]">
               {view.lastDiceRoll.isCrit
                 ? '🔥 暴击连击 +6格'
                 : view.lastDiceRoll.isFumble
@@ -311,17 +531,17 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
 
       {/* Bottom Hint Bar (hidden while targeting tray / card drag overlay is open) */}
       <div
-        className={`pointer-events-none absolute bottom-2 left-3 z-10 flex flex-wrap gap-2 text-[11px] text-amber-100/85 transition-opacity duration-150 ${
+        className={`pointer-events-none absolute bottom-2 left-3 z-10 flex flex-wrap gap-2 text-[11px] text-slate-200/90 transition-opacity duration-150 ${
           canPickPlayer || isDraggingCard ? 'opacity-0' : 'opacity-100'
         }`}
       >
-        <span className="rounded-md border border-amber-200/20 bg-slate-950/60 px-2 py-0.5 backdrop-blur">
+        <span className="rounded-md border border-[#b8925e]/30 bg-[#0d141e]/75 px-2 py-0.5 backdrop-blur">
           {renderMode === '3d'
-            ? '左键拖拽 360° 旋转 · 滚轮缩放 · 点击格子查规则'
-            : '2.5D 七重展开视图 · 点击格子查看规则'}
+            ? '左键旋转 · 右键拖拽上下平移 · 滚轮聚焦缩放 · 点击格子查规则'
+            : '2.5D 史诗画卷 · 60 格五重海拔 · 点击格子查看规则'}
         </span>
-        <span className="rounded-md border border-amber-300/30 bg-slate-950/60 px-2 py-0.5 font-bold text-amber-200 backdrop-blur">
-          第 {(view.config.goalTileIndex ?? SUMMIT_TILE_INDEX) + 1} 格 · 登顶决赛
+        <span className="rounded-md border border-sky-300/35 bg-[#0d141e]/80 px-2 py-0.5 font-bold text-sky-100 backdrop-blur">
+          🏔️ 第 {goalIdx + 1} 格 · 凛冬雪巅决赛
         </span>
       </div>
     </div>

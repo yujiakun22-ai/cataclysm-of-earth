@@ -19,6 +19,7 @@ import { buildPawnStyleMap, computeTileSlots3D, shortPawnName } from './pawnStyl
 import { buildPawnModel3D, createLightBeamTexture } from './pawnModel3D';
 import { buildSokaizanSpire } from './spireSceneBuilder';
 import { createCardActionFx3D, type CardActionFx3DController } from './cardActionFx3D';
+import type { SeasonClimateSpec } from './climateSystem';
 
 export type CameraPreset = 'hero' | 'top';
 
@@ -34,6 +35,7 @@ export interface BoardPickerHandle {
 
 interface ThreeLegoBoardProps {
   view: ClientGameView;
+  seasonSpec: SeasonClimateSpec;
   operatingPlayerId?: string | null;
   canPickPlayer: boolean;
   isDraggingCard?: boolean;
@@ -80,21 +82,27 @@ interface PawnLabelEntry {
   pawnGroup: THREE.Group;
 }
 
-const DEFAULT_HERO_THETA = 0;
-const DEFAULT_HERO_PHI = 1.14; // ~25 deg elevated hero pitch
-const DEFAULT_HERO_TARGET_Y = 5.15;
-const DEFAULT_TOP_PHI = 0.24; // ~76 deg bird's-eye overview
-const DEFAULT_TOP_TARGET_Y = 2.8;
+const DEFAULT_HERO_THETA = -0.28;
+const DEFAULT_HERO_PHI = 1.24; // Heroic upward climbing pitch balancing vertical awe & large readable pawns
+const DEFAULT_HERO_TARGET_Y = 4.6; // Anchored low near active climbers at start so pawns stay large & never crop
+const DEFAULT_OVERVIEW_TARGET_Y = 8.4; // Full-mountain overview target when zoomed out / reset
+const DEFAULT_TOP_PHI = 0.24; // ~76 deg bird's-eye overview showing all 60 tiles cleanly
+const DEFAULT_TOP_TARGET_Y = 5.0;
 const PAWN_SURFACE_OFFSET = 0.125;
 
 function heroDistanceForAspect(aspect: number): number {
-  const base = 30.2;
-  return aspect < 1.18 ? base * Math.min(1.52, 1.22 / Math.max(0.55, aspect)) : base;
+  const base = 24.5;
+  return aspect < 1.18 ? base * Math.min(1.42, 1.2 / Math.max(0.55, aspect)) : base;
+}
+
+function overviewDistanceForAspect(aspect: number): number {
+  const base = 36.2;
+  return aspect < 1.18 ? base * Math.min(1.48, 1.22 / Math.max(0.55, aspect)) : base;
 }
 
 function topDistanceForAspect(aspect: number): number {
-  const base = 31.2;
-  return aspect < 1.08 ? base * Math.min(1.52, 1.12 / Math.max(0.55, aspect)) : base;
+  const base = 42.0;
+  return aspect < 1.08 ? base * Math.min(1.48, 1.12 / Math.max(0.55, aspect)) : base;
 }
 
 function shortestAngleDelta(from: number, to: number): number {
@@ -194,6 +202,7 @@ interface PickablePawnMeta {
 export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>(function ThreeLegoBoard(
   {
     view,
+    seasonSpec,
     operatingPlayerId = null,
     canPickPlayer,
     isDraggingCard = false,
@@ -215,6 +224,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ClientGameView>(view);
   viewRef.current = view;
+  const seasonSpecRef = useRef<SeasonClimateSpec>(seasonSpec);
+  seasonSpecRef.current = seasonSpec;
   const operatingPlayerIdRef = useRef<string | null>(operatingPlayerId);
   operatingPlayerIdRef.current = operatingPlayerId;
 
@@ -315,23 +326,25 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     if (tight) {
       return {
         theta: targetTheta,
-        phi: isSummit ? 0.88 : 1.02,
-        radius: isSummit ? 13.5 : 14.2,
+        phi: isSummit ? 1.08 : 1.22,
+        radius: isSummit ? 13.5 : 12.6,
         target: new THREE.Vector3(
-          pose.x * 0.48,
-          clamp(pose.y + 0.55, 2.0, SUMMIT_DAIS_Y + 0.4),
-          pose.z * 0.48,
+          pose.x * 0.65,
+          clamp(pose.y + 0.85, 1.4, SUMMIT_DAIS_Y + 0.8),
+          pose.z * 0.65,
         ),
       };
     }
+    // Dynamic altitude-tracking climb camera: keeps active/starting pawns prominent in lower foreground while looking UP the towering mountain!
     const targetY = isSummit
-      ? 6.1
-      : clamp(DEFAULT_HERO_TARGET_Y + (pose.y - 3.5) * 0.14, 4.8, 5.95);
+      ? 13.4
+      : clamp(pose.y + 3.4, 4.1, 13.4);
+    const targetXZScale = isSummit ? 0 : 0.3;
     return {
       theta: targetTheta,
-      phi: isSummit ? 1.02 : DEFAULT_HERO_PHI,
-      radius: isSummit ? Math.min(24.5, heroDistanceForAspect(aspect)) : heroDistanceForAspect(aspect) * 0.98,
-      target: new THREE.Vector3(0, targetY, 0),
+      phi: isSummit ? 1.16 : DEFAULT_HERO_PHI,
+      radius: isSummit ? Math.min(22.0, heroDistanceForAspect(aspect)) : heroDistanceForAspect(aspect),
+      target: new THREE.Vector3(pose.x * targetXZScale, targetY, pose.z * targetXZScale),
     };
   };
 
@@ -379,16 +392,16 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     });
   }, [rotateSignal]);
 
-  // Smooth reset to iconic front establishing vista
+  // Smooth reset to full-mountain establishing vista showing base-to-summit grandeur
   useEffect(() => {
     if (resetSignal <= 0) return;
     const cam = cameraRef.current;
     const aspect = cam ? cam.aspect : 1.55;
     flyToRef.current?.({
-      theta: DEFAULT_HERO_THETA,
+      theta: 0,
       phi: DEFAULT_HERO_PHI,
-      radius: heroDistanceForAspect(aspect),
-      target: new THREE.Vector3(0, DEFAULT_HERO_TARGET_Y, 0),
+      radius: overviewDistanceForAspect(aspect),
+      target: new THREE.Vector3(0, DEFAULT_OVERVIEW_TARGET_Y, 0),
       durationMs: 880,
       force: true,
     });
@@ -483,11 +496,11 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
 
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height);
-    renderer.setClearColor(0x161a36, 1);
+    renderer.setClearColor(0x0d1420, 1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = 1.08;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -506,23 +519,25 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     container.appendChild(labelRenderer.domElement);
 
     const scene = new THREE.Scene();
-    const dayFogColor = new THREE.Color(0x36365c);
-    const nightFogColor = new THREE.Color(0x0c1028);
-    const fog = new THREE.FogExp2(dayFogColor.getHex(), 0.0086);
+    const dayFogColor = new THREE.Color(0x28384a);
+    const nightFogColor = new THREE.Color(0x070d18);
+    const fog = new THREE.FogExp2(dayFogColor.getHex(), 0.0072);
     scene.fog = fog;
 
     const aspect = width / height;
-    const camera = new THREE.PerspectiveCamera(38, aspect, 0.2, 180);
+    const camera = new THREE.PerspectiveCamera(42, aspect, 0.2, 260);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.075;
-    controls.enablePan = false;
+    controls.enablePan = true;
+    controls.screenSpacePanning = true;
+    controls.panSpeed = 0.88;
     controls.minDistance = 8.5;
-    controls.maxDistance = 46.0;
+    controls.maxDistance = 48.0;
     controls.minPolarAngle = 0.16;
-    controls.maxPolarAngle = 1.3;
+    controls.maxPolarAngle = 1.54;
     controlsRef.current = controls;
 
     // Cancel any active camera glide immediately when the user grabs or zooms
@@ -582,27 +597,37 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     };
     flyToRef.current = flyTo;
 
-    // Initial establishing shot (with gentle cinematic sweep when motion is allowed)
-    const initDist = heroDistanceForAspect(aspect);
-    const startTheta = DEFAULT_HERO_THETA;
+    // Initial establishing shot framed on the active/starting climbers so pawns are large & immediately legible
+    const initView = viewRef.current;
+    const initFocusP =
+      initView.players.find((p) => p.id === initView.activePlayerId && p.isAlive) ??
+      initView.players.find((p) => p.id === initView.me?.playerId && p.isAlive);
+    const initGoal = initFocusP
+      ? computeFollowGoal(initFocusP.position, false)
+      : {
+          theta: DEFAULT_HERO_THETA,
+          phi: DEFAULT_HERO_PHI,
+          radius: heroDistanceForAspect(aspect),
+          target: new THREE.Vector3(0, DEFAULT_HERO_TARGET_Y, 0),
+        };
     if (prefersReducedMotion()) {
-      controls.target.set(0, DEFAULT_HERO_TARGET_Y, 0);
+      controls.target.copy(initGoal.target);
       camera.position
-        .setFromSphericalCoords(initDist, DEFAULT_HERO_PHI, startTheta)
+        .setFromSphericalCoords(initGoal.radius, initGoal.phi, initGoal.theta)
         .add(controls.target);
       controls.update();
     } else {
-      controls.target.set(0, 6.2, 0);
+      controls.target.set(0, DEFAULT_OVERVIEW_TARGET_Y, 0);
       camera.position
-        .setFromSphericalCoords(initDist * 1.18, 1.24, startTheta - 0.52)
+        .setFromSphericalCoords(overviewDistanceForAspect(aspect), 1.28, initGoal.theta - 0.34)
         .add(controls.target);
       controls.update();
       flyTo({
-        theta: startTheta,
-        phi: DEFAULT_HERO_PHI,
-        radius: initDist,
-        target: new THREE.Vector3(0, DEFAULT_HERO_TARGET_Y, 0),
-        durationMs: 1350,
+        theta: initGoal.theta,
+        phi: initGoal.phi,
+        radius: initGoal.radius,
+        target: initGoal.target,
+        durationMs: 1150,
         force: true,
       });
     }
@@ -632,45 +657,45 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       renderTarget = null;
     }
 
-    // 1. Dramatic Twilight / Astral Lighting
-    const hemiDaySky = new THREE.Color(0xdbe2ff);
-    const hemiNightSky = new THREE.Color(0x2c3d7a);
-    const hemiDayGround = new THREE.Color(0x4a334e);
-    const hemiNightGround = new THREE.Color(0x0d1024);
-    const hemiLight = new THREE.HemisphereLight(hemiDaySky.getHex(), hemiDayGround.getHex(), 0.78);
+    // 1. Cold Overcast Winter Alpine Lighting (Game of Thrones Chiaroscuro)
+    const hemiDaySky = new THREE.Color(0xc8dcf0);
+    const hemiNightSky = new THREE.Color(0x23385c);
+    const hemiDayGround = new THREE.Color(0x2a3642);
+    const hemiNightGround = new THREE.Color(0x090f1a);
+    const hemiLight = new THREE.HemisphereLight(hemiDaySky.getHex(), hemiDayGround.getHex(), 0.85);
     scene.add(hemiLight);
 
-    const sunDayCol = new THREE.Color(0xffe0ad);
-    const sunNightCol = new THREE.Color(0x6d8cd9);
-    const sunLight = new THREE.DirectionalLight(sunDayCol.getHex(), 2.15);
-    sunLight.position.set(-14, 18, 12);
+    const sunDayCol = new THREE.Color(0xeaf4ff);
+    const sunNightCol = new THREE.Color(0x6b92cc);
+    const sunLight = new THREE.DirectionalLight(sunDayCol.getHex(), 2.25);
+    sunLight.position.set(-18, 28, 16);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 4;
-    sunLight.shadow.camera.far = 52;
-    const shadowBound = 10.5;
+    sunLight.shadow.camera.far = 78;
+    const shadowBound = 16.5;
     sunLight.shadow.camera.left = -shadowBound;
     sunLight.shadow.camera.right = shadowBound;
-    sunLight.shadow.camera.top = shadowBound + 3;
+    sunLight.shadow.camera.top = shadowBound + 5;
     sunLight.shadow.camera.bottom = -shadowBound;
     sunLight.shadow.bias = -0.0004;
     sunLight.shadow.normalBias = 0.03;
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(0x9fb8ff, 0.95);
-    rimLight.position.set(15, 11, -14);
+    const rimLight = new THREE.DirectionalLight(0x88bae8, 1.05);
+    rimLight.position.set(18, 18, -16);
     scene.add(rimLight);
 
-    const upBounce = new THREE.DirectionalLight(0x5b6ea8, 0.48);
-    upBounce.position.set(4, -10, 8);
+    const upBounce = new THREE.DirectionalLight(0x4b637a, 0.52);
+    upBounce.position.set(4, -10, 10);
     scene.add(upBounce);
 
-    const summitLight = new THREE.PointLight(0xffd06e, 5.2, 20, 1.3);
-    summitLight.position.set(0, SUMMIT_DAIS_Y + 1.55, 0);
+    const summitLight = new THREE.PointLight(0x8ad8ff, 5.4, 24, 1.3);
+    summitLight.position.set(0, SUMMIT_DAIS_Y + 2.2, -0.6);
     scene.add(summitLight);
 
-    const focusSpot = new THREE.SpotLight(0xffe6a3, 0, 26, Math.PI / 6.2, 0.52, 1.2);
-    focusSpot.position.set(0, 14, 0);
+    const focusSpot = new THREE.SpotLight(0xd9f0ff, 0, 34, Math.PI / 6.2, 0.52, 1.2);
+    focusSpot.position.set(0, 22, 0);
     scene.add(focusSpot);
     scene.add(focusSpot.target);
 
@@ -911,8 +936,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             callbacksRef.current.canPickPlayer && player.id !== myPlayerId && player.isAlive;
 
           const styleDef = styleMap.get(player.id)!;
-          const baseScale = isSummit ? 1.08 : clamp(pose.scale * 1.02, 0.88, 1.02);
-          const pawnScale = slot.crowdScale * baseScale * (isMe ? 1.18 : isActive ? 1.08 : 1.0);
+          const baseScale = isSummit ? 1.52 : clamp(pose.scale * 1.48, 1.28, 1.5);
+          const pawnScale = slot.crowdScale * baseScale * (isMe ? 1.16 : isActive ? 1.08 : 1.0);
           const built = buildPawnModel3D(styleDef.id, player.colorHex, isMe);
           built.group.scale.setScalar(pawnScale);
           // Face radially outward so pawns always greet the orbiting viewer
@@ -1299,9 +1324,41 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       }
     };
 
+    // Smart wheel zoom: zooming IN gently pulls target toward the cursor/active-climber altitude so bottom pawns NEVER drop off-screen!
+    const handleWheel = (ev: WheelEvent) => {
+      if (isDraggingCardRef.current) return;
+      const curDist = camera.position.distanceTo(controls.target);
+      if (ev.deltaY < 0) {
+        updatePointer(ev as unknown as PointerEvent);
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(tileAndOccluderTargets, false);
+        let aimTarget: THREE.Vector3 | null = null;
+        if (hits.length > 0) {
+          const pt = hits[0].point;
+          aimTarget = new THREE.Vector3(pt.x * 0.52, clamp(pt.y + 0.65, 1.1, SUMMIT_DAIS_Y + 0.8), pt.z * 0.52);
+        } else {
+          const cv = viewRef.current;
+          const fp =
+            cv.players.find((p) => p.id === cv.me?.playerId && p.isAlive) ??
+            cv.players.find((p) => p.id === cv.activePlayerId && p.isAlive);
+          if (fp) {
+            const pose = tileWorldPose(fp.position);
+            aimTarget = new THREE.Vector3(pose.x * 0.5, clamp(pose.y + 0.9, 1.2, SUMMIT_DAIS_Y), pose.z * 0.5);
+          }
+        }
+        if (aimTarget) {
+          controls.target.lerp(aimTarget, 0.22);
+        }
+      } else if (ev.deltaY > 0 && curDist > 26) {
+        // Zooming all the way out smoothly recenters to the full-mountain establishing center
+        controls.target.lerp(new THREE.Vector3(0, DEFAULT_OVERVIEW_TARGET_Y, 0), 0.14);
+      }
+    };
+
     renderer.domElement.addEventListener('pointermove', handlePointerMove);
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('wheel', handleWheel, { passive: true });
 
     // 5. Responsive ResizeObserver
     const ro = new ResizeObserver(() => {
@@ -1328,6 +1385,13 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     let lastPerfMs = performance.now();
     let nightFactor = viewRef.current.timeOfDay === 'NIGHT' ? 1 : 0;
     const tmpVec = new THREE.Vector3();
+    const targetSeasonFog = new THREE.Color(dayFogColor.getHex());
+    const targetSeasonHemiSky = new THREE.Color(hemiDaySky.getHex());
+    const targetSeasonHemiGround = new THREE.Color(hemiDayGround.getHex());
+    const targetSeasonSun = new THREE.Color(sunDayCol.getHex());
+    const targetSeasonRim = new THREE.Color(0x88bae8);
+    let curSeasonFogDensity = 0.0072;
+    let curSeasonSunInt = 2.25;
 
     const animate = (perfMs: number) => {
       rafId = requestAnimationFrame(animate);
@@ -1353,21 +1417,45 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         if (u >= 1) camTweenRef.current = null;
       } else {
         controls.update();
+        // Keep manual right-drag panning safely inside the mountain climbing envelope
+        controls.target.y = clamp(controls.target.y, 0.7, SUMMIT_DAIS_Y + 1.8);
+        const targetHoriz = Math.hypot(controls.target.x, controls.target.z);
+        if (targetHoriz > 8.5) {
+          const s = 8.5 / targetHoriz;
+          controls.target.x *= s;
+          controls.target.z *= s;
+        }
       }
 
-      // Smooth Day / Night lighting & atmosphere interpolation
+      // Smooth Season + Day / Night lighting & atmosphere interpolation
+      const activeSeason = seasonSpecRef.current;
+      const seasonLerp = Math.min(1, dt * 1.8);
+      targetSeasonFog.set(activeSeason.fogHex);
+      targetSeasonHemiSky.set(activeSeason.hemiSkyHex);
+      targetSeasonHemiGround.set(activeSeason.hemiGroundHex);
+      targetSeasonSun.set(activeSeason.sunHex);
+      targetSeasonRim.set(activeSeason.rimHex);
+
+      dayFogColor.lerp(targetSeasonFog, seasonLerp);
+      hemiDaySky.lerp(targetSeasonHemiSky, seasonLerp);
+      hemiDayGround.lerp(targetSeasonHemiGround, seasonLerp);
+      sunDayCol.lerp(targetSeasonSun, seasonLerp);
+      rimLight.color.lerp(targetSeasonRim, seasonLerp);
+      curSeasonFogDensity += (activeSeason.fogDensity - curSeasonFogDensity) * seasonLerp;
+      curSeasonSunInt += (activeSeason.sunIntensity - curSeasonSunInt) * seasonLerp;
+
       const targetNight = curView.timeOfDay === 'NIGHT' ? 1 : 0;
       nightFactor += (targetNight - nightFactor) * Math.min(1, dt * 3.2);
       fog.color.lerpColors(dayFogColor, nightFogColor, nightFactor);
-      fog.density = 0.0086 + nightFactor * 0.0042;
+      fog.density = curSeasonFogDensity + nightFactor * 0.0042;
       hemiLight.color.lerpColors(hemiDaySky, hemiNightSky, nightFactor);
       hemiLight.groundColor.lerpColors(hemiDayGround, hemiNightGround, nightFactor);
-      hemiLight.intensity = 0.78 - nightFactor * 0.44;
+      hemiLight.intensity = 0.85 - nightFactor * 0.48;
       sunLight.color.lerpColors(sunDayCol, sunNightCol, nightFactor);
-      sunLight.intensity = 2.15 - nightFactor * 1.55;
-      rimLight.intensity = 0.95 - nightFactor * 0.2;
-      upBounce.intensity = 0.48 - nightFactor * 0.16;
-      summitLight.intensity = 5.2 + nightFactor * 2.2 + Math.sin(t * 2.8) * 0.55;
+      sunLight.intensity = curSeasonSunInt - nightFactor * (curSeasonSunInt * 0.72);
+      rimLight.intensity = 1.05 - nightFactor * 0.25;
+      upBounce.intensity = 0.52 - nightFactor * 0.18;
+      summitLight.intensity = 5.4 + nightFactor * 2.4 + Math.sin(t * 2.8) * 0.55;
 
       const isNight = curView.timeOfDay === 'NIGHT';
       focusSpot.intensity += ((isNight ? 6.5 : 0) - focusSpot.intensity) * Math.min(1, dt * 4);
@@ -1392,11 +1480,11 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       const camOffY = camera.position.y - controls.target.y;
       const camPhi = Math.atan2(camRad, camOffY);
 
-      // Update spire clouds, waterfalls, rainbow halo, god-rays, lanterns, siren & D20
+      // Update spire weather, clouds, waterfalls, spindrift, snow/rain/leaves, lanterns, siren & D20
       const isAlarm = curView.alarmFlashUntilMs > nowMs;
       const isSpinningDice = nowMs < diceStateRef.current.spinUntil;
       const spinRemain = isSpinningDice ? (diceStateRef.current.spinUntil - nowMs) / 850 : 0;
-      spire.updateAmbient(t, dt, nightFactor, camPhi, isAlarm, isSpinningDice, spinRemain);
+      spire.updateAmbient(t, dt, nightFactor, camPhi, isAlarm, isSpinningDice, spinRemain, activeSeason);
 
       // Step-by-step spiral pawn hops
       for (const [pid, pawnGroup] of pawnMeshesRef.current.entries()) {
@@ -1497,6 +1585,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       renderer.domElement.removeEventListener('pointermove', handlePointerMove);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerup', handlePointerUp);
+      renderer.domElement.removeEventListener('wheel', handleWheel);
       controls.dispose();
       fxController.dispose();
       disposeObject3D(scene, trackedTexSet);
@@ -1558,9 +1647,9 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
 
     if (beam.targetScope === 'all') {
       flyTo({
-        phi: 0.56,
-        radius: heroDistanceForAspect(aspect) * 1.12,
-        target: new THREE.Vector3(0, 4.4, 0),
+        phi: 0.58,
+        radius: heroDistanceForAspect(aspect) * 1.15,
+        target: new THREE.Vector3(0, 7.6, 0),
         durationMs: 650,
         force: false,
       });
@@ -1578,9 +1667,9 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     const dTheta = shortestAngleDelta(p1.angle, p2.angle);
     const midAngle = p1.angle + dTheta * 0.5;
     const wideSpan = Math.abs(dTheta);
-    const targetPhi = clamp(0.84 - wideSpan * 0.16, 0.44, 0.96);
-    const targetRadius = heroDistanceForAspect(aspect) * (wideSpan > 1.3 ? 1.14 : 1.05);
-    const targetY = clamp((p1.y + p2.y) * 0.5 + 0.6, 3.6, 6.2);
+    const targetPhi = clamp(1.06 - wideSpan * 0.18, 0.5, 1.24);
+    const targetRadius = heroDistanceForAspect(aspect) * (wideSpan > 1.3 ? 1.16 : 1.06);
+    const targetY = clamp((p1.y + p2.y) * 0.5 + 0.9, 5.5, 11.4);
     flyTo({
       theta: midAngle,
       phi: targetPhi,

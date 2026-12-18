@@ -13,6 +13,8 @@ export interface BoardPalette {
 export interface SpireTierSpec {
   index: number;
   name: string;
+  subtitle: string;
+  stepRange: [number, number];
   yBottom: number;
   yTop: number;
   rockHex: string;
@@ -20,8 +22,12 @@ export interface SpireTierSpec {
   rockDarkHex: string;
   trimHex: string;
   capHex: string;
+  gaugeHex: string;
   hasMoss: boolean;
-  hasColonnade: boolean;
+  hasCastle: boolean;
+  hasMagma: boolean;
+  hasFrost: boolean;
+  hasSnow: boolean;
   hasLanterns: boolean;
 }
 
@@ -37,36 +43,33 @@ export interface TileWorldPose {
   tierIndex: number;
 }
 
-export const BOARD_TILE_COUNT = 42;
-export const ASTROLABE_INNER_RADIUS = 6.25;
-export const ASTROLABE_OUTER_RADIUS = 7.95;
-export const ASTROLABE_Y = -0.32;
-export const SUMMIT_DAIS_Y = 8.52;
-export const SUMMIT_DAIS_RADIUS = 1.52;
-export const SPIRE_PEAK_Y = 12.65;
+export const BOARD_TILE_COUNT = 60;
+export const SUMMIT_DAIS_Y = 14.35;
+export const SUMMIT_DAIS_RADIUS = 1.9;
+export const SPIRE_PEAK_Y = 18.7;
 
 /**
- * Single flagship style: Sōkaizan Seven-Tier Celestial Spire (七重通天创界山).
- * Refined stone-and-brass tile bezels paired with jewel-toned enamel insets.
+ * Scheme A Flagship Style: Winter Iron Peak (凛冬铁峰 — 暗黑写实影视史诗风).
+ * Forged dark iron & weathered bronze bezels paired with moody jewel-toned medieval stone tablets.
  */
 export const BOARD_PALETTE: BoardPalette = {
-  name: '七重通天圣峰',
+  name: '凛冬铁峰',
   subtitle: '创 界 山',
-  accent: '#f4c973',
-  rim: '#b98947',
-  base: '#3c5f63',
-  shadow: '#171c34',
+  accent: '#d8b47c',
+  rim: '#8d6e43',
+  base: '#2b3642',
+  shadow: '#0a0f17',
   faces: {
-    start: '#5cc4e6',
-    gold: '#f0b63a',
-    draw: '#2fb59a',
-    rent: '#4b82d6',
-    event: '#9164d4',
-    maze_slot: '#e07a38',
-    altar: '#d44c63',
-    shop: '#3ec28c',
-    hazard: '#df4e3e',
-    summit: '#fff0a6',
+    start: '#3d7a8f',
+    gold: '#c89634',
+    draw: '#2d8272',
+    rent: '#3f699e',
+    event: '#70549c',
+    maze_slot: '#b8642e',
+    altar: '#a83c48',
+    shop: '#358865',
+    hazard: '#bf4428',
+    summit: '#d9ecff',
   },
 };
 
@@ -74,155 +77,152 @@ export const TILE_ICONS: Record<TileType, string> = {
   start: '🚩',
   gold: '💰',
   draw: '🃏',
-  rent: '🏠',
+  rent: '🏰',
   event: '✨',
   maze_slot: '🧱',
   altar: '⛩️',
   shop: '🛡️',
   hazard: '🌋',
-  summit: '🏆',
+  summit: '👑',
 };
 
 /**
- * 7 stacked biome-graded cliff tiers rising from mossy twilight teal -> warm terracotta -> ivory-gold marble.
+ * 5 towering altitude biome strata (12 tiles each = 60 tiles total):
+ * Pine Valley -> Cliff Fortress -> Obsidian Magma -> Frost Glacier -> Winter Snow Summit
  */
 export const SPIRE_TIERS: readonly SpireTierSpec[] = [
   {
     index: 0,
-    name: '沧溟苔阶',
-    yBottom: 0.35,
-    yTop: 1.95,
-    rockHex: '#284f57',
-    rockLightHex: '#3a6c73',
-    rockDarkHex: '#19353c',
-    trimHex: '#9d7c4a',
-    capHex: '#3d7a58',
+    name: '黑松苔谷',
+    subtitle: '海拔 I · 山麓古道',
+    stepRange: [1, 12],
+    yBottom: -0.35,
+    yTop: 3.65,
+    rockHex: '#2c3937',
+    rockLightHex: '#435750',
+    rockDarkHex: '#182120',
+    trimHex: '#7d6847',
+    capHex: '#355442',
+    gaugeHex: '#3b6e56',
     hasMoss: true,
-    hasColonnade: false,
-    hasLanterns: false,
+    hasCastle: false,
+    hasMagma: false,
+    hasFrost: false,
+    hasSnow: false,
+    hasLanterns: true,
   },
   {
     index: 1,
-    name: '翠瀑幽崖',
-    yBottom: 1.95,
-    yTop: 3.22,
-    rockHex: '#366160',
-    rockLightHex: '#4c7d76',
-    rockDarkHex: '#213f40',
-    trimHex: '#ab854d',
-    capHex: '#4b8a61',
-    hasMoss: true,
-    hasColonnade: false,
+    name: '峭壁古堡',
+    subtitle: '海拔 II · 铁链箭楼',
+    stepRange: [13, 24],
+    yBottom: 3.65,
+    yTop: 6.45,
+    rockHex: '#3e4854',
+    rockLightHex: '#5c6978',
+    rockDarkHex: '#222831',
+    trimHex: '#a38050',
+    capHex: '#566270',
+    gaugeHex: '#6c7b8c',
+    hasMoss: false,
+    hasCastle: true,
+    hasMagma: false,
+    hasFrost: false,
+    hasSnow: false,
     hasLanterns: true,
   },
   {
     index: 2,
-    name: '琥珀断壁',
-    yBottom: 3.22,
-    yTop: 4.46,
-    rockHex: '#7d4f3d',
-    rockLightHex: '#a36a4e',
-    rockDarkHex: '#503025',
-    trimHex: '#c29252',
-    capHex: '#8d7252',
+    name: '黑曜熔隙',
+    subtitle: '海拔 III · 火山裂壁',
+    stepRange: [25, 36],
+    yBottom: 6.45,
+    yTop: 9.25,
+    rockHex: '#28252b',
+    rockLightHex: '#453b3a',
+    rockDarkHex: '#151318',
+    trimHex: '#b85c2a',
+    capHex: '#3d3130',
+    gaugeHex: '#d95b26',
     hasMoss: false,
-    hasColonnade: false,
+    hasCastle: false,
+    hasMagma: true,
+    hasFrost: false,
+    hasSnow: false,
     hasLanterns: true,
   },
   {
     index: 3,
-    name: '赤陶古垣',
-    yBottom: 4.46,
-    yTop: 5.68,
-    rockHex: '#9f573d',
-    rockLightHex: '#c6784f',
-    rockDarkHex: '#663424',
-    trimHex: '#d1a058',
-    capHex: '#b7895c',
+    name: '寒霜冰脊',
+    subtitle: '海拔 IV · 破云冰瀑',
+    stepRange: [37, 48],
+    yBottom: 9.25,
+    yTop: 12.1,
+    rockHex: '#5d748a',
+    rockLightHex: '#8fa9c2',
+    rockDarkHex: '#314356',
+    trimHex: '#8eb8d9',
+    capHex: '#bed8ec',
+    gaugeHex: '#6cb7de',
     hasMoss: false,
-    hasColonnade: false,
+    hasCastle: false,
+    hasMagma: false,
+    hasFrost: true,
+    hasSnow: false,
     hasLanterns: true,
   },
   {
     index: 4,
-    name: '鎏金云阙',
-    yBottom: 5.68,
-    yTop: 6.9,
-    rockHex: '#c4986a',
-    rockLightHex: '#dec096',
-    rockDarkHex: '#87633f',
-    trimHex: '#e0b363',
-    capHex: '#e6d2b1',
-    hasMoss: false,
-    hasColonnade: true,
-    hasLanterns: true,
-  },
-  {
-    index: 5,
-    name: '象牙天梯',
-    yBottom: 6.9,
-    yTop: 8.22,
-    rockHex: '#dfd2bc',
-    rockLightHex: '#f5ede0',
-    rockDarkHex: '#a8977c',
-    trimHex: '#ecc36f',
-    capHex: '#faf4e8',
-    hasMoss: false,
-    hasColonnade: true,
-    hasLanterns: true,
-  },
-  {
-    index: 6,
-    name: '虹冠金殿',
-    yBottom: 8.22,
+    name: '凛冬雪巅',
+    subtitle: '海拔 V · 暴雪圣冠',
+    stepRange: [49, 60],
+    yBottom: 12.1,
     yTop: SUMMIT_DAIS_Y,
-    rockHex: '#efe5d2',
-    rockLightHex: '#fffaf0',
-    rockDarkHex: '#bfb094',
-    trimHex: '#f4cf7a',
-    capHex: '#fff6d6',
+    rockHex: '#b8cce0',
+    rockLightHex: '#eff6fc',
+    rockDarkHex: '#647c94',
+    trimHex: '#c6ddf2',
+    capHex: '#f5faff',
+    gaugeHex: '#e6f3ff',
     hasMoss: false,
-    hasColonnade: true,
+    hasCastle: false,
+    hasMagma: false,
+    hasFrost: true,
+    hasSnow: true,
     hasLanterns: true,
   },
 ];
 
-/** Sample the continuous 3D spiral envelope for normalized progress t in [0, 1]. */
+/** Sample the towering 3D mountain climbing spiral for normalized progress t in [0, 1] (Tiles 1..59). */
 export function spiralEnvelope(t: number): { radius: number; y: number; scale: number } {
   const c = Math.max(0, Math.min(1, t));
   return {
-    radius: 4.68 - 2.86 * Math.pow(c, 0.9),
-    y: 0.96 + 7.12 * Math.pow(c, 0.96),
-    scale: 1.0 - 0.14 * c,
+    radius: 7.45 - 5.38 * Math.pow(c, 0.84),
+    y: 0.85 + 12.95 * Math.pow(c, 0.96),
+    scale: 1.04 - 0.18 * c,
   };
 }
 
 /**
- * Returns the inner cliff drum radius at a given world height y so the solid spire
- * hugs cleanly behind the inner edge of the spiral stepping tiles without overlapping them.
+ * Returns the inner sculpted mountain cliff radius at a given world height y so the solid alpine
+ * massif hugs cleanly BEHIND the inner edge of all 60 spiral stepping tiles with guaranteed zero occlusion.
  */
 export function spireCoreRadius(y: number): number {
   if (y <= 0.35) {
-    const downT = Math.max(0, Math.min(1, (0.35 - y) / 4.4));
-    return 4.22 * (1 - Math.pow(downT, 0.78));
+    const downT = Math.max(0, Math.min(1, (0.35 - y) / 1.8));
+    return 6.85 + downT * 2.4;
   }
-  const u = Math.max(0, Math.min(1, (y - 0.96) / 7.12));
+  const u = Math.max(0, Math.min(1, (y - 0.85) / 12.95));
   const t = Math.pow(u, 1 / 0.96);
   const { radius, scale } = spiralEnvelope(t);
-  return Math.max(1.26, radius - 0.49 * scale);
-}
-
-function tierIndexForY(y: number): number {
-  for (let i = 0; i < SPIRE_TIERS.length; i++) {
-    if (y <= SPIRE_TIERS[i].yTop || i === SPIRE_TIERS.length - 1) return i;
-  }
-  return SPIRE_TIERS.length - 1;
+  // Tile half-depth is 0.45 * scale; keep cliff face at least 0.72 * scale inward so rock NEVER pokes through tiles
+  return Math.max(1.26, radius - 0.74 * scale);
 }
 
 const TILE_POSES: TileWorldPose[] = (() => {
   const poses: TileWorldPose[] = [];
-  // Start slightly front-left of +Z so tiles climb visually left -> right upward from the hero camera.
-  let angle = -0.38;
+  // Start front-left of +Z so the climbing path sweeps left -> right upward across the epic front cliff face
+  let angle = -0.52;
   for (let i = 0; i < BOARD_TILE_COUNT - 1; i++) {
     const t = i / (BOARD_TILE_COUNT - 2);
     const { radius, y, scale } = spiralEnvelope(t);
@@ -234,12 +234,12 @@ const TILE_POSES: TileWorldPose[] = (() => {
       radius,
       angle,
       scale,
-      tierIndex: tierIndexForY(y),
+      tierIndex: Math.min(SPIRE_TIERS.length - 1, Math.floor(i / 12)),
     });
-    const arcStep = 1.14 - 0.15 * t;
+    const arcStep = 1.2 - 0.18 * t;
     angle += arcStep / radius;
   }
-  // Tile 41 (step 42): Summit Crown Sanctuary Dais centered at the peak.
+  // Tile 59 (step 60): Summit Iron-Ice Crown Sanctuary Dais centered at the peak.
   poses.push({
     index: BOARD_TILE_COUNT - 1,
     x: 0,
@@ -247,8 +247,8 @@ const TILE_POSES: TileWorldPose[] = (() => {
     z: 0,
     radius: 0,
     angle: 0,
-    scale: 1.24,
-    tierIndex: 6,
+    scale: 1.26,
+    tierIndex: 4,
   });
   return poses;
 })();
@@ -259,62 +259,61 @@ export function tileWorldPose(index: number): TileWorldPose {
 }
 
 /**
- * Tile indices where a miniature sanctuary archway spans the spiral path (tier transitions + start + final gate).
+ * Tile indices where a biome-matched medieval stone/iron/frost archway spans the climbing path
+ * (Trailhead + every 12-tile biome transition + final summit gate).
  */
-export const ARCHWAY_TILE_INDICES: readonly number[] = [0, 7, 14, 21, 27, 33, 39];
+export const ARCHWAY_TILE_INDICES: readonly number[] = [0, 12, 24, 36, 48, 57];
 
 /**
- * 2.5D Lite SVG viewport dimensions and shared front-facing 7-tier climbing switchback layout.
- * All 42 tiles remain simultaneously unobstructed in 2D without needing to orbit.
+ * 2.5D Painted Epic Board (16:9 full-bleed Winter Iron Peak canvas matching Scheme A design).
+ * All 60 tiles are mapped along the actual painted bridges, cliff terraces, volcanic basalt plateau,
+ * frozen glacier ledges, and snowy S-curve summit path with natural perspective depth scaling.
  */
-export const sceneWidth = 940;
-export const sceneHeight = 580;
+export const sceneWidth = 1600;
+export const sceneHeight = 900;
 
-export const LITE_D20_POS = { x: 184, y: 404 } as const;
-
-interface SwitchbackRow {
-  count: number;
-  dir: 1 | -1;
-  halfSpan: number;
-  yStart: number;
-  yEnd: number;
-  tierIndex: number;
-}
-
-const SWITCHBACK_ROWS: readonly SwitchbackRow[] = [
-  { count: 8, dir: 1, halfSpan: 224, yStart: 500, yEnd: 486, tierIndex: 0 },
-  { count: 8, dir: -1, halfSpan: 210, yStart: 444, yEnd: 430, tierIndex: 1 },
-  { count: 7, dir: 1, halfSpan: 176, yStart: 386, yEnd: 373, tierIndex: 2 },
-  { count: 6, dir: -1, halfSpan: 146, yStart: 330, yEnd: 318, tierIndex: 3 },
-  { count: 5, dir: 1, halfSpan: 116, yStart: 274, yEnd: 264, tierIndex: 4 },
-  { count: 4, dir: -1, halfSpan: 86, yStart: 220, yEnd: 212, tierIndex: 5 },
-  { count: 3, dir: 1, halfSpan: 58, yStart: 172, yEnd: 168, tierIndex: 5 },
-];
+export const LITE_D20_POS = { x: 291, y: 745 } as const;
+export const LITE_SIREN_POS = { x: 1320, y: 740 } as const;
 
 export interface TilePoint25D {
   x: number;
   y: number;
   tierIndex: number;
+  scale: number;
 }
 
-const TILE_POINTS_25D: TilePoint25D[] = (() => {
-  const pts: TilePoint25D[] = [];
-  for (const row of SWITCHBACK_ROWS) {
-    for (let k = 0; k < row.count; k++) {
-      const u = row.count === 1 ? 0.5 : k / (row.count - 1);
-      const signed = (u * 2 - 1) * row.dir;
-      const archLift = Math.sin(u * Math.PI) * 5;
-      pts.push({
-        x: Math.round((470 + signed * row.halfSpan) * 10) / 10,
-        y: Math.round((row.yStart + (row.yEnd - row.yStart) * u - archLift) * 10) / 10,
-        tierIndex: row.tierIndex,
-      });
-    }
-  }
-  // Tile 41 (step 42): Summit dais centered beneath the golden temple dome.
-  pts.push({ x: 470, y: 128, tierIndex: 6 });
-  return pts;
-})();
+const RAW_POINTS_25D: ReadonlyArray<readonly [number, number]> = [
+  // Zone 0 · 黑松苔谷 (Steps 1..12): stone bridge -> campfire pine valley -> right watchtower wooden bridge
+  [610, 738], [686, 732], [762, 725], [838, 718], [914, 710], [988, 698],
+  [1058, 680], [1102, 646], [1034, 628], [958, 624], [882, 622], [806, 618],
+
+  // Zone 1 · 峭壁古堡 (Steps 13..24): middle terrace -> stone viaduct -> left castle tower -> suspension bridge
+  [730, 612], [656, 602], [584, 586], [524, 560], [538, 526], [602, 512],
+  [668, 512], [736, 516], [804, 518], [872, 514], [938, 506], [1002, 492],
+
+  // Zone 2 · 黑曜熔隙 (Steps 25..36): fractured volcanic basalt plateau & glowing magma fissures -> iron gate
+  [1048, 464], [990, 448], [924, 446], [858, 446], [792, 444], [726, 440],
+  [664, 428], [718, 408], [784, 404], [850, 402], [916, 398], [982, 392],
+
+  // Zone 3 · 寒霜冰脊 (Steps 37..48): above cloud sea -> frozen waterfalls & frost glacier ledges
+  [934, 368], [868, 364], [802, 360], [736, 356], [670, 350], [614, 336],
+  [668, 318], [730, 314], [792, 310], [854, 306], [914, 298], [962, 282],
+
+  // Zone 4 · 凛冬雪巅 (Steps 49..60): snowy alpine S-curve switchback -> Ice-Crown Summit Altar (Step 60!)
+  [924, 272], [868, 268], [812, 264], [756, 260], [700, 250], [734, 230],
+  [790, 224], [846, 218], [892, 202], [842, 186], [770, 184], [802, 152],
+];
+
+const TILE_POINTS_25D: TilePoint25D[] = RAW_POINTS_25D.map(([x, y], idx) => {
+  const isSummit = idx === RAW_POINTS_25D.length - 1;
+  const t = idx / Math.max(1, RAW_POINTS_25D.length - 2);
+  return {
+    x,
+    y,
+    tierIndex: Math.min(SPIRE_TIERS.length - 1, Math.floor(idx / 12)),
+    scale: isSummit ? 1.14 : Math.round((1.08 - 0.3 * t) * 100) / 100,
+  };
+});
 
 export function tilePoint(index: number): TilePoint25D {
   const clamped = Math.max(0, Math.min(TILE_POINTS_25D.length - 1, index));
