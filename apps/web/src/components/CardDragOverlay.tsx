@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { Crosshair, Crown, Sparkles, X } from 'lucide-react';
 import {
   DARE_CONTRACTS,
@@ -13,6 +13,7 @@ import { buildPawnStyleMap } from '../canvas/pawnStyles';
 import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import { CardFaceArt, getCardShellClass } from './HandCard';
 import { getCardAccentHex, getCardIcon, getSelfDropInfo, getTargetPreviewHint } from './cardActionMeta';
+import { getStepDeltaVsSelf, HealthHearts, rankPlayersByProgress } from './playerIndicators';
 
 export interface ActiveCardDrag {
   card: CardInstance;
@@ -36,6 +37,7 @@ interface CardTargetTrayProps {
   isDragging: boolean;
   isOverSelfZone: boolean;
   hoveredTargetId: string | null;
+  mobileAnchorTop?: number | null;
   onHoverTarget: (playerId: string | null) => void;
   onPickPlayer: (player: PlayerPublicView) => void;
   onCancel: () => void;
@@ -60,29 +62,52 @@ export function CardTargetTray({
   isDragging,
   isOverSelfZone,
   hoveredTargetId,
+  mobileAnchorTop = null,
   onHoverTarget,
   onPickPlayer,
   onCancel,
 }: CardTargetTrayProps) {
   const meId = view.me?.playerId ?? null;
+  const ranked = useMemo(() => rankPlayersByProgress(view.players), [view.players]);
+  const myEntry = meId ? ranked.byId.get(meId) ?? null : null;
+  const selfPos = myEntry?.player.position ?? null;
+  const goalSteps = Math.max(1, (view.config.goalTileIndex ?? 59) + 1);
   const aliveOpponents = useMemo(
     () =>
-      view.players
-        .filter((p) => p.isAlive && p.id !== meId)
-        .sort((a, b) => b.position - a.position),
-    [view.players, meId],
+      ranked.rankedList
+        .filter((entry) => entry.player.isAlive && entry.player.id !== meId),
+    [ranked.rankedList, meId],
   );
   const styleMap = useMemo(() => buildPawnStyleMap(view.players), [view.players]);
-  const leaderPos = aliveOpponents[0]?.position ?? -1;
+  const mobileTrayStyle = useMemo<CSSProperties>(() => {
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    if (typeof mobileAnchorTop === 'number' && mobileAnchorTop >= 210 && mobileAnchorTop <= vh + 40) {
+      const bottomPx = Math.max(12, Math.round(vh - mobileAnchorTop + 10));
+      const maxHeightPx = Math.max(196, Math.round(mobileAnchorTop - 20));
+      return {
+        '--mobile-tray-top': 'auto',
+        '--mobile-tray-bottom': `${bottomPx}px`,
+        '--mobile-tray-max-h': `${maxHeightPx}px`,
+      } as CSSProperties;
+    }
+    return {
+      '--mobile-tray-top': '10px',
+      '--mobile-tray-bottom': 'auto',
+      '--mobile-tray-max-h': '56dvh',
+    } as CSSProperties;
+  }, [mobileAnchorTop]);
 
   // Non-targeted card dragged upward -> show unmistakable self/global drop zone
   if (activeCard && !activeCard.requiresTarget && isDragging) {
     const info = getSelfDropInfo(activeCard, view);
     return (
-      <div className="pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center">
+      <div
+        className="mobile-target-tray-shell pointer-events-none absolute inset-x-4 bottom-4 z-30 flex justify-center"
+        style={mobileTrayStyle}
+      >
         <div
           data-drop-zone="self"
-          className={`target-tray-pop pointer-events-auto flex w-full max-w-lg flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-5 py-4 text-center backdrop-blur-md transition-all duration-150 ${
+          className={`target-tray-pop pointer-events-auto flex w-full max-w-lg flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-4 py-3.5 text-center backdrop-blur-md transition-all duration-150 sm:px-5 sm:py-4 ${
             isOverSelfZone ? 'scale-[1.03]' : 'opacity-95'
           }`}
           style={{
@@ -152,27 +177,31 @@ export function CardTargetTray({
 
   if (!pickSource) return null;
 
-  const hoveredPlayer = hoveredTargetId
-    ? aliveOpponents.find((p) => p.id === hoveredTargetId) ?? null
+  const hoveredEntry = hoveredTargetId
+    ? aliveOpponents.find((entry) => entry.player.id === hoveredTargetId) ?? null
     : null;
+  const hoveredPlayer = hoveredEntry?.player ?? null;
 
   return (
-    <div className="pointer-events-none absolute inset-x-2.5 bottom-3 z-30 flex justify-center sm:inset-x-4">
+    <div
+      className="mobile-target-tray-shell pointer-events-none absolute inset-x-2.5 bottom-3 z-30 flex justify-center sm:inset-x-4"
+      style={mobileTrayStyle}
+    >
       <div
         role="region"
         aria-label={`选择${pickSource.label}的使用对象`}
-        className="target-tray-pop pointer-events-auto w-full max-w-[880px] rounded-2xl border-2 px-3 py-2.5 shadow-2xl backdrop-blur-md sm:px-4 sm:py-3"
+        className="mobile-target-tray-panel target-tray-pop pointer-events-auto w-full max-w-[960px] rounded-2xl border-2 px-2.5 py-2.5 shadow-2xl backdrop-blur-md sm:px-4 sm:py-3"
         style={{
           borderColor: hoveredPlayer ? '#fde047' : `${pickSource.accentHex}cc`,
           background:
-            'linear-gradient(165deg, rgba(36, 22, 24, 0.94) 0%, rgba(15, 16, 30, 0.96) 100%)',
+            'linear-gradient(165deg, rgba(19, 28, 40, 0.96) 0%, rgba(10, 15, 23, 0.98) 100%)',
           boxShadow: hoveredPlayer
-            ? `0 0 34px ${pickSource.accentHex}75, 0 18px 40px rgba(0,0,0,0.72)`
-            : `0 0 24px ${pickSource.accentHex}45, 0 16px 36px rgba(0,0,0,0.68)`,
+            ? `0 0 34px ${pickSource.accentHex}75, 0 18px 40px rgba(0,0,0,0.75)`
+            : `0 0 24px ${pickSource.accentHex}42, 0 16px 36px rgba(0,0,0,0.7)`,
         }}
       >
         {/* Header bar */}
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
               className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-black text-stone-950 shadow-sm"
@@ -185,43 +214,53 @@ export function CardTargetTray({
               {hoveredPlayer ? (
                 <span className="inline-flex items-center gap-1 text-amber-300">
                   <Crosshair className="h-3.5 w-3.5" />
-                  已锁定【{hoveredPlayer.name}】— {isDragging ? '松手立即释放！' : '点击立即释放！'}
+                  已锁定【{hoveredPlayer.name}】
+                  {hoveredEntry?.rank ? `（第 ${hoveredEntry.rank} 名 · 第 ${hoveredPlayer.position + 1} 格）` : ''}
+                  — {isDragging ? '松手立即释放！' : '点击立即释放！'}
                 </span>
               ) : isDragging ? (
-                '拖到下方对象、左侧头像或棋盘棋子上松手使用'
+                '按当前攀登排名排序 · 拖到目标卡片、左侧榜单或棋子上松手'
               ) : (
-                '可使用对象：点击下方目标、棋盘棋子或左侧头像（也可按住卡牌拖拽）'
+                '按当前攀登排名排序 · 点击下方目标、棋子或左侧榜单（也可拖拽卡牌）'
               )}
             </span>
           </div>
 
-          {!isDragging ? (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-400/45 bg-black/45 px-2.5 py-1 text-[11px] font-bold text-stone-200 transition hover:border-amber-300 hover:bg-stone-800 hover:text-white"
-            >
-              <X className="h-3 w-3" /> 取消
-            </button>
-          ) : (
-            <span className="shrink-0 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-stone-300">
-              拖回空白处或按 Esc 取消
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {myEntry?.rank && (
+              <span className="inline-flex rounded-full border border-sky-300/40 bg-sky-950/75 px-2 py-0.5 text-[10px] font-black text-sky-200 sm:px-2.5 sm:text-[11px]">
+                你当前：第 {myEntry.rank} 名 · 第 {myEntry.player.position + 1} 格
+              </span>
+            )}
+            {!isDragging ? (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-stone-400/45 bg-black/45 px-2.5 py-1 text-[11px] font-bold text-stone-200 transition hover:border-amber-300 hover:bg-stone-800 hover:text-white"
+              >
+                <X className="h-3 w-3" /> 取消
+              </button>
+            ) : (
+              <span className="hidden shrink-0 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-stone-300 sm:inline-block">
+                拖回空白处或按 Esc 取消
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Eligible opponent target drop cards */}
+        {/* Eligible opponent target drop cards (sorted by live climbing rank) */}
         {aliveOpponents.length === 0 ? (
           <div className="rounded-xl bg-black/35 py-3 text-center text-xs font-bold text-stone-300">
             当前没有可指定的存活对手
           </div>
         ) : (
-          <div className="flex flex-wrap items-stretch justify-center gap-2">
-            {aliveOpponents.map((opp) => {
+          <div className="grid grid-cols-2 items-stretch gap-1.5 sm:flex sm:flex-wrap sm:justify-center sm:gap-2">
+            {aliveOpponents.map(({ player: opp, rank, isLeader }) => {
               const isHovered = hoveredTargetId === opp.id;
-              const isLeader = aliveOpponents.length > 1 && opp.position === leaderPos && opp.position > 0;
               const pawnStyle = styleMap.get(opp.id)!;
               const chips = renderStatusChips(opp);
+              const delta = getStepDeltaVsSelf(opp.position, selfPos);
+              const progressPct = Math.max(4, Math.min(100, Math.round(((opp.position + 1) / goalSteps) * 100)));
               const preview = getTargetPreviewHint(
                 pickSource.type === 'card'
                   ? { type: 'card', card: pickSource.card }
@@ -239,11 +278,35 @@ export function CardTargetTray({
                       ? 'text-yellow-100 bg-yellow-500/20 border-yellow-300/45'
                       : 'text-sky-100 bg-sky-500/20 border-sky-300/45';
 
+              const rankBannerCls =
+                rank === 1 && isLeader
+                  ? 'bg-gradient-to-r from-yellow-300 via-amber-300 to-amber-400 text-stone-950 border-b border-yellow-100/80'
+                  : rank === 1
+                    ? 'bg-amber-500/25 text-amber-100 border-b border-amber-300/40'
+                    : rank === 2
+                      ? 'bg-gradient-to-r from-slate-200/25 to-slate-400/15 text-slate-100 border-b border-slate-300/35'
+                      : rank === 3
+                        ? 'bg-gradient-to-r from-amber-700/45 to-amber-900/35 text-amber-100 border-b border-amber-500/40'
+                        : 'bg-slate-800/80 text-slate-200 border-b border-slate-600/40';
+
+              const rankLabel =
+                rank === 1 && isLeader
+                  ? '👑 第 1 名 · 领跑'
+                  : rank === 1
+                    ? '👑 第 1 名'
+                    : rank === 2
+                      ? '🥈 第 2 名'
+                      : rank === 3
+                        ? '🥉 第 3 名'
+                        : `第 ${rank ?? '-'} 名`;
+
               return (
                 <button
                   key={opp.id}
                   type="button"
                   data-drop-player-id={opp.id}
+                  data-rank={rank ?? 'ghost'}
+                  data-position={opp.position + 1}
                   onMouseEnter={() => {
                     if (!isDragging) onHoverTarget(opp.id);
                   }}
@@ -251,76 +314,127 @@ export function CardTargetTray({
                     if (!isDragging && hoveredTargetId === opp.id) onHoverTarget(null);
                   }}
                   onClick={() => onPickPlayer(opp)}
-                  className={`group relative flex min-w-[146px] max-w-[215px] flex-1 flex-col justify-between gap-1.5 rounded-xl border-2 px-2.5 py-2 text-left transition-all duration-150 ${
-                    isHovered ? '-translate-y-1 scale-[1.04]' : 'hover:-translate-y-0.5'
+                  className={`group relative flex min-w-0 w-full flex-col justify-between rounded-xl border-2 text-left transition-all duration-150 sm:w-auto sm:min-w-[164px] sm:max-w-[228px] sm:flex-1 ${
+                    isHovered ? '-translate-y-1 scale-[1.03]' : 'hover:-translate-y-0.5'
                   }`}
                   style={{
-                    borderColor: isHovered ? '#fde047' : `${pickSource.accentHex}70`,
+                    borderColor: isHovered
+                      ? '#fde047'
+                      : isLeader
+                        ? 'rgba(251, 191, 36, 0.85)'
+                        : `${pickSource.accentHex}70`,
                     background: isHovered
-                      ? `linear-gradient(155deg, ${pickSource.accentHex}38, rgba(24, 14, 22, 0.96))`
-                      : 'linear-gradient(155deg, rgba(16, 18, 30, 0.88), rgba(10, 11, 20, 0.94))',
+                      ? `linear-gradient(155deg, ${pickSource.accentHex}38, rgba(18, 25, 36, 0.97))`
+                      : isLeader
+                        ? 'linear-gradient(160deg, rgba(42, 33, 18, 0.92), rgba(12, 16, 25, 0.96))'
+                        : 'linear-gradient(155deg, rgba(16, 23, 34, 0.92), rgba(10, 14, 22, 0.96))',
                     boxShadow: isHovered
                       ? `0 0 22px ${pickSource.accentHex}90, inset 0 1px 0 rgba(255,255,255,0.45)`
-                      : '0 4px 12px rgba(0,0,0,0.42)',
+                      : isLeader
+                        ? '0 0 14px rgba(251, 191, 36, 0.25), 0 4px 12px rgba(0,0,0,0.45)'
+                        : '0 4px 12px rgba(0,0,0,0.42)',
                   }}
                 >
                   {isHovered && (
                     <span
-                      className="absolute -top-2.5 right-2 rounded-full border border-stone-950 px-2 py-0.5 text-[9.5px] font-black text-stone-950 shadow-md"
+                      className="absolute -top-3.5 right-2 z-20 rounded-full border border-stone-950 px-2 py-[1px] text-[9.5px] font-black leading-tight text-stone-950 shadow-md"
                       style={{ backgroundColor: '#fde047' }}
                     >
                       {isDragging ? '🎯 松手释放' : '🎯 点击释放'}
                     </span>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  {/* Prominent Live Climbing Rank Banner */}
+                  <div className={`flex items-center justify-between gap-1.5 rounded-t-[10px] px-2.5 py-1 text-[11px] font-black ${rankBannerCls}`}>
+                    <span className="truncate">{rankLabel}</span>
                     <span
-                      className="avatar relative h-9 w-9 shrink-0"
-                      style={{ backgroundColor: opp.colorHex }}
-                      aria-hidden="true"
+                      className={`shrink-0 rounded px-1.5 py-[1px] font-mono text-[11px] font-black ${
+                        rank === 1 && isLeader
+                          ? 'bg-stone-950/85 text-yellow-200'
+                          : 'bg-black/40 text-sky-200'
+                      }`}
                     >
-                      <PawnPortraitSvg styleId={pawnStyle.id} colorHex={opp.colorHex} className="h-[88%] w-[88%]" />
-                      {isLeader && (
-                        <Crown
-                          className="absolute -right-1.5 -top-2 fill-amber-400 text-amber-100 drop-shadow"
-                          size={13}
-                        />
-                      )}
+                      第 {opp.position + 1} 格
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1">
-                        <span className="truncate text-xs font-black text-white">{opp.name}</span>
+                  </div>
+
+                  <div className="flex flex-1 flex-col justify-between gap-1.5 px-2.5 py-2">
+                    {/* Avatar + Name + Hearts + Hand count */}
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="avatar relative h-9 w-9 shrink-0"
+                        style={{ backgroundColor: opp.colorHex }}
+                        aria-hidden="true"
+                      >
+                        <PawnPortraitSvg styleId={pawnStyle.id} colorHex={opp.colorHex} className="h-[88%] w-[88%]" />
                         {isLeader && (
-                          <span className="shrink-0 rounded bg-amber-400/25 px-1 py-[1px] text-[9px] font-black text-amber-200">
-                            领跑
+                          <Crown
+                            className="absolute -right-1.5 -top-2 fill-amber-400 text-amber-100 drop-shadow"
+                            size={13}
+                          />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-black text-white">{opp.name}</span>
+                          <span className="shrink-0 font-mono text-[10px] font-bold text-slate-300">
+                            🃏{opp.handCount}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <HealthHearts hp={opp.hp} maxHp={opp.maxHp} health={opp.health} size="xs" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Climbing progress bar + delta vs local player */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1 text-[10px] font-bold">
+                        <span className="font-mono text-slate-400">
+                          进度 {opp.position + 1}/{goalSteps}
+                        </span>
+                        {delta && (
+                          <span
+                            className={`rounded px-1.5 py-[0.5px] font-black ${
+                              delta.tone === 'ahead'
+                                ? 'bg-rose-500/25 text-rose-200'
+                                : delta.tone === 'behind'
+                                  ? 'bg-slate-700/70 text-slate-300'
+                                  : 'bg-sky-500/20 text-sky-200'
+                            }`}
+                          >
+                            {delta.tone === 'ahead' ? `▲ ${delta.text}` : delta.tone === 'behind' ? `▼ ${delta.text}` : `═ ${delta.text}`}
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[10px] font-bold text-stone-300">
-                        <span className="text-amber-200">第 {opp.position + 1} 格</span>
-                        <span>·</span>
-                        <span className="text-rose-200">{opp.health}</span>
-                        <span>·</span>
-                        <span>🃏{opp.handCount}</span>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/90 ring-1 ring-white/10">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            isLeader
+                              ? 'bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-200'
+                              : 'bg-gradient-to-r from-sky-600 to-cyan-300'
+                          }`}
+                          style={{ width: `${progressPct}%` }}
+                        />
                       </div>
                     </div>
-                  </div>
 
-                  {chips.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {chips.slice(0, 3).map((c) => (
-                        <span
-                          key={c.key}
-                          className={`rounded border px-1 py-[1px] text-[9px] font-black leading-none ${c.cls}`}
-                        >
-                          {c.label}
-                        </span>
-                      ))}
+                    {chips.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {chips.slice(0, 3).map((c) => (
+                          <span
+                            key={c.key}
+                            className={`rounded border px-1 py-[1px] text-[9px] font-black leading-none ${c.cls}`}
+                          >
+                            {c.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className={`truncate rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${previewCls}`}>
+                      {preview.text}
                     </div>
-                  )}
-
-                  <div className={`truncate rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${previewCls}`}>
-                    {preview.text}
                   </div>
                 </button>
               );
@@ -335,9 +449,10 @@ export function CardTargetTray({
 interface CardDragGhostProps {
   drag: ActiveCardDrag;
   hoveredTarget: PlayerPublicView | null;
+  hoveredRank?: number | null;
 }
 
-export function CardDragGhost({ drag, hoveredTarget }: CardDragGhostProps) {
+export function CardDragGhost({ drag, hoveredTarget, hoveredRank = null }: CardDragGhostProps) {
   const { card, originX, originY, pointerX, pointerY, snapX, snapY, isOverSelfZone } = drag;
   const accent = getCardAccentHex(card);
   const icon = getCardIcon(card);
@@ -347,12 +462,16 @@ export function CardDragGhost({ drag, hoveredTarget }: CardDragGhostProps) {
   if (!card.requiresTarget) {
     const tilt = Math.max(-14, Math.min(14, (pointerX - originX) * 0.045));
     const scale = isOverSelfZone ? 0.88 : 0.96;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const ghostX = Math.max(8, Math.min(vw - 124, pointerX - 58));
+    const ghostY = Math.max(12, Math.min(vh - 168, pointerY - 122));
     return (
       <div className="pointer-events-none fixed inset-0 z-[58] overflow-hidden" aria-hidden="true">
         <div
           className="absolute left-0 top-0 opacity-95"
           style={{
-            transform: `translate3d(${pointerX - 58}px, ${pointerY - 122}px, 0) rotate(${tilt}deg) scale(${scale})`,
+            transform: `translate3d(${ghostX}px, ${ghostY}px, 0) rotate(${tilt}deg) scale(${scale})`,
             transformOrigin: 'center center',
             transition: 'filter 0.12s ease',
           }}
@@ -404,8 +523,8 @@ export function CardDragGhost({ drag, hoveredTarget }: CardDragGhostProps) {
 
   const pathD = `M ${startX} ${startY} Q ${cx} ${cy} ${aimX} ${aimY}`;
   const badgeLeft =
-    typeof window !== 'undefined' ? Math.max(110, Math.min(window.innerWidth - 110, aimX)) : aimX;
-  const badgeTop = Math.max(28, aimY - 38);
+    typeof window !== 'undefined' ? Math.max(96, Math.min(window.innerWidth - 96, aimX)) : aimX;
+  const badgeTop = Math.max(28, aimY - (locked ? 76 : 44));
 
   return (
     <div className="pointer-events-none fixed inset-0 z-[58] overflow-hidden" aria-hidden="true">
@@ -491,20 +610,20 @@ export function CardDragGhost({ drag, hoveredTarget }: CardDragGhostProps) {
         </g>
       </svg>
 
-      {/* Compact live callout tag floating above reticle */}
+      {/* Compact live callout tag floating cleanly above reticle */}
       <div
-        className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border-2 px-3 py-1 text-xs font-black shadow-2xl backdrop-blur-md"
+        className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full border-2 px-2.5 py-0.5 text-[11px] font-black shadow-2xl backdrop-blur-md"
         style={{
           left: `${badgeLeft}px`,
           top: `${badgeTop}px`,
           borderColor: locked ? '#fde047' : accent,
-          backgroundColor: locked ? 'rgba(20, 12, 18, 0.96)' : 'rgba(15, 20, 34, 0.92)',
+          backgroundColor: locked ? 'rgba(15, 22, 34, 0.96)' : 'rgba(15, 20, 34, 0.92)',
           color: locked ? '#fef08a' : '#f8fafc',
-          boxShadow: locked ? `0 0 22px ${accent}99` : '0 8px 20px rgba(0,0,0,0.65)',
+          boxShadow: locked ? `0 0 20px ${accent}99` : '0 8px 20px rgba(0,0,0,0.65)',
         }}
       >
         {locked && hoveredTarget
-          ? `${icon} ${card.name} ➔ ${hoveredTarget.name} · 松手释放`
+          ? `${icon} ${hoveredTarget.name}${hoveredRank ? ` · 第${hoveredRank}名` : ''} · 松手释放`
           : `${icon} ${card.name} · 拖向目标`}
       </div>
     </div>

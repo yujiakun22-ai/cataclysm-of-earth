@@ -794,8 +794,8 @@ export function HandCard({
       style={{
         transform: isDragging ? `translateY(6px) scale(0.95)` : `rotate(${fanDeg}deg) translateY(${archY}px)`,
       }}
-      className={`tactile-card group relative h-[152px] w-[112px] shrink-0 select-none touch-pan-x rounded-[13px] text-left disabled:cursor-not-allowed disabled:opacity-70 disabled:saturate-[0.76] ${shellCls} ${
-        disabled ? '' : isDragging ? 'cursor-grabbing' : 'cursor-grab'
+      className={`tactile-card group relative h-[152px] w-[112px] shrink-0 select-none rounded-[13px] text-left disabled:cursor-not-allowed disabled:opacity-70 disabled:saturate-[0.76] ${shellCls} ${
+        disabled ? 'touch-pan-x' : isDragging ? 'touch-none cursor-grabbing' : 'touch-none cursor-grab'
       } ${isDragging ? 'tactile-card-dragging opacity-25 ring-2 ring-dashed ring-amber-300/80' : ''} ${
         isSelected && !isDragging ? 'tactile-card-selected ring-2 ring-amber-300 ring-offset-2 ring-offset-stone-950' : ''
       }`}

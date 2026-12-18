@@ -39,6 +39,7 @@ import type { ActiveActionFx } from './cardActionMeta';
 import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../stores/gameStore';
 import { formatOperatorNames, getTurnHighlight } from './turnStatus';
+import { GoldIngotIcon, HealthHearts, rankPlayersByProgress } from './playerIndicators';
 
 import { Feed, Roster, TableMenu } from './TablePanels';
 
@@ -86,7 +87,7 @@ export function GameView({ view }: GameViewProps) {
   const dragStateRef = useRef<ActiveCardDrag | null>(null);
   const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
   const hoveredTargetIdRef = useRef<string | null>(null);
-  const suppressClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
   const holdTimerRef = useRef<number | null>(null);
   const pendingDragRef = useRef<{
     card: CardInstance;
@@ -96,7 +97,11 @@ export function GameView({ view }: GameViewProps) {
     startY: number;
     originX: number;
     originY: number;
+    handScrollLeftStart: number;
+    canScrollHand: boolean;
+    isScrollingHand: boolean;
   } | null>(null);
+  const [mobileAnchorTop, setMobileAnchorTop] = useState<number | null>(null);
 
   const latestHpEvent =
     view.me && view.me.recentHpEvents.length > 0
@@ -270,59 +275,70 @@ export function GameView({ view }: GameViewProps) {
     updateHoveredTarget(null);
   }, [cancelDrag, setSelectedCardUid, setSelectedHiddenAttack, setSelectingGoldDare, setSelectedDareId, updateHoveredTarget]);
 
-  const resolveDropAtPoint = useCallback((card: CardInstance, clientX: number, clientY: number) => {
-    const curView = viewRef.current;
-    const selfId = curView.me?.playerId ?? null;
+  const resolveDropAtPoint = useCallback(
+    (card: CardInstance, clientX: number, clientY: number, originY?: number) => {
+      const curView = viewRef.current;
+      const selfId = curView.me?.playerId ?? null;
 
-    if (!card.requiresTarget) {
-      let overZone = false;
+      if (!card.requiresTarget) {
+        let overZone = false;
+        const els = document.elementsFromPoint(clientX, clientY);
+        for (const el of els) {
+          if (el instanceof Element && el.closest('[data-drop-zone="self"]')) {
+            overZone = true;
+            break;
+          }
+        }
+        if (!overZone && handDockRef.current) {
+          const dockRect = handDockRef.current.getBoundingClientRect();
+          if (clientY < dockRect.top + 4) overZone = true;
+        }
+        if (!overZone && typeof originY === 'number' && clientY < originY - 68) {
+          overZone = true;
+        }
+        return {
+          targetId: null as string | null,
+          snapX: null as number | null,
+          snapY: null as number | null,
+          isOverSelfZone: overZone,
+        };
+      }
+
+      // 1. Check popped-up target tray cards & left Roster seats
       const els = document.elementsFromPoint(clientX, clientY);
       for (const el of els) {
-        if (el instanceof Element && el.closest('[data-drop-zone="self"]')) {
-          overZone = true;
-          break;
+        if (!(el instanceof Element)) continue;
+        const dropEl = el.closest<HTMLElement>('[data-drop-player-id]');
+        if (!dropEl) continue;
+        const pid = dropEl.dataset.dropPlayerId;
+        if (!pid || pid === selfId) continue;
+        const player = curView.players.find((p) => p.id === pid && p.isAlive);
+        if (player) {
+          const r = dropEl.getBoundingClientRect();
+          return {
+            targetId: player.id,
+            snapX: r.left + r.width * 0.5,
+            snapY: r.top + r.height * 0.5,
+            isOverSelfZone: false,
+          };
         }
       }
-      if (!overZone && handDockRef.current) {
-        const dockRect = handDockRef.current.getBoundingClientRect();
-        if (clientY < dockRect.top - 10) overZone = true;
-      }
-      return { targetId: null as string | null, snapX: null as number | null, snapY: null as number | null, isOverSelfZone: overZone };
-    }
 
-    // 1. Check popped-up target tray cards & left Roster seats
-    const els = document.elementsFromPoint(clientX, clientY);
-    for (const el of els) {
-      if (!(el instanceof Element)) continue;
-      const dropEl = el.closest<HTMLElement>('[data-drop-player-id]');
-      if (!dropEl) continue;
-      const pid = dropEl.dataset.dropPlayerId;
-      if (!pid || pid === selfId) continue;
-      const player = curView.players.find((p) => p.id === pid && p.isAlive);
-      if (player) {
-        const r = dropEl.getBoundingClientRect();
+      // 2. Check 3D / 2.5D board pawns via magnetic hit-testing
+      const boardHit = boardRef.current?.pickPlayerAtClientPoint(clientX, clientY);
+      if (boardHit && boardHit.player.isAlive && boardHit.player.id !== selfId) {
         return {
-          targetId: player.id,
-          snapX: r.left + r.width * 0.5,
-          snapY: r.top + r.height * 0.5,
+          targetId: boardHit.player.id,
+          snapX: boardHit.clientX,
+          snapY: boardHit.clientY,
           isOverSelfZone: false,
         };
       }
-    }
 
-    // 2. Check 3D / 2.5D board pawns via magnetic hit-testing
-    const boardHit = boardRef.current?.pickPlayerAtClientPoint(clientX, clientY);
-    if (boardHit && boardHit.player.isAlive && boardHit.player.id !== selfId) {
-      return {
-        targetId: boardHit.player.id,
-        snapX: boardHit.clientX,
-        snapY: boardHit.clientY,
-        isOverSelfZone: false,
-      };
-    }
-
-    return { targetId: null, snapX: null, snapY: null, isOverSelfZone: false };
-  }, []);
+      return { targetId: null, snapX: null, snapY: null, isOverSelfZone: false };
+    },
+    [],
+  );
 
   const beginDragFromPending = useCallback(
     (
@@ -331,8 +347,11 @@ export function GameView({ view }: GameViewProps) {
       clientY: number,
     ) => {
       clearHoldTimer();
+      if (handDockRef.current) {
+        setMobileAnchorTop(handDockRef.current.getBoundingClientRect().top);
+      }
       const movedDistance = Math.hypot(clientX - pending.startX, clientY - pending.startY);
-      const hit = resolveDropAtPoint(pending.card, clientX, clientY);
+      const hit = resolveDropAtPoint(pending.card, clientX, clientY, pending.originY);
       const nextDrag: ActiveCardDrag = {
         card: pending.card,
         pointerId: pending.pointerId,
@@ -352,11 +371,14 @@ export function GameView({ view }: GameViewProps) {
       setSelectingGoldDare(false);
       updateHoveredTarget(hit.targetId, true);
       soundEngine.playCardLift();
+      if (pending.pointerType === 'touch' && typeof navigator !== 'undefined') {
+        navigator.vibrate?.(10);
+      }
     },
     [clearHoldTimer, resolveDropAtPoint, setSelectedHiddenAttack, setSelectingGoldDare, updateHoveredTarget],
   );
 
-  // Global pointer listeners during pending/active card drag
+  // Global pointer + touch-scroll-lock listeners during pending/active card drag
   useEffect(() => {
     const onPointerMove = (ev: PointerEvent) => {
       const pending = pendingDragRef.current;
@@ -368,7 +390,7 @@ export function GameView({ view }: GameViewProps) {
           return;
         }
         ev.preventDefault();
-        const hit = resolveDropAtPoint(active.card, ev.clientX, ev.clientY);
+        const hit = resolveDropAtPoint(active.card, ev.clientX, ev.clientY, active.originY);
         const startX = pending ? pending.startX : active.originX;
         const startY = pending ? pending.startY : active.originY;
         const movedDistance = Math.max(
@@ -397,13 +419,29 @@ export function GameView({ view }: GameViewProps) {
       const dist = Math.hypot(dx, dy);
 
       if (pending.pointerType === 'touch') {
-        // Horizontal swipe scrolls hand strip; upward swipe picks up the card
-        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-          clearHoldTimer();
-          pendingDragRef.current = null;
+        // If hand strip is overflowing horizontally and user clearly swipes sideways,
+        // manually scroll the hand container cleanly without triggering browser pointercancel.
+        if (pending.isScrollingHand) {
+          ev.preventDefault();
+          if (handDockRef.current) {
+            handDockRef.current.scrollLeft = pending.handScrollLeftStart - dx;
+          }
           return;
         }
-        if (dy <= -10 && Math.abs(dy) >= Math.abs(dx) * 0.85) {
+
+        if (pending.canScrollHand && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.45) {
+          clearHoldTimer();
+          pending.isScrollingHand = true;
+          ev.preventDefault();
+          if (handDockRef.current) {
+            handDockRef.current.scrollLeft = pending.handScrollLeftStart - dx;
+          }
+          return;
+        }
+
+        // Forgiving upward cone (or any 8px drag when hand does not need horizontal scrolling)
+        const liftedUpward = dy <= -8 && Math.abs(dy) >= Math.abs(dx) * 0.55;
+        if (liftedUpward || (!pending.canScrollHand && dist >= 8)) {
           ev.preventDefault();
           beginDragFromPending(pending, ev.clientX, ev.clientY);
         }
@@ -421,16 +459,17 @@ export function GameView({ view }: GameViewProps) {
       const active = dragStateRef.current;
       if (pending && ev.pointerId === pending.pointerId) {
         clearHoldTimer();
+        if (pending.isScrollingHand) {
+          suppressClickUntilRef.current = performance.now() + 360;
+        }
         pendingDragRef.current = null;
       }
       if (!active || ev.pointerId !== active.pointerId) return;
 
-      suppressClickRef.current = true;
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
+      // Mobile browsers may dispatch synthetic click up to ~300ms after pointerup
+      suppressClickUntilRef.current = performance.now() + 420;
 
-      const hit = resolveDropAtPoint(active.card, ev.clientX, ev.clientY);
+      const hit = resolveDropAtPoint(active.card, ev.clientX, ev.clientY, active.originY);
       const stillPlayable =
         canPlayCardsRef.current &&
         Boolean(viewRef.current.me?.hand.some((c) => c.uid === active.card.uid));
@@ -452,8 +491,8 @@ export function GameView({ view }: GameViewProps) {
             cardUid: active.card.uid,
             targetPlayerId: hit.targetId,
           });
-        } else if (active.movedDistance < 10) {
-          // Held in place -> keep card selected with target tray popped open for clicking
+        } else if (active.movedDistance < 14) {
+          // Held in place -> keep card selected with target tray popped open for tapping/clicking
           setSelectedCardUid(active.card.uid);
         } else {
           // Released in empty space -> cancel
@@ -476,6 +515,14 @@ export function GameView({ view }: GameViewProps) {
       }
     };
 
+    // Guard iOS Safari / Android Chrome from starting native scroll on the very first touchmove frame
+    // whenever the finger started on a playable card (both pending and active drag/hand-swipe).
+    const onTouchMove = (ev: TouchEvent) => {
+      if (dragStateRef.current || pendingDragRef.current) {
+        if (ev.cancelable) ev.preventDefault();
+      }
+    };
+
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         cancelAllTargeting();
@@ -494,6 +541,7 @@ export function GameView({ view }: GameViewProps) {
     window.addEventListener('pointermove', onPointerMove, { passive: false });
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('blur', onBlur);
@@ -501,11 +549,29 @@ export function GameView({ view }: GameViewProps) {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('blur', onBlur);
     };
   }, [beginDragFromPending, cancelAllTargeting, cancelDrag, clearHoldTimer, resolveDropAtPoint, sendAction, setSelectedCardUid, updateHoveredTarget]);
+
+  // Keep mobile viewport target tray anchored neatly above the hand dock on scroll/resize
+  useEffect(() => {
+    if (!showTargetTray) return;
+    const syncAnchor = () => {
+      if (handDockRef.current) {
+        setMobileAnchorTop(handDockRef.current.getBoundingClientRect().top);
+      }
+    };
+    syncAnchor();
+    window.addEventListener('scroll', syncAnchor, { passive: true });
+    window.addEventListener('resize', syncAnchor, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', syncAnchor);
+      window.removeEventListener('resize', syncAnchor);
+    };
+  }, [showTargetTray]);
 
   // Auto-cancel drag if turn ends, silenced, cap reached, or card disappears
   useEffect(() => {
@@ -536,6 +602,8 @@ export function GameView({ view }: GameViewProps) {
     }
     clearHoldTimer();
     const rect = e.currentTarget.getBoundingClientRect();
+    const dockEl = handDockRef.current;
+    const canScrollHand = Boolean(dockEl && dockEl.scrollWidth > dockEl.clientWidth + 4);
     const pending = {
       card,
       pointerId: e.pointerId,
@@ -544,16 +612,25 @@ export function GameView({ view }: GameViewProps) {
       startY: e.clientY,
       originX: rect.left + rect.width * 0.5,
       originY: rect.top + rect.height * 0.5,
+      handScrollLeftStart: dockEl?.scrollLeft ?? 0,
+      canScrollHand,
+      isScrollingHand: false,
     };
     pendingDragRef.current = pending;
 
-    // Brief press-and-hold pops up usable targets right away on mouse/pen
-    if (e.pointerType !== 'touch' && card.requiresTarget) {
+    // Brief press-and-hold lifts the card & pops targets on both desktop and mobile touch
+    const holdDelayMs = e.pointerType === 'touch' ? 210 : card.requiresTarget ? 150 : 0;
+    if (holdDelayMs > 0) {
       holdTimerRef.current = window.setTimeout(() => {
-        if (pendingDragRef.current === pending && !dragStateRef.current && canPlayCardsRef.current) {
+        if (
+          pendingDragRef.current === pending &&
+          !pending.isScrollingHand &&
+          !dragStateRef.current &&
+          canPlayCardsRef.current
+        ) {
           beginDragFromPending(pending, pending.startX, pending.startY);
         }
-      }, 150);
+      }, holdDelayMs);
     }
   };
 
@@ -582,7 +659,7 @@ export function GameView({ view }: GameViewProps) {
   };
 
   const handleCardClick = (card: CardInstance) => {
-    if (suppressClickRef.current) return;
+    if (performance.now() < suppressClickUntilRef.current) return;
     if (!canPlayCards) return;
     if (!card.requiresTarget) {
       sendAction({ type: 'PLAY_CARD', cardUid: card.uid });
@@ -613,6 +690,10 @@ export function GameView({ view }: GameViewProps) {
   const isDamageFlashing = Boolean(damageAlert && damageAlert.expiresAt - now > 4200);
   const hoveredTargetPlayer = hoveredTargetId
     ? view.players.find((p) => p.id === hoveredTargetId) ?? null
+    : null;
+  const rankedRoster = useMemo(() => rankPlayersByProgress(view.players), [view.players]);
+  const hoveredTargetRank = hoveredTargetPlayer
+    ? rankedRoster.byId.get(hoveredTargetPlayer.id)?.rank ?? null
     : null;
 
   // Context-aware Coach Hint
@@ -662,21 +743,21 @@ export function GameView({ view }: GameViewProps) {
         isAlarmFlashing ? 'alarm-strobe-overlay' : ''
       }`}
     >
-      {/* TOP ORNATE CELESTIAL DIAL BAR */}
+      {/* TOP FORGED-IRON & ALPINE BRONZE HEADER BAR */}
       <header className="wood-panel flex flex-wrap items-center justify-between gap-3 border-x-0 border-t-0 px-4 py-2">
         <div className="flex items-center gap-2.5">
-          <div className="rounded-lg border border-amber-400/55 bg-gradient-to-b from-amber-500/25 to-amber-950/60 px-2.5 py-1 font-mono text-xs font-black text-amber-200 shadow-inner">
+          <div className="rounded-lg border border-[#b8925e]/55 bg-gradient-to-b from-[#243140]/85 to-[#0f1620]/95 px-2.5 py-1 font-mono text-xs font-black text-[#efd8b0] shadow-inner">
             房号 {view.roomCode}
           </div>
 
-          {/* Ornate Day/Night Celestial Dial */}
-          <div className="flex items-center gap-2 rounded-full border border-amber-300/40 bg-black/50 px-2.5 py-1 shadow-inner">
-            <div className="flex items-center gap-1 rounded-full bg-black/45 p-0.5 text-[11px] font-black">
+          {/* Forged Day/Night Dial */}
+          <div className="flex items-center gap-2 rounded-full border border-[#b8925e]/40 bg-[#0b1018]/75 px-2.5 py-1 shadow-inner">
+            <div className="flex items-center gap-1 rounded-full bg-black/50 p-0.5 text-[11px] font-black">
               <span
                 className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
                   view.timeOfDay === 'DAY'
-                    ? 'bg-gradient-to-r from-amber-400 to-orange-400 text-stone-950 shadow'
-                    : 'text-stone-500'
+                    ? 'bg-gradient-to-r from-[#d8b06c] to-[#9f6f32] text-slate-950 shadow'
+                    : 'text-slate-500'
                 }`}
               >
                 <Sun className="h-3 w-3" /> 红桃白天
@@ -684,19 +765,19 @@ export function GameView({ view }: GameViewProps) {
               <span
                 className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
                   view.timeOfDay === 'NIGHT'
-                    ? 'bg-gradient-to-r from-indigo-500 to-purple-500 text-white shadow'
-                    : 'text-stone-500'
+                    ? 'bg-gradient-to-r from-sky-700 to-indigo-800 text-sky-50 shadow'
+                    : 'text-slate-500'
                 }`}
               >
                 <Moon className="h-3 w-3" /> 黑桃黑夜
               </span>
             </div>
-            <span className="pr-1 text-xs font-black text-amber-200">
+            <span className="pr-1 text-xs font-black text-[#e6cca0]">
               第 {view.round}/{view.maxRounds} 轮
             </span>
           </div>
 
-          <div className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-black/40 px-3 py-1 text-xs text-stone-300 xl:flex">
+          <div className="hidden items-center gap-1.5 rounded-full border border-slate-500/25 bg-[#0b1018]/65 px-3 py-1 text-xs text-slate-300 xl:flex">
             <span>牌堆 {view.deckCount}</span>
             <span>·</span>
             <span>{view.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}</span>
@@ -789,6 +870,34 @@ export function GameView({ view }: GameViewProps) {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {!view.isSpectator && myPublic && (
+            <div
+              data-testid="my-gold-vault"
+              title={`你当前拥有 ${myPublic.gold} 颗金元宝（攒满 ${dareCost} 颗可发动【大冒险】强行惩罚对手，指认身份需 2 颗）`}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full border-2 px-3 py-1 shadow-lg transition ${
+                myPublic.gold >= dareCost
+                  ? 'border-yellow-300 bg-gradient-to-r from-amber-500/35 via-yellow-500/25 to-amber-900/60 shadow-[0_0_18px_rgba(251,191,36,0.45)]'
+                  : 'border-amber-400/75 bg-gradient-to-r from-amber-500/22 via-amber-900/45 to-[#161108]/95 shadow-[0_0_12px_rgba(245,158,11,0.24)]'
+              }`}
+            >
+              <GoldIngotIcon className="h-4 w-4 shrink-0 drop-shadow-[0_0_6px_rgba(250,204,21,0.65)]" />
+              <div className="flex items-baseline gap-1 leading-none">
+                <span className="text-[11px] font-extrabold text-amber-200/90">我的元宝</span>
+                <span className="font-mono text-base font-black tabular-nums text-yellow-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+                  {myPublic.gold}
+                </span>
+              </div>
+              <span
+                className={`hidden rounded-full px-1.5 py-[2px] text-[10px] font-black xl:inline-block ${
+                  myPublic.gold >= dareCost
+                    ? 'bg-yellow-300 text-stone-950'
+                    : 'border border-amber-300/35 bg-black/45 text-amber-200/85'
+                }`}
+              >
+                {myPublic.gold >= dareCost ? '可放大冒险' : `大冒险 ${myPublic.gold}/${dareCost}`}
+              </span>
+            </div>
+          )}
           <TableMenu view={view} />
           <div
             className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-black transition ${
@@ -804,7 +913,7 @@ export function GameView({ view }: GameViewProps) {
 
           <button
             onClick={() => setMuted(soundEngine.toggleMute())}
-            className="rounded-lg border border-stone-600 p-1.5 text-amber-200 hover:bg-stone-800"
+            className="rounded-lg border border-slate-500/45 bg-[#121a24] p-1.5 text-[#e6cca0] hover:border-[#d8b47c] hover:bg-[#1c2735]"
             title={muted ? '开启桌游音效' : '静音'}
           >
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -812,7 +921,7 @@ export function GameView({ view }: GameViewProps) {
 
           <button
             onClick={leaveRoom}
-            className="rounded-lg border border-stone-600 p-1.5 text-stone-300 hover:bg-stone-800"
+            className="rounded-lg border border-slate-500/45 bg-[#121a24] p-1.5 text-slate-300 hover:border-slate-300 hover:bg-[#1c2735]"
             title="退出房间"
           >
             <LogOut className="h-4 w-4" />
@@ -944,7 +1053,7 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
-          {/* Pop-up Usable Targets Tray / Self-Cast Drop Zone (anchored over board so hand never jumps!) */}
+          {/* Pop-up Usable Targets Tray / Self-Cast Drop Zone (anchored over board on desktop & fixed above hand on mobile!) */}
           {showTargetTray && (
             <CardTargetTray
               view={view}
@@ -954,6 +1063,7 @@ export function GameView({ view }: GameViewProps) {
               isDragging={isDraggingCard}
               isOverSelfZone={Boolean(dragState?.isOverSelfZone)}
               hoveredTargetId={hoveredTargetId}
+              mobileAnchorTop={mobileAnchorTop}
               onHoverTarget={(id) => updateHoveredTarget(id, false)}
               onPickPlayer={handlePlayerCardClick}
               onCancel={cancelAllTargeting}
@@ -962,7 +1072,7 @@ export function GameView({ view }: GameViewProps) {
 
           {/* 3-of-4 Gold Dare Picker Floating Strip */}
           {selectingGoldDare && isMyDayTurn && !selectedDareId && (
-            <div className="wood-panel absolute inset-x-3 bottom-3 z-30 rounded-2xl border-2 border-amber-400 p-3 shadow-2xl">
+            <div className="wood-panel fixed inset-x-2.5 bottom-3 z-[55] max-h-[65dvh] overflow-y-auto rounded-2xl border-2 border-amber-400 p-3 shadow-2xl lg:absolute lg:inset-x-3 lg:bottom-3 lg:z-30 lg:max-h-none lg:overflow-visible">
               <div className="mb-2 flex items-center justify-between text-xs font-black text-amber-200">
                 <span>🔥 第 1 步：挑选 1 份大冒险合约（消耗 {dareCost} 元宝），再点击左侧对手目标！</span>
                 <button
@@ -1013,17 +1123,17 @@ export function GameView({ view }: GameViewProps) {
           <div className="mx-auto flex max-w-[1600px] flex-col gap-2.5">
             {/* Live Context-Aware Coach Hint Bar */}
             {showCoach ? (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-950/40 px-3 py-1.5 text-xs text-emerald-100">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-[#101c28]/80 px-3 py-1.5 text-xs text-slate-200">
                 <div className="flex items-center gap-2">
-                  <Lightbulb className="h-4 w-4 shrink-0 text-amber-300" />
+                  <Lightbulb className="h-4 w-4 shrink-0 text-[#d8b47c]" />
                   <span>
-                    <strong className="text-amber-300">展博教练：</strong>
+                    <strong className="text-[#e8c688]">展博教练：</strong>
                     {coachTip}
                   </span>
                 </div>
                 <button
                   onClick={toggleCoach}
-                  className="shrink-0 text-[10px] text-emerald-300/75 hover:text-white"
+                  className="shrink-0 text-[10px] text-sky-300/75 hover:text-white"
                 >
                   收起指引
                 </button>
@@ -1032,7 +1142,7 @@ export function GameView({ view }: GameViewProps) {
               <div className="flex justify-end">
                 <button
                   onClick={toggleCoach}
-                  className="flex items-center gap-1 text-[10px] text-emerald-300/80 hover:text-emerald-200"
+                  className="flex items-center gap-1 text-[10px] text-sky-300/80 hover:text-sky-100"
                 >
                   <Lightbulb className="h-3 w-3" /> 显示展博新手教练指引
                 </button>
@@ -1111,9 +1221,9 @@ export function GameView({ view }: GameViewProps) {
             )}
 
             <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              {/* Secret Identity Mini Card (Simplified: Role + Archetype only, no Race clutter) */}
+              {/* Secret Identity Mini Card (Forged-Iron Medallion) */}
               {me && myRole && (
-                <div className="w-full shrink-0 rounded-2xl border border-amber-400/35 bg-black/45 p-3 lg:w-56 xl:w-72">
+                <div className="w-full shrink-0 rounded-2xl border border-[#b8925e]/40 bg-[#0c131d]/85 p-3 shadow-inner lg:w-56 xl:w-72">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span
@@ -1133,6 +1243,24 @@ export function GameView({ view }: GameViewProps) {
                       {showRoleCard ? '遮挡防窥' : '查看底牌'}
                     </button>
                   </div>
+                  {myPublic && (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-black/35 px-2.5 py-1.5">
+                      <HealthHearts
+                        hp={myPublic.hp}
+                        maxHp={myPublic.maxHp}
+                        health={myPublic.health}
+                        size="xs"
+                        showNumeric
+                      />
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-300/65 bg-amber-500/20 px-2 py-[1px] font-mono text-[11px] font-black text-yellow-200"
+                        title={`当前拥有 ${myPublic.gold} 颗金元宝`}
+                      >
+                        <GoldIngotIcon className="h-3.5 w-3.5" />
+                        {myPublic.gold} 元宝
+                      </span>
+                    </div>
+                  )}
                   {showRoleCard && (
                     <div className="mt-1.5 space-y-1 text-[11px] text-stone-300">
                       <div>
@@ -1216,11 +1344,21 @@ export function GameView({ view }: GameViewProps) {
                   <button
                     disabled={!canAffordDare}
                     onClick={() => setSelectingGoldDare(!selectingGoldDare)}
-                    className={`btn-tactile flex flex-1 items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-black disabled:opacity-35 ${
-                      selectingGoldDare ? 'btn-tactile-rose' : 'btn-tactile-amber'
+                    title={`消耗 ${dareCost} 颗金元宝发动大冒险（你当前拥有 ${myPublic?.gold ?? 0} 颗元宝）`}
+                    className={`btn-tactile flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black disabled:opacity-45 ${
+                      selectingGoldDare
+                        ? 'btn-tactile-rose'
+                        : canAffordDare
+                          ? 'btn-tactile-amber ring-2 ring-yellow-300/90'
+                          : 'btn-tactile-amber'
                     }`}
                   >
-                    <Flame className="h-3.5 w-3.5" /> {dareCost}元宝大冒险
+                    <Flame className="h-3.5 w-3.5 shrink-0" />
+                    <span>大冒险</span>
+                    <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200/40 bg-black/35 px-1.5 py-[1px] font-mono text-[10px] font-black text-yellow-200">
+                      <GoldIngotIcon className="h-3 w-3" />
+                      {myPublic?.gold ?? 0}/{dareCost}
+                    </span>
                   </button>
                   <button
                     disabled={!isMyDayTurn}
@@ -1259,7 +1397,13 @@ export function GameView({ view }: GameViewProps) {
       />
 
       {/* Full-viewport Card Drag Ghost & Curved Aiming Arrow */}
-      {dragState && <CardDragGhost drag={dragState} hoveredTarget={hoveredTargetPlayer} />}
+      {dragState && (
+        <CardDragGhost
+          drag={dragState}
+          hoveredTarget={hoveredTargetPlayer}
+          hoveredRank={hoveredTargetRank}
+        />
+      )}
 
       {/* Bribe & Pact Window / Finale Arena / Interrupts / Night Modal / Game Over */}
       <BribePactModal view={view} />

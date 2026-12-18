@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ChevronRight, Coins, Crown, Eye, Heart, History, Menu, MessageCircle, ScrollText, Send, X, Zap } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BookOpen, ChevronRight, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, X, Zap } from 'lucide-react';
 import {
   ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS,
   type ClientGameView, type PlayerPublicView, type RoleId,
 } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
+import { SPIRE_TIERS, tileWorldPose } from '../canvas/themes';
 import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import type { ActiveActionFx } from './cardActionMeta';
 import { getTurnHighlight } from './turnStatus';
+import { GoldIngotIcon, HealthHearts, RankBadge, rankPlayersByProgress } from './playerIndicators';
 
 type ViewProps = { view: ClientGameView };
 
@@ -79,14 +81,29 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
       close();
     }
   };
+  const rankedEntry = rankPlayersByProgress(view.players).byId.get(p.id);
   return (
     <Drawer left title={`${p.name} · 情报档案`} close={close}>
       <div className="space-y-4 text-xs leading-relaxed">
-        <p>
-          第 {p.position + 1} 格　{p.health}　
-          {isSelf || view.phase === 'GAME_OVER' ? `${p.gold} 元宝` : p.wealth}　
-          {p.handCount} 手牌　{p.hiddenAttackCount} 暗牌
-        </p>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#b8925e]/30 bg-black/30 p-3">
+          <RankBadge
+            rank={rankedEntry?.rank ?? null}
+            isAlive={p.isAlive}
+            isLeader={rankedEntry?.isLeader ?? false}
+            variant="pill"
+          />
+          <span className="font-mono font-black text-sky-200">第 {p.position + 1} 格</span>
+          <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size="sm" showNumeric />
+          {isSelf || view.phase === 'GAME_OVER' ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/65 bg-amber-400/20 px-2 py-0.5 font-mono font-black text-yellow-200">
+              <GoldIngotIcon className="h-3.5 w-3.5" />
+              {p.gold} 元宝
+            </span>
+          ) : (
+            <span className="text-amber-200/85">{p.wealth}</span>
+          )}
+          <span className="text-slate-300">🃏 {p.handCount} 手牌 · {p.hiddenAttackCount} 暗牌</span>
+        </div>
         {status(p) && <p className="text-sky-200">{status(p)}</p>}
         {known && <strong className="block text-teal-300">{p.revealedRoleId ? '公开身份' : '仅你确认'} · {ROLE_DEFINITIONS[known].name}</strong>}
         <div>
@@ -181,6 +198,7 @@ export function Roster({
   const detail = view.players.find(p => p.id === opened);
   const me = view.me;
   const styleMap = buildPawnStyleMap(view.players);
+  const { rankedList } = useMemo(() => rankPlayersByProgress(view.players), [view.players]);
   const fxBeam = activeFx?.beam ?? null;
   const turn = getTurnHighlight(view);
   const isSingleActor = turn.operatingIds.length === 1;
@@ -205,8 +223,13 @@ export function Roster({
 
   return (
     <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 pt-3 lg:flex-col lg:gap-2.5 lg:pt-2">
-      <div className="hidden items-center justify-between border-b border-amber-300/20 px-1.5 pb-1.5 text-xs font-black text-amber-200 lg:flex">
-        <span>在座玩家 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
+      <div className="hidden items-center justify-between border-b border-[#b8925e]/25 px-1.5 pb-1.5 text-xs font-black text-[#e6cca0] lg:flex">
+        <span className="inline-flex items-center gap-1.5">
+          <span>攀登榜 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
+          <span className="rounded bg-[#b8925e]/20 px-1.5 py-[1px] text-[10px] font-bold text-[#d8b47c]">
+            按格数排名
+          </span>
+        </span>
         <Eye size={14}/>
       </div>
       {prompt && (
@@ -214,7 +237,7 @@ export function Roster({
           🎯 {prompt} · {isDraggingCard ? '拖到对手松手' : '选择对手'}
         </div>
       )}
-      {view.players.map(p => {
+      {rankedList.map(({ player: p, rank, isLeader }) => {
         const mine = me?.playerId === p.id;
         const operating = turn.operatingSet.has(p.id);
         const opBadge = turn.seatBadge(p.id);
@@ -244,8 +267,10 @@ export function Roster({
             }}
             data-drop-player-id={eligible ? p.id : undefined}
             data-operating={operating ? 'true' : undefined}
+            data-rank={rank ?? 'ghost'}
+            data-position={p.position + 1}
             aria-current={operating ? 'step' : undefined}
-            title={eligible ? `选择目标（${pawnStyle.label}）` : `${operating && opBadge ? `【${opBadge}】` : ''}查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
+            title={eligible ? `第 ${rank ?? '-'} 名 · 第 ${p.position + 1} 格 · 选择目标（${pawnStyle.label}）` : `${rank ? `第 ${rank} 名 · ` : ''}第 ${p.position + 1} 格 · ${operating && opBadge ? `【${opBadge}】` : ''}查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
             disabled={!!prompt && !eligible}
             onMouseEnter={() => { if (eligible && !isDraggingCard) onHoverTarget?.(p.id); }}
             onMouseLeave={() => { if (!isDraggingCard && hoveredTargetId === p.id) onHoverTarget?.(null); }}
@@ -263,8 +288,10 @@ export function Roster({
                         : operating
                           ? 'seat-operating-other z-[2] scale-[1.02] border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-amber-700/20 to-amber-950/45'
                           : mine
-                            ? 'border-cyan-400/55 bg-gradient-to-r from-cyan-500/20 to-cyan-950/30 ring-1 ring-cyan-300/40'
-                            : 'border-amber-200/15 bg-black/30'
+                            ? 'border-sky-300/55 bg-gradient-to-r from-sky-500/18 to-[#0e1b2a]/70 ring-1 ring-sky-300/35'
+                            : isLeader
+                              ? 'border-amber-300/50 bg-gradient-to-r from-amber-500/12 to-[#0d141f]/80'
+                              : 'border-[#b8925e]/22 bg-[#0d141f]/75'
             } ${!p.isAlive ? 'opacity-55' : soften ? 'opacity-75' : ''}`}
             onClick={() => eligible ? pick(p) : setOpened(p.id)}>
             {operating && !isLocked && (
@@ -318,19 +345,43 @@ export function Roster({
               {p.isHost && <Crown className="absolute -top-2 -left-1 fill-amber-400 text-amber-200" size={13}/>}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-bold text-stone-100">{p.name}{mine ? ' · 我' : p.isBot && !p.name.startsWith('AI') ? ' · AI' : ''}</span>
-              <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-stone-300">
-                <span className="inline-flex items-center gap-1 text-rose-300"><Heart size={11} fill="currentColor"/>{mine ? `${p.hp}/${p.maxHp}` : p.health}</span>
-                <span>{p.position + 1} 格</span>
-                {mine && <span className="inline-flex items-center gap-1 text-amber-200"><Coins size={11}/>{p.gold}</span>}
+              <span className="flex items-center gap-1.5">
+                <RankBadge rank={rank} isAlive={p.isAlive} isLeader={isLeader} />
+                <span className="min-w-0 flex-1 truncate text-xs font-bold text-stone-100">
+                  {p.name}{mine ? ' · 我' : p.isBot && !p.name.startsWith('AI') ? ' · AI' : ''}
+                </span>
+              </span>
+              <span className="mt-1.5 flex items-center justify-between gap-1.5">
+                <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size="sm" />
+                <span
+                  className={`shrink-0 rounded-md border px-1.5 py-[1px] font-mono text-[11px] font-black leading-tight ${
+                    isLeader
+                      ? 'border-amber-300/75 bg-amber-400/20 text-yellow-200'
+                      : 'border-sky-300/35 bg-sky-950/60 text-sky-200'
+                  }`}
+                >
+                  {p.position + 1} 格
+                </span>
+              </span>
+              <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                {mine && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300/75 bg-amber-400/20 px-2 py-[1px] font-mono text-[11px] font-black text-yellow-200 shadow-[0_0_8px_rgba(251,191,36,0.25)]"
+                    title={`你当前拥有 ${p.gold} 颗金元宝`}
+                  >
+                    <GoldIngotIcon className="h-3.5 w-3.5" />
+                    {p.gold} 元宝
+                  </span>
+                )}
+                <span className="truncate">{SPIRE_TIERS[tileWorldPose(p.position).tierIndex].name}</span>
               </span>
               {!mine && knownRole && (
-                <span className="block text-[10px] font-bold text-teal-300">✓ {ROLE_DEFINITIONS[knownRole].name}</span>
+                <span className="mt-0.5 block text-[10px] font-bold text-teal-300">✓ {ROLE_DEFINITIONS[knownRole].name}</span>
               )}
               {!mine && !knownRole && excludedCount > 0 && (
-                <span className="block text-[10px] text-cyan-300">🔍 已排雷 {excludedCount} 项</span>
+                <span className="mt-0.5 block text-[10px] text-cyan-300">🔍 已排雷 {excludedCount} 项</span>
               )}
-              {status(p) && <span className="block text-[10px] text-sky-200">{status(p)}</span>}
+              {status(p) && <span className="mt-0.5 block text-[10px] text-sky-200">{status(p)}</span>}
             </span>
             <ChevronRight size={13} className="shrink-0 text-stone-400"/>
           </button>
@@ -382,17 +433,17 @@ export function Feed({ view }: ViewProps) {
     if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
   }, [view.chat.at(-1)?.id]);
   return (
-    <aside className="wood-panel feed flex min-w-0 flex-col rounded-2xl text-xs text-stone-200">
+    <aside className="wood-panel feed flex min-w-0 flex-col rounded-2xl text-xs text-slate-200">
       <button onClick={() => setTab('logs')} className="feed-heading">
         <ScrollText size={15}/> 展博战报 <History className="ml-auto" size={14}/> 全部
       </button>
       <div className="max-h-[42%] overflow-auto px-3">
         {view.logs.slice(-3).reverse().map(l => <p key={l.id} title={l.text}
-          className="mb-2 line-clamp-3 border-l-2 border-amber-300/40 pl-2 text-[11px] leading-relaxed wrap-anywhere">
+          className="mb-2 line-clamp-3 border-l-2 border-[#b8925e]/50 pl-2 text-[11px] leading-relaxed wrap-anywhere">
           {l.text}
         </p>)}
       </div>
-      <button className="feed-heading mt-1 border-t border-white/10" onClick={() => setTab('chat')}>
+      <button className="feed-heading mt-1 border-t border-slate-500/20" onClick={() => setTab('chat')}>
         <MessageCircle size={15}/> 客厅聊天 <History className="ml-auto" size={14}/> 历史
       </button>
       <div ref={chat} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-2 leading-relaxed wrap-anywhere">
@@ -440,7 +491,7 @@ export function TableMenu({ view }: ViewProps) {
   const host = view.players.find(p => p.id === view.me?.playerId)?.isHost;
   return (
     <>
-      <button className="flex items-center gap-1 rounded-lg border border-amber-200/30 px-3 py-1.5 text-xs text-amber-100"
+      <button className="flex items-center gap-1 rounded-lg border border-[#b8925e]/40 bg-[#121a24] px-3 py-1.5 text-xs font-bold text-[#efd8b0] hover:border-[#d8b47c] hover:bg-[#1c2735]"
         onClick={() => setOpen(true)}><Menu size={16}/> 菜单</button>
       {open && <Drawer title="牌桌菜单" close={() => setOpen(false)}>
         <button onClick={() => { setOpen(false); setShowGuideModal(true); }} className="flex items-center gap-2 font-bold text-amber-200">

@@ -5,6 +5,7 @@ import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
 import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import type { ActiveActionFx } from './cardActionMeta';
+import { HealthHearts, RankBadge, rankPlayersByProgress } from './playerIndicators';
 
 const TIPS_KEY = 'cataclysm_seen_tips_v1';
 const LESSONS_KEY = 'cataclysm_lessons_done_v1';
@@ -317,7 +318,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
   if (view.phase === 'NIGHT_ACTION' && me && me.canActNight) {
     const role = ROLE_DEFINITIONS[me.roleId];
     const needsTarget = ['assassin', 'thief', 'immortal_elder', 'mage', 'demon_ranger'].includes(me.roleId);
-    const targetList = me.roleId === 'mage' ? alivePlayers : aliveOthers;
+    const rankedNight = rankPlayersByProgress(view.players);
+    const rawTargetList = me.roleId === 'mage' ? alivePlayers : aliveOthers;
+    const targetList = [...rawTargetList].sort(
+      (a, b) => (rankedNight.byId.get(a.id)?.orderIndex ?? 0) - (rankedNight.byId.get(b.id)?.orderIndex ?? 0),
+    );
     const selected = nightTargetId || targetList[0]?.id || '';
 
     return (
@@ -382,22 +387,37 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             <div className="mt-4">
               <div className="mb-2 text-xs font-semibold text-indigo-200">选择技能目标：</div>
               <div className="grid grid-cols-2 gap-2">
-                {targetList.map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => setNightTargetId(p.id)}
-                    className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition ${
-                      selected === p.id
-                        ? 'border-indigo-400 bg-indigo-500/30 text-white'
-                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    <span>
-                      {p.name} {p.id === me.playerId ? '(自己)' : ''}
-                    </span>
-                    <span className="text-[10px] text-amber-300">格{p.position + 1} · ♥ {p.hp ?? p.health}</span>
-                  </button>
-                ))}
+                {targetList.map((p) => {
+                  const entry = rankedNight.byId.get(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => setNightTargetId(p.id)}
+                      className={`flex flex-col gap-1.5 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                        selected === p.id
+                          ? 'border-indigo-400 bg-indigo-500/30 text-white'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <RankBadge
+                            rank={entry?.rank ?? null}
+                            isAlive={p.isAlive}
+                            isLeader={entry?.isLeader ?? false}
+                          />
+                          <span className="truncate">
+                            {p.name} {p.id === me.playerId ? '(自己)' : ''}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] font-black text-amber-300">
+                          第 {p.position + 1} 格
+                        </span>
+                      </div>
+                      <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size="xs" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
