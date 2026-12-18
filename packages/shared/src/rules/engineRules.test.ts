@@ -132,11 +132,15 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     expect(t4.disclosure.summary).toContain('顺位第一');
   });
 
-  it('has full 96-card deck, 12 hidden attacks, 4 dare contracts, and 42-tile board', () => {
+  it('has full 96-card deck, 12 hidden attacks, 4 dare contracts, and 60-tile board (5 altitude biomes x 12)', () => {
     expect(createStarterDeck(() => 0.3)).toHaveLength(96);
     expect(ALL_HIDDEN_ATTACK_IDS).toHaveLength(12);
     expect(ALL_DARE_IDS).toHaveLength(4);
-    expect(BOARD_TILES).toHaveLength(42);
+    expect(BOARD_TILES).toHaveLength(60);
+    expect(SUMMIT_TILE_INDEX).toBe(59);
     expect(BOARD_TILES[SUMMIT_TILE_INDEX].type).toBe('summit');
+    for (let z = 0; z < 5; z++) {
+      expect(BOARD_TILES.filter((t) => t.zoneIndex === z)).toHaveLength(12);
+    }
   });
 });

@@ -18,7 +18,7 @@ import {
 import type { GameActionPayload, RoomConfigUpdatePayload } from '../types/protocol.js';
 import { ALL_DARE_IDS, DARE_CONTRACTS, PARTY_TRUTH_QUESTIONS, type DareContractId } from '../data/dares.js';
 import { ALL_HIDDEN_ATTACK_IDS, HIDDEN_ATTACK_POOL, type HiddenAttackId } from '../data/hiddenAttacks.js';
-import { BOARD_TILES, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
+import { BOARD_TILES, DEFAULT_MAX_ROUNDS, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
 import { createStarterDeck, shuffleArray, WHY_QTE_PROMPTS, ZHANBO_LINES } from '../data/cards.js';
 import { PLAYER_COLORS, ROLE_DEFINITIONS } from '../data/roles.js';
 import {
@@ -95,7 +95,7 @@ export class GameRoomEngine {
       enableSandbox: false,
       botSpeed: 'normal',
       preferredFinale: 'random',
-      maxRounds: 16,
+      maxRounds: DEFAULT_MAX_ROUNDS,
       turnTimeoutSec: 0,
       nightTimeoutSec: 0,
       tutorialLesson: null,
@@ -1642,7 +1642,7 @@ export class GameRoomEngine {
         break;
       }
       case 'summit': {
-        this.addLog(`🎉 ${player.name} 率先踏上第 42 格【创界山巅】！！`, 'victory', 'ZHANBO');
+        this.addLog(`🎉 ${player.name} 率先踏上第 ${SUMMIT_TILE_INDEX + 1} 格【凛冬创界山巅】！！`, 'victory', 'ZHANBO');
         break;
       }
       default:

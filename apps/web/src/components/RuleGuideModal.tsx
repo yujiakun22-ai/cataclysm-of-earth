@@ -73,7 +73,7 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
                 <h3 className="text-sm font-black text-amber-200">🏆 怎么赢？（一句话目标）</h3>
                 <p className="mt-1.5 text-amber-100/90">
                   这是一款<strong>「跑图竞速 + 隐藏身份推理 + 混装卡牌互坑 + 跨界小游戏决胜」</strong>的多人桌游。
-                  通过白天掷 20 面骰攀登 42 格乐高【创界山】，率先登顶（或坚持到第 16 轮）就会触发<strong>【飞跃创界山】跨界决胜小游戏</strong>，赢下决赛即可加冕冠军！
+                  通过白天掷 20 面骰攀登 60 格凛冬史诗【创界山】（黑松苔谷 ➔ 峭壁古堡 ➔ 黑曜熔隙 ➔ 寒霜冰脊 ➔ 凛冬雪巅），率先登顶（或坚持到第 22 轮）就会触发<strong>【飞跃创界山】跨界决胜小游戏</strong>，赢下决赛即可加冕冠军！
                 </p>
               </div>
 
@@ -116,7 +116,7 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
                   <span>🧱 迷宫高墙（撞墙停步弃1牌）</span>
                   <span>🕳️ 暗黑裂隙（踩中扣1血停步）</span>
                   <span>⛩️ 神鬼契约（免死+2暗牌）</span>
-                  <span>🏔️ 第42格（开启创界山决赛）</span>
+                  <span>🏔️ 第60格（凛冬雪巅开启决赛）</span>
                 </div>
               </div>
             </>
@@ -210,7 +210,7 @@ export function RuleGuideModal({ open, onClose }: RuleGuideModalProps) {
                   <Mountain className="h-4 w-4" /> 晋级规则与场外幽灵
                 </div>
                 <p className="mt-1">
-                  首位未签契约者登上第 42 格【创界山巅】（或到达第 16 轮）时，领跑的 2–4 名存活玩家晋级决赛圈；<strong>其余所有未晋级和前期阵亡玩家化作【场外捣乱幽灵】</strong>，每人手握 2 张专属捣乱卡实时搅局！
+                  首位未签契约者登上第 60 格【凛冬创界山巅】（或到达第 22 轮）时，领跑的 2–4 名存活玩家晋级决赛圈；<strong>其余所有未晋级和前期阵亡玩家化作【场外捣乱幽灵】</strong>，每人手握 2 张专属捣乱卡实时搅局！
                 </p>
               </div>
 

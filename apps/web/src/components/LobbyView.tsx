@@ -95,15 +95,15 @@ export function LobbyView() {
     return (
       <div className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-8">
         <div className="mb-6 text-center">
-          <div className="mb-2.5 inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/15 px-4 py-1 text-xs font-semibold text-amber-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            致敬《爱情公寓3》飞跃创界山 · 4–8 人在线策略派对桌游
+          <div className="mb-2.5 inline-flex items-center gap-2 rounded-full border border-[#b8925e]/50 bg-[#142030]/80 px-4 py-1 text-xs font-semibold text-[#e8c688] shadow">
+            <Sparkles className="h-3.5 w-3.5 text-sky-300" />
+            凛冬铁峰 · 60 格五重史诗创界山 · 4–8 人在线策略派对桌游
           </div>
-          <h1 className="bg-gradient-to-r from-amber-200 via-orange-300 to-rose-400 bg-clip-text text-4xl font-black tracking-tight text-transparent sm:text-5xl">
+          <h1 className="bg-gradient-to-r from-sky-100 via-[#edd3a4] to-[#c4924c] bg-clip-text text-4xl font-black tracking-tight text-transparent drop-shadow sm:text-5xl">
             开天辟地之大地的裂变
           </h1>
-          <p className="mx-auto mt-2.5 max-w-2xl text-xs text-amber-100/75 sm:text-sm">
-            10 分钟打完下方 3 节单人速成短局即可吃透全部机制，直接拉上 8 位好友开黑！
+          <p className="mx-auto mt-2.5 max-w-2xl text-xs text-slate-300 sm:text-sm">
+            10 分钟打完下方 3 节单人速成短局即可吃透全部机制，与好友并肩攀登 60 格凛冬雪巅！
           </p>
         </div>
 
@@ -153,7 +153,7 @@ export function LobbyView() {
                       ? 'border-emerald-300 bg-gradient-to-b from-emerald-900/80 via-emerald-950/90 to-slate-950 shadow-[0_5px_0_#064e3b,0_0_26px_rgba(52,211,153,0.3)]'
                       : done
                         ? 'border-amber-300/55 bg-gradient-to-b from-amber-950/65 to-stone-950/95 shadow-[0_4px_0_#451a03]'
-                        : 'border-amber-200/25 bg-gradient-to-b from-stone-900/85 to-stone-950/95 shadow-[0_4px_0_#1c1917] hover:border-amber-300/60'
+                        : 'border-[#b8925e]/30 bg-gradient-to-b from-[#1a2432]/90 to-[#0e141e]/95 shadow-[0_4px_0_#090d14] hover:border-sky-300/50'
                   }`}
                 >
                   <div>
@@ -472,19 +472,27 @@ export function LobbyView() {
                 </div>
               </div>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3">
-                <div>
-                  <div className="text-xs font-bold text-emerald-200">🌱 萌新友好渐进节奏（推荐 8 人局）</div>
-                  <div className="text-[11px] text-stone-400">前2轮白天热身 · 第3轮开黑夜 · 第4轮起每3轮1次密室</div>
+              <div>
+                <label className="text-xs text-slate-300">
+                  对局回合上限（60 格山脉默认 22 轮）
+                </label>
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  {([18, 22, 26] as const).map((r) => (
+                    <button
+                      key={r}
+                      disabled={!isHost}
+                      onClick={() => updateConfig({ maxRounds: r })}
+                      className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        view.config.maxRounds === r
+                          ? 'bg-[#c89748] text-slate-950'
+                          : 'bg-[#17212e] text-slate-300 hover:bg-[#223042]'
+                      } disabled:opacity-60`}
+                    >
+                      {r} 轮{r === 22 ? ' (推荐)' : ''}
+                    </button>
+                  ))}
                 </div>
-                <input
-                  type="checkbox"
-                  disabled={!isHost}
-                  checked={view.config.progressivePacing}
-                  onChange={(e) => updateConfig({ progressivePacing: e.target.checked })}
-                  className="h-4 w-4 accent-emerald-400"
-                />
-              </label>
+              </div>
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">
                 <div>
@@ -503,7 +511,7 @@ export function LobbyView() {
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3">
                 <div>
                   <div className="text-xs font-bold text-emerald-200">🌱 萌新友好渐进节奏（推荐 8 人局）</div>
-                  <div className="text-[11px] text-stone-400">前2轮白天热身 · 第3轮开黑夜 · 第4轮起每3轮1次密室</div>
+                  <div className="text-[11px] text-slate-400">前2轮白天热身 · 第3轮开黑夜 · 第4轮起每3轮1次密室</div>
                 </div>
                 <input
                   type="checkbox"

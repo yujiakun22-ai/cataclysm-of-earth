@@ -170,8 +170,9 @@ export interface TruthDisclosure {
 }
 
 export interface BoardTile {
-  index: number; // 0..41
-  stepNumber: number; // 1..42
+  index: number; // 0..59
+  stepNumber: number; // 1..60
+  zoneIndex: number; // 0..4 (5 altitude biomes x 12 tiles)
   ring: 'outer' | 'middle' | 'mountain' | 'summit';
   type: TileType;
   label: string;

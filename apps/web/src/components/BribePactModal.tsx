@@ -243,7 +243,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
               <Flame className="h-4 w-4 text-purple-400" /> 神鬼契约祭坛（12 隐藏攻击）
             </h3>
             <p className="mt-1 text-[11px] text-purple-200/75">
-              代价：失去直登 42 格优先权；收益：获得 <strong>1 次致死免死庇护</strong> + 从 4 张神鬼隐藏攻击中任选 2 张暗牌！
+              代价：失去直登 60 格优先权；收益：获得 <strong>1 次致死免死庇护</strong> + 从 4 张神鬼隐藏攻击中任选 2 张暗牌！
             </p>
 
             {myPublic.hasPact ? (

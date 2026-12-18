@@ -33,7 +33,7 @@ export const RoomConfigUpdateSchema = z.object({
   enableSandbox: z.boolean().optional(),
   botSpeed: BotSpeedSchema.optional(),
   preferredFinale: FinaleMinigamePreferenceSchema.optional(),
-  maxRounds: z.number().int().min(8).max(20).optional(),
+  maxRounds: z.number().int().min(8).max(30).optional(),
   progressivePacing: z.boolean().optional(),
 });
 
@@ -41,7 +41,7 @@ export const NightSkillActionSchema = z.object({
   type: z.literal('NIGHT_SKILL'),
   skillAction: z.enum(['PRIMARY', 'SECONDARY', 'SKIP']),
   targetPlayerId: z.string().optional(),
-  targetTileIndex: z.number().int().min(1).max(40).optional(),
+  targetTileIndex: z.number().int().min(1).max(58).optional(),
 });
 
 export const HiddenAttackIdSchema = z.enum([
@@ -168,7 +168,7 @@ export const GameActionSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('GHOST_PLACE_PRANK'),
-    targetTileIndex: z.number().int().min(1).max(40).optional(),
+    targetTileIndex: z.number().int().min(1).max(58).optional(),
   }),
   NightSkillActionSchema,
 ]);

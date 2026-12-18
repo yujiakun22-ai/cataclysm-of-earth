@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SUMMIT_TILE_INDEX } from '@cataclysm/shared';
 import { GameRoomEngine } from '../engine/gameEngine.js';
 import { projectRoomForViewer } from '../projector/viewProjector.js';
 import { evaluatePokerHand } from './showdownPlugin.js';
@@ -39,7 +40,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     engine.fillBots(hostId);
     engine.startGame(hostId);
 
-    engine.state.players[0].position = 41;
+    engine.state.players[0].position = SUMMIT_TILE_INDEX;
     engine.triggerChuangjieFinale(hostId, '测试登顶');
     expect(engine.state.phase).toBe('FINALE_MINIGAME');
     expect(engine.state.finale?.id).toBe('showdown');
