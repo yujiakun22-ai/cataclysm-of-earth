@@ -17,7 +17,7 @@ flowchart LR
 
     subgraph Shared ["packages/shared（前后端共享）"]
         Types["TS 类型 & Zod 校验协议"]
-        Defs["职业系别 / 96 卡牌 / 42格地图静态配置表"]
+        Defs["职业系别 / 96 卡牌 / 60格五重海拔地图静态配置表"]
         Rules["纯函数确定性规则与禁词校验器"]
     end
 
@@ -170,12 +170,12 @@ export interface FinaleMinigamePlugin<TState = unknown> {
   - 依据自身职业任务计算动作收益（例如：血量 ≤2 且落后者高权重签署神鬼契约；妖侠高权重掷骰修步；盗贼积极囤元宝放 4 元宝大冒险）。
   - 模拟人类思考延迟（1.2–2.8 秒），避免瞬间出牌压迫真人。
 
-### 6.4 真 3D 七重通天创界山与 2.5D 轻享双模实现要点（Three.js + SVG）
-- **360° 螺旋圣峰与 2.5D 展开坐标**：`themes.ts` 中的 `tileWorldPose(index)` 将 42 格沿等弧长收窄的 360° 螺旋（约 2.24 圈、逐圈严格内缩保证高空俯瞰零重叠）分布于 7 层生态悬崖之上（第 42 格居中于 `y = 8.52` 圣殿祭坛）；`tilePoint(index)` 则将其映射为 2.5D 正面七重蛇形天梯，确保轻享视图无需旋转即可一屏全览全部 42 格。
-- **模块化程序化 3D 与高清深度分层**：`spireTextures.ts` 与 `spireSceneBuilder.ts` 零外部模型依赖地生成 256×256 格面釉彩印刻贴图（格号与矢量微标天然参与 3D 深度遮挡，避免背面透字）、胡桃木纹、石材凹凸、流瀑、云海与自定义 GLSL 暮色穹顶/彩虹光环 Shader；悬链/刻度/护栏柱/灯笼使用 `InstancedMesh` 批渲染，可选 MSAA `EffectComposer + UnrealBloomPass + OutputPass`（异常自动回退直出渲染），像素比上限 `1.75` 并带完整 `dispose()` 回收。
-- **球面缓转跟拍与遮挡防护**：`ThreeLegoBoard.tsx` 采用最短角球面插值驱动开场运镜、回合/移动自动缓转跟拍（手动拖拽即刻中断并让出控制权）、选目标自动抬升视角、出牌动作宽景自动构图，以及「全景 / 俯瞰 / 转90° / 定位我 / 复位」切换；射线检测（配屏幕空间 42px 磁吸兜底，供拖拽卡牌直投棋子使用）与 `CSS2DRenderer` 玩家铭牌均结合 `spireCoreRadius(y)` 过滤/淡化背面遮挡对象。
-- **拖拽瞄准与独立常驻特效层**：`CardDragOverlay.tsx` 基于 Pointer Events 实现手牌拖拽、浮动可用对象托盘与发光贝塞尔瞄准箭（拖拽时临时锁定 `OrbitControls`）；`cardActionFx3D.ts` 将卡牌专属 3D 特效挂载在独立 `fxGroup` 中（不随 `state:snapshot` 重建 `dynamicGroup` 而闪烁），前端以本地时钟跟踪 `ActionBeamView.id` 避免跨机时钟偏差，`CardActionShowcase.tsx` 在顶部以 `z-[56]` 同步展示约 5.2 秒的 A ➔ B 播报横幅并实时追加中断结算结果（`FAKE_TRUTH` 与 `TRUTH` 文案完全一致）。
-- **零 WebGL 兜底**：`BoardArt.tsx` + `LiteBoard25D.tsx` 使用纯 React + SVG 同步呈现七重通天圣峰（星盘外环、悬链、瀑布、彩虹光环与 4 件道具）、棋子、障碍、落点高亮、拖拽磁吸拾取与动态卡牌飞线/波纹特效，支持右上角一键切换或无 WebGL 环境自动降级。
+### 6.4 真 3D 凛冬铁峰创界山、四季气候与全端交互要点（Three.js + SVG + Touch）
+- **60 格五重海拔攀登坐标与零穿模净空**：`themes.ts` 中的 `tileWorldPose(index)` 将 60 格按 5 大海拔带（每带 12 格）沿等弧长收窄的 360° 盘山石阶（约 2.8 圈、总拔高至 `SUMMIT_DAIS_Y = 14.85`，主雪峰延伸至 `19.6`）分布于五大生态山体之上，并收紧核心岩柱半径（`spireCoreRadius(y)` 留足 `0.74 * scale` 净空）与内向约束崖壁噪声，同时在 `spireSceneBuilder.ts` 中对冷杉、箭楼、冰柱与远景岩峰施加 `isNearAnyTile` 净空守卫，确保全部 60 格零穿模遮挡；`tilePoint(index)` 将 60 格精准映射至 16:9 写实画卷（`1600×900`）的山体路径上。
+- **程序化史诗山脉与四季动态气候引擎**：`climateSystem.ts` 驱动随游戏时间（45s 周期）与回合自动演进（且支持手动锁定预览）的**春/夏/秋/冬四象气候**；`spireTextures.ts` 与 `spireSceneBuilder.ts` 零外部模型依赖地生成 256×256 锻铁石板贴图、冰冠第 60 格印记、斜雨、雷暴远闪、飘落红叶、雪花粒子、吹雪旗云与寒冬穹顶 Shader，冷杉林色调/云雾/光照随季节与昼夜实时插值切换，支持 MSAA `EffectComposer + UnrealBloomPass + OutputPass` 与完整 `dispose()` 回收。
+- **低仰角攀登运镜与实时 HUD 指标组件**：`ThreeLegoBoard.tsx` 采用随攀登者海拔动态抬升的低仰角攀登机位（棋子放大至 ~1.5×，支持左键 360° 旋转、右键/Shift 平移、滚轮朝光标聚焦缩放与视角快捷切换），右侧叠加 `海拔 1–60格` 标尺；`playerIndicators.tsx` 统一提供**实时格数排名引擎（`rankPlayersByProgress`）**、**防作弊脱敏兼容的 5 颗矢量爱心（`HealthHearts`，支持对手 `受伤` 半心）**与**金元宝图标（`GoldIngotIcon`）**，驱动顶部元宝胶囊、左侧实时重排攀登榜、卡牌目标托盘与黑夜选人弹窗。
+- **全端拖拽瞄准与移动端视口锚定**：`CardDragOverlay.tsx`、`HandCard.tsx` 与 `GameView.tsx` 基于 Pointer Events + 非被动 `touchmove` 锁滚与 `touch-action: none` 实现桌面与移动端零冲突拖拽出牌（手牌溢出时横向滑动与上滑/长按起牌自动分流，并具备 420ms 防移动端延迟合成点击误触保护）；在 `< 1024px` 移动端通过 `.mobile-target-tray-shell` 将 2 列名次目标托盘与全局释卡区以 `position: fixed` 动态锚定在手牌区正上方可见视口内；`cardActionFx3D.ts` 与 `CardActionShowcase.tsx` 同步播放约 5.2 秒的 3D/2.5D 卡牌专属特效与顶栏播报横幅。
+- **史诗写实画卷 2.5D 模式与零 WebGL 兜底**：`BoardArt.tsx` + `LiteBoard25D.tsx` 基于全幅 16:9 暗黑写实厚涂山脉底图（`winter_iron_peak_25d.jpg`）铺设 60 格透视菱形锻铁石阶，同步渲染四季动态气象（斜雨/闪电/落叶/暴雪与吹雪旗云）、篝火/火盆微光、红警报爆闪、实时 D20 点数、高辨识度人仔棋子与动态卡牌飞线特效，支持右上角一键切换或无 WebGL 环境自动降级。
 
 ### 6.5 双模通信与 GitHub Pages 零后端 P2P 架构
 - **单一真源跨端引擎（`packages/shared/src/runtime/`）**：主状态机 `CataclysmGameEngine`、3 款终局小游戏插件及 `projectRoomForViewer` 视野裁剪器完全剥离 Node 专属依赖（随机数统一改用 `globalThis.crypto.getRandomValues`，日志通过可选 `EngineLogger` 接口注入），由 `apps/server` 与浏览器端共享同一份规则实现，彻底消除双份维护漂移。
