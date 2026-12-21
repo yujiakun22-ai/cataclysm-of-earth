@@ -1946,7 +1946,7 @@ export class GameRoomEngine {
       if (this.checkVictory()) return { ok: true };
     }
 
-    this.resolveLandingTile(player);
+    this.resolveLandingTile(player, stoppedBy);
     this.checkPositionQuests(player);
     if (!player.isAlive) {
       if (!this.checkVictory()) this.advanceDayTurn();
@@ -1990,7 +1990,10 @@ export class GameRoomEngine {
     return { ok: true };
   }
 
-  private resolveLandingTile(player: ServerPlayerState): void {
+  private resolveLandingTile(
+    player: ServerPlayerState,
+    stoppedBy: 'none' | 'maze' | 'dark_rift' | 'pact_gate' = 'none',
+  ): void {
     if (!player.isAlive) {
       this.logger.logMatchAudit?.(this.state.roomCode, 'GAME:ANOMALY', {
         reason: 'dead_player_landing_tile',
@@ -2089,7 +2092,7 @@ export class GameRoomEngine {
         break;
       }
       case 'maze_slot': {
-        if (!dyn.hasMazeWall) {
+        if (!dyn.hasMazeWall && stoppedBy !== 'maze') {
           if (player.hand.length < this.getMaxHandSize(player)) {
             const deckIdx = this.state.deck.findIndex((c) => c.kind === 'chaos_maze');
             let barricade: CardInstance;
@@ -2152,12 +2155,12 @@ export class GameRoomEngine {
             'ZHANBO',
           );
         } else if (hazardRoll < 0.6) {
-          this.applyDamage(player, 1, '绝壁裂隙带落石砸伤');
           this.addLog(
             `🪨 绝壁落石！${player.name} 躲避不及被碎石砸中，承受 1 点伤害（HP -1）！`,
             'danger',
             'ZHANBO',
           );
+          this.applyDamage(player, 1, '绝壁裂隙带落石砸伤');
         } else {
           this.addGold(player, 2);
           this.movePlayer(player, 2, 'walk');
@@ -3604,7 +3607,6 @@ export class GameRoomEngine {
 
       // Notice: log & outcomeText look IDENTICAL to a real Truth disclosure so nobody knows they bluffed!
       if (shouldDealRealDamage) {
-        this.applyDamage(player, intr.damage, `攻击破防·${intr.sourceLabel}`, attacker);
         outcomeText = `${player.name} 手牌不足且情报已尽，惨遭破防（HP -${intr.damage}）· ${fakeDisclosure.summary}`;
         outcomeTone = 'danger';
         this.addLog(
@@ -3612,6 +3614,7 @@ export class GameRoomEngine {
           'danger',
           'ZHANBO',
         );
+        this.applyDamage(player, intr.damage, `攻击破防·${intr.sourceLabel}`, attacker);
       } else {
         const rewardLabel = goldReward > 0 ? `+${goldReward} 元宝` : '情报已满/身份公开，+0 元宝';
         outcomeText = `${player.name} 说出真心话（${rewardLabel}）· ${fakeDisclosure.summary}`;
@@ -3634,7 +3637,6 @@ export class GameRoomEngine {
       const disclosure = this.discloseTruth(player);
 
       if (shouldDealRealDamage) {
-        this.applyDamage(player, intr.damage, `攻击破防·${intr.sourceLabel}`, attacker);
         outcomeText = `${player.name} 手牌不足且情报已尽，惨遭破防（HP -${intr.damage}）· ${disclosure.summary}`;
         outcomeTone = 'danger';
         this.addLog(
@@ -3642,6 +3644,7 @@ export class GameRoomEngine {
           'danger',
           'ZHANBO',
         );
+        this.applyDamage(player, intr.damage, `攻击破防·${intr.sourceLabel}`, attacker);
       } else {
         const rewardLabel = goldReward > 0 ? `+${goldReward} 元宝` : '情报已满/身份公开，+0 元宝';
         outcomeText = `${player.name} 说出真心话（${rewardLabel}）· ${disclosure.summary}`;

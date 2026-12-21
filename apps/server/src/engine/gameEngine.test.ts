@@ -1878,13 +1878,20 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(engine.state.tiles[mazeSlotTile.index].mazeWallDurability).toBe(1);
 
     // Second hit: stops at wall, deducts -1 gold toll, durability 1 -> 0, wall breaks!
+    // Must NOT award empty maze_slot pickup (free chaos_maze card or +1 gold refund) to the wall-breaker!
     engine.state.activePlayerIndex = 2;
     p2.gold = 2;
+    p2.hand = [
+      { uid: 'p2_h1', kind: 'uno_skip', family: 'uno', name: 'UNO1', description: 'u', requiresTarget: true, isAttack: false },
+      { uid: 'p2_h2', kind: 'uno_skip', family: 'uno', name: 'UNO2', description: 'u', requiresTarget: true, isAttack: false },
+    ];
     p2.position = mazeSlotTile.index - 2;
     p2.dayHasActedPrimary = false;
     expect(engine.handleAction(p2.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
     expect(p2.position).toBe(mazeSlotTile.index);
-    expect(p2.gold).toBe(1); // -1 gold toll!
+    expect(p2.gold).toBe(1); // -1 gold toll (NOT refunded!)
+    expect(p2.hand).toHaveLength(1); // Lost 1 card to wall, did NOT receive a free barricade card!
+    expect(p2.hand.some((c) => c.kind === 'chaos_maze')).toBe(false);
     expect(engine.state.tiles[mazeSlotTile.index].hasMazeWall).toBe(false);
     expect(engine.state.tiles[mazeSlotTile.index].mazeWallDurability).toBe(0);
   });
@@ -1912,15 +1919,28 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(p0.hp).toBe(5);
 
     // Case B: hazardRoll = 0.45 (0.3..0.6) -> lose 1 HP, stays on hazardTile
+    // Also test lethal hazard log ordering: cause log (绝壁落石) precedes death log (💀)!
     p0.position = hazardTile.index - 2;
-    p0.hp = 5;
+    p0.hp = 1;
+    p0.hasPactRevive = false;
     p0.dayHasActedPrimary = false;
+    const logLenBeforeLethalHaz = engine.state.logs.length;
     const seqB = [0.1, 0.5, 0.45]; // [D20=3 (+2 steps), addLog rng, hazardRoll=0.45]
     let iB = 0;
     (engine as unknown as { rng: () => number }).rng = () => seqB[iB++] ?? 0.45;
     expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
     expect(p0.position).toBe(hazardTile.index);
-    expect(p0.hp).toBe(4);
+    expect(p0.hp).toBe(0);
+    expect(p0.isAlive).toBe(false);
+    const hazLogs = engine.state.logs.slice(logLenBeforeLethalHaz);
+    const causeIdx = hazLogs.findIndex((l) => l.text.includes('绝壁落石'));
+    const deathIdx = hazLogs.findIndex((l) => l.text.includes('💀'));
+    expect(causeIdx).toBeGreaterThanOrEqual(0);
+    expect(deathIdx).toBeGreaterThan(causeIdx);
+    // Revive p0 for Case C
+    p0.isAlive = true;
+    p0.isGhost = false;
+    engine.state.activePlayerIndex = 0;
 
     // Case C: hazardRoll = 0.8 (>= 0.6) -> +2 gold AND +2 tiles!
     p0.position = hazardTile.index - 2;
@@ -1985,6 +2005,9 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(p1.truthDefensesCount).toBe(1);
 
     // 2. FAKE_TRUTH with 1 card (stratagem_deceive) + 4 tiers exhausted ALSO takes 1 real HP damage (no bluff leak)
+    // Verify lethal breakthrough log ordering: cause log (破防实伤) precedes death log (💀)!
+    p1.hp = 1;
+    p1.hasPactRevive = false;
     p1.hand = [
       {
         uid: 'dec_break',
@@ -2006,10 +2029,21 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
       requiresTarget: true,
       isAttack: true,
     });
+    const logLenBeforeBreak = engine.state.logs.length;
     expect(engine.handleAction(p0.id, { type: 'PLAY_CARD', cardUid: 'stk_break_2', targetPlayerId: p1.id }).ok).toBe(true);
     expect(engine.handleAction(p1.id, { type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' }).ok).toBe(true);
-    expect(p1.hp).toBe(3); // Still took 1 real HP damage!
+    expect(p1.hp).toBe(0); // Still took 1 real HP damage!
+    expect(p1.isAlive).toBe(false);
     expect(p0.damageDealt).toBe(2);
+    const breakLogs = engine.state.logs.slice(logLenBeforeBreak);
+    const breakCauseIdx = breakLogs.findIndex((l) => l.text.includes('破防实伤'));
+    const breakDeathIdx = breakLogs.findIndex((l) => l.text.includes('💀'));
+    expect(breakCauseIdx).toBeGreaterThanOrEqual(0);
+    expect(breakDeathIdx).toBeGreaterThan(breakCauseIdx);
+    // Revive p1 for 借刀杀人 tests below
+    p1.isAlive = true;
+    p1.isGhost = false;
+    p1.hp = 3;
 
     // 3. stratagem_borrow_knife: reject invalid proxy (self or target), accept explicit proxyPlayerId, reward proxy on DISCARD_ALL
     p0.cardsPlayedThisTurn = 0;
