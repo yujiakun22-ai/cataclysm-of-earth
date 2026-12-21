@@ -242,7 +242,7 @@ export function CardTargetTray({
               </button>
             ) : (
               <span className="hidden shrink-0 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-stone-300 sm:inline-block">
-                拖回空白处或按 Esc 取消
+                空白处松手保留选牌 · 右键或 Esc 取消
               </span>
             )}
           </div>
@@ -268,6 +268,7 @@ export function CardTargetTray({
                     ? { type: 'hidden', id: pickSource.id }
                     : { type: 'dare', id: pickSource.id },
                 opp,
+                goalSteps,
               );
               const previewCls =
                 preview.tone === 'warn'

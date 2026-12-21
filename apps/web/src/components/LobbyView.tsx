@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Camera, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, ShieldAlert, Sparkles, Trash2, Upload, UserPlus, Users, Wrench } from 'lucide-react';
+import { BookOpen, Bot, Camera, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, Upload, UserPlus, Users, Wrench } from 'lucide-react';
 import type { SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 
@@ -293,7 +293,9 @@ export function LobbyView() {
               {busyAction ? '正在建立房间通道…' : '创建房间（我是房主）'}
             </button>
 
-            {savedSession && (
+            {savedSession &&
+              ((transportMode === 'p2p' && savedSession.mode === 'p2p-guest') ||
+                (transportMode === 'server' && (!savedSession.mode || savedSession.mode === 'server'))) && (
               <button
                 disabled={!connected}
                 onClick={() => attemptReconnect()}
@@ -361,12 +363,12 @@ export function LobbyView() {
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs text-amber-100/60">
-          <span>
-            运行模式：
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[#b8925e]/30 bg-[#0d141e]/85 px-4 py-2.5 text-xs text-amber-100/75 shadow-lg">
+          <span className="inline-flex items-center gap-1.5">
+            <span>连接状态：</span>
             {transportMode === 'p2p' ? (
               <span className="font-bold text-cyan-300">
-                ● 🌐 GitHub 在线试玩引擎已就绪（单人零延迟秒开 · 6位房号 WebRTC 跨网直连）
+                ● 纯浏览器 P2P 引擎就绪（单人秒开 · 6位房号 WebRTC 直连）
               </span>
             ) : (
               <span className={connected ? 'font-bold text-emerald-400' : 'font-bold text-rose-400'}>
@@ -374,15 +376,36 @@ export function LobbyView() {
               </span>
             )}
           </span>
-          {transportMode === 'server' && !connected && (
+          <div
+            role="group"
+            aria-label="联机运行模式切换"
+            className="inline-flex items-center rounded-xl border border-amber-400/30 bg-black/50 p-0.5"
+          >
             <button
               type="button"
-              onClick={() => switchTransportMode('p2p')}
-              className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25"
+              aria-pressed={transportMode === 'server'}
+              onClick={() => switchTransportMode('server')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                transportMode === 'server'
+                  ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
             >
-              <Globe className="h-3 w-3" /> 切换至纯浏览器 P2P 试玩模式
+              <Server className="h-3 w-3" /> 权威服模式
             </button>
-          )}
+            <button
+              type="button"
+              aria-pressed={transportMode === 'p2p'}
+              onClick={() => switchTransportMode('p2p')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                transportMode === 'p2p'
+                  ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/60'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Globe className="h-3 w-3" /> 纯浏览器 P2P
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -391,6 +414,23 @@ export function LobbyView() {
   // Waiting Lobby Inside Room
   const myPublic = view.players.find((p) => p.id === view.me?.playerId);
   const isHost = Boolean(myPublic?.isHost);
+  const readyCount = view.players.filter((p) => p.isReady).length;
+  const emptySeatCount = Math.max(0, Math.min(view.config.maxPlayers, 8) - view.players.length);
+
+  const applyCustomRounds = () => {
+    const trimmed = customRoundsInput.trim();
+    if (!trimmed || trimmed === '0') {
+      setCustomRoundsInput('');
+      updateConfig({ maxRounds: 0 });
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 99) {
+      updateConfig({ maxRounds: parsed });
+    } else {
+      showToast('自定义回合上限需为 5–99 的整数，留空或填 0 表示不限制', 'error');
+    }
+  };
 
   const copyCode = () => {
     navigator.clipboard?.writeText(view.roomCode);
@@ -404,36 +444,49 @@ export function LobbyView() {
   };
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-5xl flex-col justify-center px-4 py-8">
-      <div className="wood-panel rounded-3xl p-6 sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-500/20 pb-5">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-              客厅等待大厅 · 6–8 人完整桌游
+    <div className="mx-auto flex min-h-screen max-w-6xl flex-col justify-center px-3 py-3 sm:px-4 sm:py-4">
+      <div className="wood-panel rounded-3xl p-4 sm:p-5">
+        {/* Compact Waiting Room Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/20 pb-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div>
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                <span>客厅等待大厅 · 4–8 人策略桌游</span>
+                <span className="rounded-full border border-white/15 bg-black/35 px-2 py-[1px] text-[10px] font-bold text-slate-300">
+                  {transportMode === 'p2p' ? '🌐 P2P 直连' : '🖥️ 权威服'}
+                </span>
+              </div>
+              <h1 className="mt-0.5 text-xl font-black text-amber-100 sm:text-2xl">
+                开天辟地之大地的裂变
+              </h1>
             </div>
-            <h1 className="mt-1 text-2xl font-black text-amber-100 sm:text-3xl">
-              开天辟地之大地的裂变
-            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={copyCode}
               title="点击复制 6 位房间码"
-              className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 font-mono text-lg font-black tracking-widest text-amber-300 transition hover:bg-amber-500/25"
+              className="flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 font-mono text-base font-black tracking-widest text-amber-300 transition hover:bg-amber-500/25"
             >
               <span>{view.roomCode}</span>
-              <Copy className="h-4 w-4" />
+              <Copy className="h-3.5 w-3.5" />
             </button>
             <button
               onClick={copyInviteLink}
-              className="btn-tactile btn-tactile-cyan flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black"
+              className="btn-tactile btn-tactile-cyan flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black"
             >
               <Link2 className="h-3.5 w-3.5" /> 复制邀请链接
             </button>
             <button
+              type="button"
+              onClick={() => setShowGuideModal(true)}
+              className="flex items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/20"
+            >
+              <BookOpen className="h-3.5 w-3.5" /> 图鉴
+            </button>
+            <button
               onClick={leaveRoom}
-              className="rounded-xl border border-stone-600 px-3 py-2 text-xs text-stone-300 hover:bg-stone-800"
+              className="rounded-xl border border-stone-600 px-3 py-1.5 text-xs text-stone-300 hover:bg-stone-800"
             >
               离开房间
             </button>
@@ -441,140 +494,199 @@ export function LobbyView() {
         </div>
 
         {transportMode === 'p2p' && p2pRole === 'host' && (
-          <div className="mt-4 rounded-xl border border-cyan-400/35 bg-cyan-950/40 px-3.5 py-2 text-xs text-cyan-100">
-            🌐 <strong>GitHub P2P 联机模式：</strong>当前由你的浏览器充当权威主机，请保持本标签页开启直至对局结束；把上方邀请链接发给 3–7 位好友即可跨网直连开黑！
+          <div className="mt-2.5 rounded-xl border border-cyan-400/35 bg-cyan-950/40 px-3 py-1.5 text-[11px] text-cyan-100">
+            🌐 <strong>P2P 主机模式：</strong>当前由你的浏览器担任房主主机，请保持本标签页开启直至对局结束；把邀请链接发给好友即可跨网直连。
           </div>
         )}
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-3">
-          {/* Player Roster */}
-          <div className="lg:col-span-2">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-amber-200">
-                <Users className="h-4 w-4 text-amber-400" />
-                已入座玩家（{view.players.length} / {view.config.maxPlayers}）
-              </h2>
-              {isHost && (
-                <div className="flex gap-2">
-                  <button
-                    onClick={addBot}
-                    disabled={view.players.length >= view.config.maxPlayers}
-                    className="flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+        {/* Balanced 2-Column Workspace (Zero Dead Void, Fits 1280x768 & 1440x900 Above the Fold) */}
+        <div className="mt-3.5 grid items-stretch gap-4 lg:grid-cols-12">
+          {/* Left: Player Roster + Finale Minigame Selector */}
+          <div className="flex flex-col justify-between gap-3 lg:col-span-7">
+            <div>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-xs font-black text-amber-200 sm:text-sm">
+                  <Users className="h-4 w-4 text-amber-400" />
+                  已入座玩家（{view.players.length} / {view.config.maxPlayers}）
+                  <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold text-stone-300">
+                    已就绪 {readyCount}/{view.players.length}
+                  </span>
+                </h2>
+                {isHost && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={addBot}
+                      disabled={view.players.length >= view.config.maxPlayers}
+                      className="flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+                    >
+                      <Bot className="h-3.5 w-3.5" /> +1 AI
+                    </button>
+                    <button
+                      onClick={fillBots}
+                      disabled={view.players.length >= view.config.maxPlayers}
+                      className="rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-bold text-stone-950 hover:bg-cyan-400 disabled:opacity-40"
+                    >
+                      一键补满 AI
+                    </button>
+                    <button
+                      onClick={removeBot}
+                      className="rounded-lg border border-stone-600 px-2.5 py-1 text-xs text-stone-300 hover:bg-stone-800"
+                    >
+                      移走 AI
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleAvatarFileChange}
+                className="hidden"
+              />
+              <div className="grid gap-2 sm:grid-cols-2">
+                {view.players.map((p) => {
+                  const isSelfRow = p.id === view.me?.playerId;
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/20 bg-black/35 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div
+                          className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/25 text-xs font-black text-white shadow"
+                          style={{ backgroundColor: p.colorHex }}
+                        >
+                          {p.avatarUrl ? (
+                            <img
+                              src={p.avatarUrl}
+                              alt={p.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <span>{p.isBot ? '🤖' : p.name.slice(0, 1)}</span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 text-xs font-bold text-amber-50 sm:text-sm">
+                            <span className="truncate">{p.name}</span>
+                            {p.isHost && (
+                              <span className="shrink-0 rounded bg-amber-500/25 px-1 py-0.5 text-[10px] text-amber-300">
+                                房主
+                              </span>
+                            )}
+                            {isSelfRow && (
+                              <span className="shrink-0 rounded bg-emerald-500/25 px-1 py-0.5 text-[10px] text-emerald-300">
+                                你
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] text-stone-400">
+                            <span className="truncate">
+                              {p.isBot ? 'AI 补位' : p.isConnected ? '在线' : '重连中...'}
+                            </span>
+                            {isSelfRow && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={avatarUploading}
+                                  onClick={() => avatarInputRef.current?.click()}
+                                  className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-amber-300 hover:text-amber-200 disabled:opacity-50"
+                                >
+                                  <Camera className="h-2.5 w-2.5" />
+                                  {avatarUploading ? '上传中' : p.avatarUrl ? '换头像' : '设头像'}
+                                </button>
+                                {p.avatarUrl && (
+                                  <button
+                                    type="button"
+                                    disabled={avatarUploading}
+                                    onClick={() => void clearAvatar(p.name)}
+                                    className="shrink-0 text-stone-400 hover:text-stone-200 disabled:opacity-50"
+                                  >
+                                    重置
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          p.isReady
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-stone-700/60 text-stone-400'
+                        }`}
+                      >
+                        {p.isReady ? '已准备' : '未准备'}
+                      </span>
+                    </div>
+                  );
+                })}
+                {Array.from({ length: emptySeatCount }).map((_, idx) => (
+                  <div
+                    key={`empty_${idx}`}
+                    className="flex h-[54px] items-center justify-between rounded-xl border border-dashed border-amber-500/15 bg-black/15 px-3 text-[11px] text-stone-500"
                   >
-                    <Bot className="h-3.5 w-3.5" /> +1 AI
-                  </button>
-                  <button
-                    onClick={fillBots}
-                    disabled={view.players.length >= view.config.maxPlayers}
-                    className="rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-bold text-stone-950 hover:bg-cyan-400 disabled:opacity-40"
-                  >
-                    一键补满 AI
-                  </button>
-                  <button
-                    onClick={removeBot}
-                    className="rounded-lg border border-stone-600 px-2.5 py-1 text-xs text-stone-300 hover:bg-stone-800"
-                  >
-                    移走 AI
-                  </button>
-                </div>
-              )}
+                    <span>空席位 #{view.players.length + idx + 1} · 等待好友加入</span>
+                    {isHost && (
+                      <button
+                        type="button"
+                        onClick={addBot}
+                        className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-500/20"
+                      >
+                        + 补 AI
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
 
-            <input
-              ref={avatarInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              onChange={handleAvatarFileChange}
-              className="hidden"
-            />
-            <div className="grid gap-3 sm:grid-cols-2">
-              {view.players.map((p) => {
-                const isSelfRow = p.id === view.me?.playerId;
-                return (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between rounded-xl border border-amber-500/20 bg-black/35 px-4 py-3"
-                >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/25 text-sm font-black text-white shadow"
-                      style={{ backgroundColor: p.colorHex }}
-                    >
-                      {p.avatarUrl ? (
-                        <img
-                          src={p.avatarUrl}
-                          alt={p.name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <span>{p.isBot ? '🤖' : p.name.slice(0, 1)}</span>
-                      )}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-1.5 text-sm font-bold text-amber-50">
-                        <span>{p.name}</span>
-                        {p.isHost && (
-                          <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-300">
-                            房主
-                          </span>
-                        )}
-                        {isSelfRow && (
-                          <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                            你
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] text-stone-400">
-                        <span>{p.isBot ? 'AI 展博补位机器人' : p.isConnected ? '在线' : '断线重连中...'}</span>
-                        {isSelfRow && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={avatarUploading}
-                              onClick={() => avatarInputRef.current?.click()}
-                              className="inline-flex items-center gap-0.5 font-semibold text-amber-300 hover:text-amber-200 disabled:opacity-50"
-                            >
-                              <Camera className="h-3 w-3" />
-                              {avatarUploading ? '上传中' : p.avatarUrl ? '换头像' : '设头像'}
-                            </button>
-                            {p.avatarUrl && (
-                              <button
-                                type="button"
-                                disabled={avatarUploading}
-                                onClick={() => void clearAvatar(p.name)}
-                                className="text-stone-400 hover:text-stone-200 disabled:opacity-50"
-                              >
-                                重置
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                      p.isReady
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-stone-700/60 text-stone-400'
-                    }`}
+            {/* Finale Minigame Selector cleanly tucked below Player Roster */}
+            <div className="rounded-2xl border border-amber-500/20 bg-black/30 px-3.5 py-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-amber-200">🏔️ 创界山终局跨界小游戏</label>
+                <span className="text-[10px] text-stone-400">登顶或达轮次上限时触发决赛</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {(
+                  [
+                    ['random', '🎲 随机惊喜'],
+                    ['showdown', '🃏 极速梭哈'],
+                    ['uno_bomb', '💣 UNO炸弹'],
+                    ['bacardi_guess', '🍾 冰锐盲猜'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    disabled={!isHost}
+                    onClick={() => updateConfig({ preferredFinale: id })}
+                    className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                      view.config.preferredFinale === id
+                        ? 'bg-amber-500 text-stone-950 shadow'
+                        : 'bg-stone-800/90 text-stone-300 hover:bg-stone-700'
+                    } disabled:opacity-60`}
                   >
-                    {p.isReady ? '已准备' : '未准备'}
-                  </span>
-                </div>
-                );
-              })}
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Room Rules Config */}
-          <div className="flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-black/30 p-4">
-            <div className="space-y-4">
-              <h3 className="text-sm font-bold text-amber-200">房间规则设定</h3>
+          {/* Right: Compact Room Rules Config with 2x2 Checkbox Grid */}
+          <div className="flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-black/30 p-3.5 lg:col-span-5">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-amber-200">房间规则设定</h3>
+                {!isHost && <span className="text-[10px] text-stone-400">仅房主可调整</span>}
+              </div>
 
               <div>
-                <label className="text-xs text-stone-300">人数上限</label>
-                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                <label className="text-[11px] font-semibold text-stone-300">人数上限</label>
+                <div className="mt-1 grid grid-cols-4 gap-1.5">
                   {[4, 6, 7, 8].map((n) => (
                     <button
                       key={n}
@@ -594,14 +706,14 @@ export function LobbyView() {
 
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs text-slate-300">
-                    对局回合上限（默认不限制）
+                  <label className="text-[11px] font-semibold text-slate-300">
+                    对局回合上限
                   </label>
                   <span className="text-[11px] font-bold text-amber-300">
                     {view.config.maxRounds > 0 ? `当前：${view.config.maxRounds} 轮` : '当前：不限制'}
                   </span>
                 </div>
-                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                <div className="mt-1 grid grid-cols-4 gap-1.5">
                   {([0, 18, 22, 26] as const).map((r) => (
                     <button
                       key={r}
@@ -629,39 +741,14 @@ export function LobbyView() {
                       value={customRoundsInput}
                       onChange={(e) => setCustomRoundsInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key !== 'Enter') return;
-                        const trimmed = customRoundsInput.trim();
-                        if (!trimmed || trimmed === '0') {
-                          setCustomRoundsInput('');
-                          updateConfig({ maxRounds: 0 });
-                          return;
-                        }
-                        const parsed = Number.parseInt(trimmed, 10);
-                        if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 99) {
-                          updateConfig({ maxRounds: parsed });
-                        } else {
-                          showToast('自定义回合上限需为 5–99 的整数，留空或填 0 表示不限制', 'error');
-                        }
+                        if (e.key === 'Enter') applyCustomRounds();
                       }}
-                      placeholder="自定义 5–99 轮（留空则不限制）"
+                      placeholder="自定义 5–99 轮（留空不限制）"
                       className="min-w-0 flex-1 rounded-lg border border-slate-600/50 bg-[#0f1722] px-2.5 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
                     />
                     <button
                       type="button"
-                      onClick={() => {
-                        const trimmed = customRoundsInput.trim();
-                        if (!trimmed || trimmed === '0') {
-                          setCustomRoundsInput('');
-                          updateConfig({ maxRounds: 0 });
-                          return;
-                        }
-                        const parsed = Number.parseInt(trimmed, 10);
-                        if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 99) {
-                          updateConfig({ maxRounds: parsed });
-                        } else {
-                          showToast('自定义回合上限需为 5–99 的整数，留空或填 0 表示不限制', 'error');
-                        }
-                      }}
+                      onClick={applyCustomRounds}
                       className="rounded-lg bg-[#223042] px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:bg-[#2d4057]"
                     >
                       应用
@@ -670,115 +757,109 @@ export function LobbyView() {
                 )}
               </div>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">
-                <div>
-                  <div className="text-xs font-bold text-amber-100">启用隐藏职业【昆仑奴】</div>
-                  <div className="text-[11px] text-stone-400">全局禁言免疫警报 + 免疫长老指认</div>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={!isHost}
-                  checked={view.config.enableKunlunSlave}
-                  onChange={(e) => updateConfig({ enableKunlunSlave: e.target.checked })}
-                  className="h-4 w-4 accent-amber-500"
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3">
-                <div>
-                  <div className="text-xs font-bold text-emerald-200">🌱 萌新友好渐进节奏（推荐 8 人局）</div>
-                  <div className="text-[11px] text-slate-400">前2轮白天热身 · 第3轮开黑夜 · 第4轮起每3轮1次密室</div>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={!isHost}
-                  checked={view.config.progressivePacing}
-                  onChange={(e) => updateConfig({ progressivePacing: e.target.checked })}
-                  className="h-4 w-4 accent-emerald-400"
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">
-                <div>
-                  <div className="text-xs font-bold text-amber-100">聚会整活模式（真心话词库）</div>
-                  <div className="text-[11px] text-stone-400">机制情报暴露外，额外弹出聚会整活题</div>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={!isHost}
-                  checked={view.config.enablePartyTruthDare}
-                  onChange={(e) => updateConfig({ enablePartyTruthDare: e.target.checked })}
-                  className="h-4 w-4 accent-amber-500"
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3">
-                <div>
-                  <div className="text-xs font-bold text-cyan-200">🛠️ 沙盒工具（单人练手）</div>
-                  <div className="text-[11px] text-stone-400">房主可一键领元宝、切黑夜、直达终局小游戏</div>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={!isHost}
-                  checked={view.config.enableSandbox}
-                  onChange={(e) => updateConfig({ enableSandbox: e.target.checked })}
-                  className="h-4 w-4 accent-cyan-400"
-                />
-              </label>
-
+              {/* Compact 2x2 Rule Checkboxes */}
               <div>
-                <label className="text-xs text-stone-300">创界山终局跨界小游戏</label>
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      ['random', '🎲 随机惊喜'],
-                      ['showdown', '🃏 极速梭哈'],
-                      ['uno_bomb', '💣 UNO炸弹'],
-                      ['bacardi_guess', '🍾 冰锐盲猜'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      disabled={!isHost}
-                      onClick={() => updateConfig({ preferredFinale: id })}
-                      className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
-                        view.config.preferredFinale === id
-                          ? 'bg-amber-500 text-stone-950'
-                          : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
-                      } disabled:opacity-60`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                <div className="mb-1 text-[11px] font-semibold text-stone-300">特色规则开关</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex cursor-pointer flex-col justify-between gap-1 rounded-xl border border-amber-500/15 bg-black/30 p-2.5 transition hover:border-amber-400/35">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-xs font-bold leading-tight text-amber-100">隐藏职业【昆仑奴】</span>
+                      <input
+                        type="checkbox"
+                        disabled={!isHost}
+                        checked={view.config.enableKunlunSlave}
+                        onChange={(e) => updateConfig({ enableKunlunSlave: e.target.checked })}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber-500"
+                      />
+                    </div>
+                    <span className="text-[10px] leading-snug text-stone-400">禁言免警报 · 免疫查验</span>
+                  </label>
+
+                  <label className="flex cursor-pointer flex-col justify-between gap-1 rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-2.5 transition hover:border-emerald-400/45">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-xs font-bold leading-tight text-emerald-200">🌱 萌新渐进节奏</span>
+                      <input
+                        type="checkbox"
+                        disabled={!isHost}
+                        checked={view.config.progressivePacing}
+                        onChange={(e) => updateConfig({ progressivePacing: e.target.checked })}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-emerald-400"
+                      />
+                    </div>
+                    <span className="text-[10px] leading-snug text-slate-400">前2轮白天 · 第3轮开夜</span>
+                  </label>
+
+                  <label className="flex cursor-pointer flex-col justify-between gap-1 rounded-xl border border-amber-500/15 bg-black/30 p-2.5 transition hover:border-amber-400/35">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-xs font-bold leading-tight text-amber-100">聚会整活词库</span>
+                      <input
+                        type="checkbox"
+                        disabled={!isHost}
+                        checked={view.config.enablePartyTruthDare}
+                        onChange={(e) => updateConfig({ enablePartyTruthDare: e.target.checked })}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber-500"
+                      />
+                    </div>
+                    <span className="text-[10px] leading-snug text-stone-400">真心话附加聚会整活题</span>
+                  </label>
+
+                  <label className="flex cursor-pointer flex-col justify-between gap-1 rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-2.5 transition hover:border-cyan-400/45">
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="text-xs font-bold leading-tight text-cyan-200">🛠️ 沙盒练习工具</span>
+                      <input
+                        type="checkbox"
+                        disabled={!isHost}
+                        checked={view.config.enableSandbox}
+                        onChange={(e) => updateConfig({ enableSandbox: e.target.checked })}
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-cyan-400"
+                      />
+                    </div>
+                    <span className="text-[10px] leading-snug text-stone-400">领元宝 · 切黑夜 · 跳终局</span>
+                  </label>
                 </div>
               </div>
             </div>
 
-            <div className="mt-6">
-              {isHost ? (
-                <button
-                  onClick={startGame}
-                  disabled={view.players.length < 4}
-                  className="btn-tactile btn-tactile-amber flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-black disabled:opacity-45"
-                >
-                  <Play className="h-4 w-4" />
-                  开始大地的裂变！（需 ≥4 人）
-                </button>
-              ) : (
-                !view.isSpectator && (
-                  <button
-                    onClick={toggleReady}
-                    className={`w-full rounded-xl py-3 text-sm font-black transition ${
-                      myPublic?.isReady
-                        ? 'bg-stone-700 text-stone-200 hover:bg-stone-600'
-                        : 'bg-emerald-500 text-stone-950 hover:bg-emerald-400'
-                    }`}
-                  >
-                    {myPublic?.isReady ? '取消准备' : '点击准备'}
-                  </button>
-                )
-              )}
+            <div className="mt-3 rounded-xl border border-rose-500/25 bg-rose-950/25 px-2.5 py-1.5 text-[10px] leading-relaxed text-rose-200/85">
+              🚨 <strong>牌桌铁律：</strong>开局后聊天室禁止说出「为什么」，违者响红警报并罚喝冰锐！
             </div>
+          </div>
+        </div>
+
+        {/* Full-Width Above-the-Fold Primary Action Bar */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-amber-500/20 pt-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-300">
+            <span className="font-bold text-amber-200">
+              {view.players.length >= 4
+                ? `✅ 已满 ${view.players.length} 人，随时可以开局！`
+                : `⏳ 还差 ${4 - view.players.length} 人开局（可点「一键补满 AI」立刻开玩）`}
+            </span>
+          </div>
+
+          <div className="w-full sm:w-auto sm:min-w-[270px]">
+            {isHost ? (
+              <button
+                onClick={startGame}
+                disabled={view.players.length < 4}
+                className="btn-tactile btn-tactile-amber flex w-full items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-black disabled:opacity-45"
+              >
+                <Play className="h-4 w-4" />
+                开始大地的裂变！（{view.players.length}/{view.config.maxPlayers}）
+              </button>
+            ) : (
+              !view.isSpectator && (
+                <button
+                  onClick={toggleReady}
+                  className={`w-full rounded-xl px-6 py-2.5 text-sm font-black transition ${
+                    myPublic?.isReady
+                      ? 'bg-stone-700 text-stone-200 hover:bg-stone-600'
+                      : 'bg-emerald-500 text-stone-950 hover:bg-emerald-400'
+                  }`}
+                >
+                  {myPublic?.isReady ? '取消准备' : '点击准备'}
+                </button>
+              )
+            )}
           </div>
         </div>
       </div>

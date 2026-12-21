@@ -102,6 +102,7 @@ export function getTargetPreviewHint(
     | { type: 'hidden'; id: HiddenAttackId }
     | { type: 'dare'; id: DareContractId },
   target: PlayerPublicView,
+  goalSteps = 60,
 ): TargetPreviewHint {
   if (source.type === 'dare') {
     if (target.hasShield) {
@@ -120,7 +121,7 @@ export function getTargetPreviewHint(
     const map: Record<HiddenAttackId, string> = {
       dim_strike: '下回合改掷 0/1/2 异种骰',
       swap_pos: `与对方第 ${target.position + 1} 格互换`,
-      sky_maze: `在前方第 ${Math.min(41, target.position + 2)} 格砸高墙`,
+      sky_maze: `在前方第 ${Math.min(Math.max(1, goalSteps - 1), Math.max(2, target.position + 2))} 格砸高墙`,
       steal_copy: target.handCount > 0 ? '复制 1 张手牌 + 搜刮元宝' : '对方空手 · 仅搜刮元宝',
       double_why: '发起高压禁词 QTE',
       force_bacardi: 'HP -1 且微醺',

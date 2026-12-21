@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   BellRing,
+  ChevronDown,
+  ChevronRight,
   Dice5,
   Flame,
   Ghost,
+  Info,
   Lightbulb,
   LogOut,
   Moon,
@@ -12,6 +15,8 @@ import {
   Sun,
   Volume2,
   VolumeX,
+  Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -21,6 +26,7 @@ import {
   HIDDEN_ATTACK_POOL,
   ROLE_DEFINITIONS,
   type ActionBeamView,
+  type BotSpeedMode,
   type CardInstance,
   type ClientGameView,
   type HiddenAttackId,
@@ -48,6 +54,37 @@ interface GameViewProps {
   view: ClientGameView;
 }
 
+const HIDDEN_ATTACK_SUBTITLES: Record<HiddenAttackId, string> = {
+  dim_strike: '改掷0/1/2异骰',
+  swap_pos: '与目标互换格位',
+  sky_maze: '前方直接砸高墙',
+  steal_copy: '复制1牌+偷1元宝',
+  double_why: '高压红警报QTE',
+  force_bacardi: '领跑2人-1血微醺',
+  extend_night: '锁定下轮必黑夜',
+  gold_siphon: '吸首富2颗元宝',
+  pact_reflect: '受击免伤反2血',
+  uno_storm: '反转·全员退1弃1',
+  card_seal: '破盾-1血+定身',
+  earth_cataclysm: '暴退最多10格',
+};
+
+const BOT_SPEED_ORDER: readonly BotSpeedMode[] = ['paused', 'slow', 'normal', 'fast'];
+const BOT_SPEED_LABELS: Record<BotSpeedMode, string> = {
+  paused: '⏸ AI暂停',
+  slow: '🐢 AI慢速',
+  normal: '▶ AI标准',
+  fast: '⚡ AI极速',
+};
+
+interface InspectedPowerInfo {
+  key: string;
+  title: string;
+  badge: string;
+  desc: string;
+  statusNote: string;
+}
+
 export function GameView({ view }: GameViewProps) {
   const {
     sendAction,
@@ -65,6 +102,8 @@ export function GameView({ view }: GameViewProps) {
   } = useGameStore();
 
   const [showRoleCard, setShowRoleCard] = useState(true);
+  const [sandboxBarOpen, setSandboxBarOpen] = useState(true);
+  const [inspectedPower, setInspectedPower] = useState<InspectedPowerInfo | null>(null);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [now, setNow] = useState(() => Date.now());
   const lastSeenHpEventIdRef = useRef<string | null>(null);
@@ -457,7 +496,7 @@ export function GameView({ view }: GameViewProps) {
         return;
       }
 
-      if (dist >= 6) {
+      if (dist >= 10) {
         ev.preventDefault();
         beginDragFromPending(pending, ev.clientX, ev.clientY);
       }
@@ -500,12 +539,9 @@ export function GameView({ view }: GameViewProps) {
             cardUid: active.card.uid,
             targetPlayerId: hit.targetId,
           });
-        } else if (active.movedDistance < 14) {
-          // Held in place -> keep card selected with target tray popped open for tapping/clicking
-          setSelectedCardUid(active.card.uid);
         } else {
-          // Released in empty space -> cancel
-          setSelectedCardUid(null);
+          // Dropped on blank space (not over a valid target): keep card selected with target tray open for effortless picking!
+          setSelectedCardUid(active.card.uid);
         }
       } else if (hit.isOverSelfZone) {
         setSelectedCardUid(null);
@@ -534,6 +570,7 @@ export function GameView({ view }: GameViewProps) {
 
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        setInspectedPower(null);
         cancelAllTargeting();
       }
     };
@@ -603,6 +640,12 @@ export function GameView({ view }: GameViewProps) {
 
   useEffect(() => () => clearHoldTimer(), [clearHoldTimer]);
 
+  useEffect(() => {
+    if (view.phase === 'LOBBY' || view.phase === 'GAME_OVER') {
+      setInspectedPower(null);
+    }
+  }, [view.phase, view.roomCode]);
+
   const handleCardPointerDown = (card: CardInstance, e: ReactPointerEvent<HTMLButtonElement>) => {
     if (!canPlayCards) return;
     if (e.pointerType === 'mouse' && e.button !== 0) {
@@ -627,8 +670,8 @@ export function GameView({ view }: GameViewProps) {
     };
     pendingDragRef.current = pending;
 
-    // Brief press-and-hold lifts the card & pops targets on both desktop and mobile touch
-    const holdDelayMs = e.pointerType === 'touch' ? 210 : card.requiresTarget ? 150 : 0;
+    // Desktop uses pure >=10px movement threshold (no 150ms long-press click hijack); touch retains gentle press-and-hold
+    const holdDelayMs = e.pointerType === 'touch' ? 210 : 0;
     if (holdDelayMs > 0) {
       holdTimerRef.current = window.setTimeout(() => {
         if (
@@ -677,14 +720,51 @@ export function GameView({ view }: GameViewProps) {
     setSelectedCardUid(selectedCardUid === card.uid ? null : card.uid);
   };
 
+  const toggleInspectedPower = (info: InspectedPowerInfo) => {
+    setInspectedPower((prev) => (prev?.key === info.key ? null : info));
+  };
+
   const handleHiddenAttackClick = (id: HiddenAttackId) => {
-    if (!isMyDayTurn) return;
     const def = HIDDEN_ATTACK_POOL[id];
+    if (!isMyDayTurn) {
+      toggleInspectedPower({
+        key: `hidden:${id}`,
+        title: `[${def.code}] ${def.name}`,
+        badge: def.requiresTarget ? '指定目标暗牌' : '全场/自身暗牌',
+        desc: def.description,
+        statusNote: '当前非你的白天回合，轮到你时点击即可免费发动（不占每回合 2 张手牌上限）。',
+      });
+      return;
+    }
+    setInspectedPower(null);
     if (!def.requiresTarget) {
       sendAction({ type: 'PLAY_HIDDEN_ATTACK', attackId: id });
       return;
     }
     setSelectedHiddenAttack(selectedHiddenAttack === id ? null : id);
+  };
+
+  const handleKunlunPowerClick = (mode: 'BOOST_SELF' | 'KNOCK_LEADER') => {
+    const energy = me?.kunlunEnergy ?? 0;
+    const ready = isMyDayTurn && energy >= 3;
+    if (!ready) {
+      toggleInspectedPower({
+        key: `kunlun:${mode}`,
+        title: mode === 'BOOST_SELF' ? '💳 钞能力 · 怒冲 4 格' : '💥 钞能力 · 击退头名',
+        badge: `点卡能量 ${energy}/3`,
+        desc:
+          mode === 'BOOST_SELF'
+            ? '消耗 3 点点卡能量，强行向前冲刺 4 格并立刻摸取 1 张精选神卡，同时推进昆仑奴秘密任务！'
+            : '消耗 3 点点卡能量，强行将当前领跑对手打退 4 格并直接击碎其法力护盾，同时推进昆仑奴秘密任务！',
+        statusNote:
+          energy < 3
+            ? `能量尚未攒满（当前 ${energy}/3）：开局自带 1 点，每次黑夜静修自动 +1 能量，满 3 点即可在白天回合爆发！`
+            : '点卡能量已满 3/3！等待轮到你的白天回合即可随时爆发。',
+      });
+      return;
+    }
+    setInspectedPower(null);
+    void sendAction({ type: 'KUNLUN_CASH_POWER', mode });
   };
 
   const activePlayer = view.players.find((p) => p.id === view.activePlayerId);
@@ -1071,6 +1151,101 @@ export function GameView({ view }: GameViewProps) {
             </div>
           )}
 
+          {/* Floating Collapsible Sandbox Quick Bar directly on the board surface */}
+          {view.config.enableSandbox &&
+            Boolean(myPublic?.isHost) &&
+            !showTargetTray &&
+            !(selectingGoldDare && isMyDayTurn) && (
+              <div className="absolute bottom-10 left-3 z-20 max-w-[calc(100%-24px)]">
+                {sandboxBarOpen ? (
+                  <div className="ornate-panel flex flex-wrap items-center gap-1.5 rounded-xl border-cyan-400/50 bg-[#0b1622]/92 px-2.5 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
+                    <button
+                      type="button"
+                      onClick={() => setSandboxBarOpen(false)}
+                      title="收起沙盒快捷条"
+                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2 py-1 font-black text-cyan-200 transition hover:bg-cyan-500/30"
+                    >
+                      <Wrench className="h-3 w-3" />
+                      <span>沙盒快捷条</span>
+                      <ChevronDown className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'ADD_GOLD' })}
+                      className="rounded-lg border border-amber-400/45 bg-amber-500/15 px-2 py-1 font-bold text-amber-200 transition hover:bg-amber-500/25"
+                    >
+                      💰 +5元宝
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'FORCE_NIGHT' })}
+                      className="rounded-lg border border-indigo-400/45 bg-indigo-500/15 px-2 py-1 font-bold text-indigo-200 transition hover:bg-indigo-500/25"
+                    >
+                      🌙 切黑夜
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'OPEN_BRIBE_PACT' })}
+                      className="rounded-lg border border-purple-400/45 bg-purple-500/15 px-2 py-1 font-bold text-purple-200 transition hover:bg-purple-500/25"
+                    >
+                      ⛩️ 密室
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'showdown' })
+                      }
+                      className="rounded-lg border border-sky-400/35 bg-sky-500/10 px-2 py-1 font-bold text-sky-200 transition hover:bg-sky-500/20"
+                    >
+                      🃏 梭哈
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'uno_bomb' })
+                      }
+                      className="rounded-lg border border-orange-400/35 bg-orange-500/10 px-2 py-1 font-bold text-orange-200 transition hover:bg-orange-500/20"
+                    >
+                      💣 UNO
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'bacardi_guess' })
+                      }
+                      className="rounded-lg border border-teal-400/35 bg-teal-500/10 px-2 py-1 font-bold text-teal-200 transition hover:bg-teal-500/20"
+                    >
+                      🍾 冰锐
+                    </button>
+                    {view.players.some((p) => p.isBot) && (
+                      <button
+                        type="button"
+                        title="点击切换 AI 行动速度"
+                        onClick={() => {
+                          const idx = BOT_SPEED_ORDER.indexOf(view.config.botSpeed);
+                          const next = BOT_SPEED_ORDER[(idx + 1) % BOT_SPEED_ORDER.length];
+                          void sendAction({ type: 'SET_BOT_SPEED', speed: next });
+                        }}
+                        className="rounded-lg border border-slate-500/45 bg-slate-800/80 px-2 py-1 font-bold text-slate-200 transition hover:border-cyan-300/60 hover:text-white"
+                      >
+                        {BOT_SPEED_LABELS[view.config.botSpeed]}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setSandboxBarOpen(true)}
+                    className="ornate-panel inline-flex items-center gap-1 rounded-xl border-cyan-400/55 bg-[#0b1622]/90 px-2.5 py-1 text-[11px] font-black text-cyan-200 shadow-xl backdrop-blur-md transition hover:border-cyan-300 hover:bg-[#112438]"
+                  >
+                    <Wrench className="h-3 w-3" />
+                    <span>🛠️ 沙盒快捷条</span>
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
+
           {/* Routine Floating Broadcast Pill (tucked bottom-right; hidden while targeting or showcase active) */}
           {showBigBroadcast &&
             latestLog &&
@@ -1192,50 +1367,150 @@ export function GameView({ view }: GameViewProps) {
 
             {/* Hidden Attack Slots & Kunlun Cash Power Bar */}
             {((me?.hiddenAttacks.length ?? 0) > 0 || me?.roleId === 'kunlun_slave') && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/35 px-3 py-1.5 text-xs">
+              <div className="relative flex flex-wrap items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/35 px-3 py-1.5 text-xs">
+                {/* Lightweight Explanation Popover (works off-turn, when energy < 3, and on touch devices) */}
+                {inspectedPower && (
+                  <div
+                    role="dialog"
+                    aria-label={inspectedPower.title}
+                    className="ornate-panel absolute bottom-full left-0 z-40 mb-2 w-full max-w-md rounded-2xl border-purple-300/60 bg-[#121626]/98 p-3 text-xs shadow-2xl backdrop-blur-md"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-black text-amber-200">{inspectedPower.title}</span>
+                        <span className="rounded-full border border-purple-400/45 bg-purple-500/20 px-2 py-[1px] text-[10px] font-bold text-purple-200">
+                          {inspectedPower.badge}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="关闭说明"
+                        onClick={() => setInspectedPower(null)}
+                        className="rounded-md p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <p className="mt-1.5 leading-relaxed text-slate-100">{inspectedPower.desc}</p>
+                    <p className="mt-1.5 rounded-lg border border-white/10 bg-black/35 px-2 py-1 text-[11px] text-amber-200/90">
+                      {inspectedPower.statusNote}
+                    </p>
+                  </div>
+                )}
+
                 {me && me.hiddenAttacks.length > 0 && (
-                  <>
-                    <span className="font-black text-purple-200">🌑 神鬼隐藏暗牌：</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-black text-purple-200">🌑 神鬼暗牌：</span>
                     {me.hiddenAttacks.map((atkId) => {
                       const def = HIDDEN_ATTACK_POOL[atkId];
                       const active = selectedHiddenAttack === atkId;
+                      const subtitle = HIDDEN_ATTACK_SUBTITLES[atkId] ?? def.description;
+                      const isInspected = inspectedPower?.key === `hidden:${atkId}`;
                       return (
-                        <button
+                        <div
                           key={atkId}
-                          disabled={!isMyDayTurn}
-                          onClick={() => handleHiddenAttackClick(atkId)}
-                          title={def.description}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                          className={`inline-flex items-stretch overflow-hidden rounded-lg border transition ${
                             active
-                              ? 'border-fuchsia-300 bg-fuchsia-600 text-white'
-                              : 'border-purple-400/60 bg-purple-900/70 text-purple-100 hover:bg-purple-800'
-                          } disabled:opacity-45`}
+                              ? 'border-fuchsia-300 bg-fuchsia-600 text-white shadow-[0_0_12px_rgba(217,70,239,0.55)]'
+                              : isInspected
+                                ? 'border-amber-300 bg-purple-900/90 text-purple-50'
+                                : isMyDayTurn
+                                  ? 'border-purple-400/60 bg-purple-900/75 text-purple-100 hover:bg-purple-800'
+                                  : 'border-purple-400/35 bg-purple-950/60 text-purple-100/75 hover:border-purple-300/60'
+                          }`}
                         >
-                          [{def.code}] {def.name} {def.requiresTarget ? '🎯' : '🌐'}
-                        </button>
+                          <button
+                            type="button"
+                            aria-disabled={!isMyDayTurn}
+                            onClick={() => handleHiddenAttackClick(atkId)}
+                            className="flex flex-col items-start px-2.5 py-1 text-left leading-tight"
+                          >
+                            <span className="text-[11px] font-black">
+                              [{def.code}] {def.name} {def.requiresTarget ? '🎯' : '🌐'}
+                            </span>
+                            <span className="text-[9.5px] font-semibold text-purple-200/90">
+                              {subtitle}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`查看${def.name}详细说明`}
+                            title="点击查看完整效果说明"
+                            onClick={() =>
+                              toggleInspectedPower({
+                                key: `hidden:${atkId}`,
+                                title: `[${def.code}] ${def.name}`,
+                                badge: def.requiresTarget ? '指定目标暗牌' : '全场/自身暗牌',
+                                desc: def.description,
+                                statusNote: isMyDayTurn
+                                  ? '✅ 当前是你的白天回合，点击左侧胶囊即可免费释放（不占 2 张手牌上限）。'
+                                  : '⏳ 当前非你的白天回合，轮到你时点击左侧胶囊即可免费释放。',
+                              })
+                            }
+                            className="flex items-center border-l border-white/15 px-1.5 text-purple-200/80 transition hover:bg-white/10 hover:text-white"
+                          >
+                            <Info className="h-3 w-3" />
+                          </button>
+                        </div>
                       );
                     })}
-                  </>
+                  </div>
                 )}
 
                 {me?.roleId === 'kunlun_slave' && (
-                  <div className="ml-auto flex items-center gap-2">
-                    <span className="font-bold text-cyan-300">
-                      💳 点卡能量：{me.kunlunEnergy}/3
-                    </span>
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
                     <button
-                      disabled={!isMyDayTurn || me.kunlunEnergy < 3}
-                      onClick={() => sendAction({ type: 'KUNLUN_CASH_POWER', mode: 'BOOST_SELF' })}
-                      className="flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1 text-xs font-black text-slate-950 disabled:opacity-35"
+                      type="button"
+                      onClick={() =>
+                        toggleInspectedPower({
+                          key: 'kunlun:overview',
+                          title: '💳 昆仑奴 · 100 元点卡钞能力',
+                          badge: `能量 ${me.kunlunEnergy}/3`,
+                          desc: '开局自带 1 点能量，每次黑夜静修获得 +2 元宝与 +1 点卡能量。攒满 3 点后，可在你的白天回合二选一爆发：【冲 4 格 + 摸 1 张精选神卡】或【击退当前头名 4 格并破盾】！',
+                          statusNote:
+                            me.kunlunEnergy >= 3
+                              ? isMyDayTurn
+                                ? '⚡ 能量已满！点击右侧任意按钮即可立刻发动钞能力。'
+                                : '⚡ 能量已满！轮到你的白天回合即可爆发。'
+                              : `还差 ${3 - me.kunlunEnergy} 次黑夜静修即可充能完毕。`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-950/60 px-2 py-1 font-bold text-cyan-200 transition hover:border-cyan-300 hover:bg-cyan-900/60"
                     >
-                      <Zap className="h-3 w-3" /> 钞能力冲4格
+                      <span>💳 点卡能量：{me.kunlunEnergy}/3</span>
+                      <Info className="h-3 w-3 text-cyan-300" />
                     </button>
                     <button
-                      disabled={!isMyDayTurn || me.kunlunEnergy < 3}
-                      onClick={() => sendAction({ type: 'KUNLUN_CASH_POWER', mode: 'KNOCK_LEADER' })}
-                      className="rounded-lg border border-cyan-400/60 bg-cyan-950 px-2.5 py-1 text-xs font-bold text-cyan-200 disabled:opacity-35"
+                      type="button"
+                      aria-disabled={!isMyDayTurn || me.kunlunEnergy < 3}
+                      onClick={() => handleKunlunPowerClick('BOOST_SELF')}
+                      className={`flex flex-col items-start rounded-lg px-2.5 py-1 text-left leading-tight transition ${
+                        isMyDayTurn && me.kunlunEnergy >= 3
+                          ? 'bg-cyan-400 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.45)] hover:bg-cyan-300'
+                          : 'border border-cyan-400/35 bg-cyan-950/55 text-cyan-200/70 hover:border-cyan-300/60'
+                      }`}
                     >
-                      钞能力击退头名
+                      <span className="inline-flex items-center gap-1 text-[11px] font-black">
+                        <Zap className="h-3 w-3" /> 钞能力冲4格
+                      </span>
+                      <span className="text-[9.5px] font-semibold opacity-85">
+                        耗3能量 · 进4格摸1牌
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-disabled={!isMyDayTurn || me.kunlunEnergy < 3}
+                      onClick={() => handleKunlunPowerClick('KNOCK_LEADER')}
+                      className={`flex flex-col items-start rounded-lg border px-2.5 py-1 text-left leading-tight transition ${
+                        isMyDayTurn && me.kunlunEnergy >= 3
+                          ? 'border-cyan-300 bg-cyan-900/85 text-cyan-50 shadow-[0_0_10px_rgba(34,211,238,0.35)] hover:bg-cyan-800'
+                          : 'border-cyan-400/30 bg-cyan-950/50 text-cyan-200/70 hover:border-cyan-300/60'
+                      }`}
+                    >
+                      <span className="text-[11px] font-black">💥 钞能力击退头名</span>
+                      <span className="text-[9.5px] font-semibold opacity-85">
+                        耗3能量 · 头名退4格破盾
+                      </span>
                     </button>
                   </div>
                 )}
@@ -1324,7 +1599,7 @@ export function GameView({ view }: GameViewProps) {
 
               {/* Fanned 3D Category-Themed Mixed Hand Cards */}
               <div ref={handDockRef} className="hand-fan-container min-w-0 flex-1 overflow-x-auto">
-                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2 px-3 pb-3 pt-8">
+                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2.5 px-3 pb-2.5 pt-5">
                   {me && me.hand.length === 0 && (
                     <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
                   )}
@@ -1332,8 +1607,8 @@ export function GameView({ view }: GameViewProps) {
                     const isSelected = selectedCardUid === card.uid;
                     const isDragging = dragState?.card.uid === card.uid;
                     const mid = (me.hand.length - 1) / 2;
-                    const fanDeg = Math.max(-7, Math.min(7, (idx - mid) * 2.2));
-                    const archY = Math.round(Math.abs(idx - mid) * 3);
+                    const fanDeg = Math.max(-3.5, Math.min(3.5, (idx - mid) * 1.15));
+                    const archY = Math.round(Math.abs(idx - mid) * 1.6);
                     const disabled = !canPlayCards;
                     return (
                       <HandCard

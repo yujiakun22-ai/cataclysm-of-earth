@@ -164,11 +164,11 @@
 
   .tactile-card:hover:not(:disabled) {
     z-index: 25;
-    transform: translateY(-16px) rotateX(6deg) scale(1.06) !important;
+    transform: translateY(-6px) rotateX(3deg) scale(1.03) !important;
     box-shadow:
-      0 12px 0 rgba(12, 8, 5, 0.72),
-      0 22px 34px rgba(0, 0, 0, 0.72),
-      0 0 22px rgba(251, 191, 36, 0.38);
+      0 9px 0 rgba(12, 8, 5, 0.72),
+      0 16px 26px rgba(0, 0, 0, 0.72),
+      0 0 18px rgba(251, 191, 36, 0.36);
   }
 }
 
@@ -182,11 +182,11 @@
 
 .tactile-card-selected {
   z-index: 30;
-  transform: translateY(-20px) rotateX(7deg) scale(1.08) !important;
+  transform: translateY(-12px) rotateX(4deg) scale(1.05) !important;
   box-shadow:
-    0 12px 0 rgba(120, 53, 15, 0.9),
-    0 24px 36px rgba(0, 0, 0, 0.78),
-    0 0 28px rgba(251, 191, 36, 0.65);
+    0 10px 0 rgba(120, 53, 15, 0.9),
+    0 20px 30px rgba(0, 0, 0, 0.76),
+    0 0 24px rgba(251, 191, 36, 0.62);
 }
 
 /* Category-Distinct Physical Card Shells (UNO / Poker / Stratagem / LEGO Chaos) */
@@ -859,10 +859,12 @@
 }
 
 @media (min-width: 1280px) {
-  .seat { padding: 10px 11px; font-size: 13px; }
-  .seat .avatar { width: 38px; height: 38px; }
+  .seat { padding: 9px 10px; font-size: 13px; }
+  .seat .avatar { width: 36px; height: 36px; }
+  .seat.seat-compact { padding: 5px 8px; font-size: 12px; }
+  .seat.seat-compact .avatar { width: 30px; height: 30px; }
   .feed p, .feed-heading { font-size: 13px; }
-  .feed-heading { padding-block: 14px; }
+  .feed-heading { padding-block: 9px; }
   .game-table footer .tactile-card {
     width: clamp(114px, 8.2vw, 134px);
     height: clamp(154px, 10.8vw, 172px);

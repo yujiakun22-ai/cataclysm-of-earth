@@ -196,6 +196,8 @@ interface PickablePawnMeta {
   pawnGroup: THREE.Group;
   ring: THREE.Mesh;
   labelEl: HTMLElement;
+  activeTagEl: HTMLElement | null;
+  hitMeshes: THREE.Object3D[];
   midY: number;
 }
 
@@ -266,20 +268,26 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     tileIdx: null,
   });
   const wasPickingRef = useRef(false);
+  const suppressPickCameraRef = useRef(false);
+  const deferredRebuildRef = useRef(false);
 
   const pawnMeshesRef = useRef<Map<string, THREE.Group>>(new Map());
   const pawnAnimMapRef = useRef<Map<string, PawnAnim3D>>(new Map());
   const pawnLabelsRef = useRef<PawnLabelEntry[]>([]);
+  const allOpponentMetaRef = useRef<Map<string, PickablePawnMeta>>(new Map());
   const pickableMetaRef = useRef<Map<string, PickablePawnMeta>>(new Map());
   const activeHaloRef = useRef<THREE.Mesh | null>(null);
   const activeOuterHaloRef = useRef<THREE.Mesh | null>(null);
   const activeBeaconRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
   const meRingRef = useRef<THREE.Mesh | null>(null);
   const meBeaconRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
+  const shortGoalCrownRef = useRef<{ obj: THREE.Object3D; baseY: number } | null>(null);
   const propellerRefs = useRef<THREE.Object3D[]>([]);
   const pickableObjectsRef = useRef<THREE.Object3D[]>([]);
   const diceStateRef = useRef<{ lastTs: number; spinUntil: number }>({ lastTs: 0, spinUntil: 0 });
   const syncDynamicRef = useRef<(() => void) | null>(null);
+  const syncPickableRef = useRef<(() => void) | null>(null);
+  const syncGoalVisualsRef = useRef<((goalIdx: number) => void) | null>(null);
   const fxControllerRef = useRef<CardActionFx3DController | null>(null);
   const pickAtClientPointRef = useRef<((clientX: number, clientY: number) => BoardPickHit | null) | null>(null);
 
@@ -419,13 +427,24 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
   }, [focusMeSignal]);
 
   // Auto-follow active player on turn change or movement, and lift view gently when picking a target
+  // IMPORTANT: Suppress 680ms auto flyTo completely while dragging a card so pawns stay motionless under the cursor!
   useEffect(() => {
+    if (isDraggingCard) {
+      camTweenRef.current = null;
+      if (canPickPlayer) {
+        wasPickingRef.current = true;
+        suppressPickCameraRef.current = true;
+      }
+      return;
+    }
+
     const flyTo = flyToRef.current;
     if (!flyTo) return;
     const aspect = cameraRef.current?.aspect ?? 1.55;
 
     if (canPickPlayer && !wasPickingRef.current) {
       wasPickingRef.current = true;
+      suppressPickCameraRef.current = false;
       if (autoFollow) {
         flyTo({
           phi: 0.44,
@@ -439,7 +458,9 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     }
     if (!canPickPlayer && wasPickingRef.current) {
       wasPickingRef.current = false;
-      if (autoFollow && presetRef.current === 'hero') {
+      const wasSuppressedByDrag = suppressPickCameraRef.current;
+      suppressPickCameraRef.current = false;
+      if (!wasSuppressedByDrag && autoFollow && presetRef.current === 'hero') {
         const focusP =
           view.players.find((p) => p.id === view.activePlayerId && p.isAlive) ??
           view.players.find((p) => p.id === view.me?.playerId && p.isAlive);
@@ -471,7 +492,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       durationMs: turnChanged ? 920 : 680,
       force: false,
     });
-  }, [view.activePlayerId, view.players, view.phase, autoFollow, canPickPlayer]);
+  }, [view.activePlayerId, view.players, view.phase, autoFollow, canPickPlayer, isDraggingCard]);
 
   // Main WebGL scene setup (single unified Scheme B: Sōkaizan Seven-Tier Celestial Spire)
   useEffect(() => {
@@ -703,9 +724,225 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     const spire = buildSokaizanSpire(scene, viewRef.current.lastDiceRoll?.rawRoll ?? 20);
     const trackedTexSet = new Set(spire.textures);
 
+    // Capture baseline per-tile material states so short maps can cleanly dim/fog tiles beyond goalIdx
+    // and restore them without mutating shared spire materials.
+    interface SavedTileMatState {
+      mat: THREE.MeshStandardMaterial;
+      color: THREE.Color;
+      emissive: THREE.Color;
+      emissiveIntensity: number;
+      opacity: number;
+      transparent: boolean;
+    }
+    const tileMatBaselines = new Map<number, SavedTileMatState[]>();
+    let summitCoreMesh: THREE.Mesh | null = null;
+    for (const hitObj of spire.tileHitMeshes) {
+      if (!(hitObj instanceof THREE.Mesh)) continue;
+      const tile = hitObj.userData.tile as BoardTile | undefined;
+      if (!tile) continue;
+      const rawMats = Array.isArray(hitObj.material) ? hitObj.material : [hitObj.material];
+      const uniqueMats = new Set<THREE.MeshStandardMaterial>();
+      if (tile.index === SUMMIT_TILE_INDEX) {
+        // Only index 1 (summit seal top) is unique to daisTop; indices 0 & 2 are shared brass/iron materials
+        if (rawMats[1] instanceof THREE.MeshStandardMaterial) uniqueMats.add(rawMats[1]);
+        if (hitObj.parent) {
+          for (const sibling of hitObj.parent.children) {
+            if (sibling instanceof THREE.Mesh && sibling.geometry instanceof THREE.OctahedronGeometry) {
+              summitCoreMesh = sibling;
+              break;
+            }
+          }
+        }
+      } else {
+        for (const m of rawMats) {
+          if (m instanceof THREE.MeshStandardMaterial) uniqueMats.add(m);
+        }
+      }
+      tileMatBaselines.set(
+        tile.index,
+        [...uniqueMats].map((mat) => ({
+          mat,
+          color: mat.color.clone(),
+          emissive: mat.emissive.clone(),
+          emissiveIntensity: mat.emissiveIntensity,
+          opacity: mat.opacity,
+          transparent: mat.transparent,
+        })),
+      );
+    }
+
+    // Dedicated goal overlay layer (short-map fogged tiles + movable summit crown/golden beacon)
+    const goalVisualGroup = new THREE.Group();
+    scene.add(goalVisualGroup);
+    let appliedGoalIdx: number | null = null;
+
+    const syncGoalVisuals = (goalIdx: number) => {
+      if (appliedGoalIdx === goalIdx) return;
+      appliedGoalIdx = goalIdx;
+      const isShort = goalIdx < SUMMIT_TILE_INDEX;
+
+      for (const [tileIdx, savedList] of tileMatBaselines.entries()) {
+        const locked = tileIdx > goalIdx;
+        for (const s of savedList) {
+          if (locked) {
+            s.mat.transparent = true;
+            s.mat.opacity = 0.34;
+            s.mat.color.setHex(0x3a4a5e);
+            s.mat.emissive.setHex(0x09111e);
+            s.mat.emissiveIntensity = 0.04;
+          } else {
+            s.mat.transparent = s.transparent;
+            s.mat.opacity = s.opacity;
+            s.mat.color.copy(s.color);
+            s.mat.emissive.copy(s.emissive);
+            s.mat.emissiveIntensity = s.emissiveIntensity;
+          }
+          s.mat.needsUpdate = true;
+        }
+      }
+
+      if (summitCoreMesh) {
+        summitCoreMesh.visible = !isShort;
+      }
+
+      disposeObject3D(goalVisualGroup, trackedTexSet);
+      goalVisualGroup.clear();
+      shortGoalCrownRef.current = null;
+
+      if (!isShort) {
+        summitLight.color.setHex(0x8ad8ff);
+        summitLight.position.set(0, SUMMIT_DAIS_Y + 2.2, -0.6);
+        return;
+      }
+
+      const gPose = tileWorldPose(goalIdx);
+      const gs = gPose.scale;
+      summitLight.color.setHex(0xffd66b);
+      summitLight.position.set(gPose.x, gPose.y + 2.2, gPose.z);
+
+      // 1. Semi-transparent fog shroud over locked tiles (index > goalIdx) + unused summit dais
+      const fogCapMat = new THREE.MeshBasicMaterial({
+        color: 0x0f1a2b,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      const fogPuffGeo = new THREE.SphereGeometry(0.68, 10, 8);
+      for (let idx = goalIdx + 1; idx < SUMMIT_TILE_INDEX; idx += 2) {
+        const p = tileWorldPose(idx);
+        const puff = new THREE.Mesh(fogPuffGeo, fogCapMat);
+        puff.scale.set(1.25 * p.scale, 0.38 * p.scale, 1.25 * p.scale);
+        puff.position.set(p.x, p.y + 0.32, p.z);
+        goalVisualGroup.add(puff);
+      }
+      const summitFogDome = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.15, 2.35, 0.55, 20),
+        new THREE.MeshBasicMaterial({
+          color: 0x0b1322,
+          transparent: true,
+          opacity: 0.52,
+          depthWrite: false,
+        }),
+      );
+      summitFogDome.position.set(0, SUMMIT_DAIS_Y + 0.36, 0);
+      goalVisualGroup.add(summitFogDome);
+
+      // 2. Golden Summit Crown, Halo & Vertical Beacon placed squarely on actual goalIdx
+      const crownGroup = new THREE.Group();
+      crownGroup.position.set(gPose.x, gPose.y + 0.14, gPose.z);
+      crownGroup.rotation.y = gPose.angle;
+
+      const goldRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46 * gs, 0.045, 10, 28),
+        new THREE.MeshStandardMaterial({
+          color: 0xfef08a,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 1.9,
+          roughness: 0.2,
+          metalness: 0.65,
+        }),
+      );
+      goldRing.rotation.x = Math.PI / 2;
+      goldRing.position.y = 0.04;
+      crownGroup.add(goldRing);
+
+      const beaconTex = createLightBeamTexture('#fde047');
+      const beaconBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18 * gs, 0.42 * gs, 3.6, 20, 1, true),
+        new THREE.MeshBasicMaterial({
+          map: beaconTex,
+          transparent: true,
+          opacity: 0.34,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      beaconBeam.position.y = 1.8;
+      crownGroup.add(beaconBeam);
+
+      const crownFloat = new THREE.Group();
+      const crownBaseY = 1.48;
+      crownFloat.position.y = crownBaseY;
+      const crownMat = new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.45,
+        roughness: 0.18,
+        metalness: 0.85,
+      });
+      const crownBand = new THREE.Mesh(new THREE.TorusGeometry(0.24 * gs, 0.045 * gs, 8, 20), crownMat);
+      crownBand.rotation.x = Math.PI / 2;
+      crownFloat.add(crownBand);
+      for (let pIdx = 0; pIdx < 5; pIdx++) {
+        const ang = (pIdx / 5) * Math.PI * 2;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.055 * gs, 0.24 * gs, 5), crownMat);
+        spike.position.set(Math.sin(ang) * 0.22 * gs, 0.13 * gs, Math.cos(ang) * 0.22 * gs);
+        crownFloat.add(spike);
+      }
+      crownGroup.add(crownFloat);
+      shortGoalCrownRef.current = { obj: crownFloat, baseY: crownBaseY };
+
+      const crownEl = document.createElement('div');
+      crownEl.className = 'goal-3d-badge';
+      crownEl.textContent = `👑 终点 第${goalIdx + 1}格`;
+      const crownLabel = new CSS2DObject(crownEl);
+      crownLabel.position.set(0, 2.08, 0);
+      crownLabel.renderOrder = 22;
+      crownGroup.add(crownLabel);
+
+      goalVisualGroup.add(crownGroup);
+    };
+    syncGoalVisualsRef.current = syncGoalVisuals;
+    syncGoalVisuals(viewRef.current.config.goalTileIndex ?? SUMMIT_TILE_INDEX);
+
     // 3. Dynamic Entity Layer (Pawns, Maze Walls, Dark Rifts, Ghost Wisps, Reachable Rings)
     const dynamicGroup = new THREE.Group();
     scene.add(dynamicGroup);
+
+    // Zero-rebuild lightweight target-pick state sync (prevents pawns flickering/disappearing when starting card drag!)
+    const syncPickableState = () => {
+      const canPick = callbacksRef.current.canPickPlayer;
+      pickableMetaRef.current.clear();
+      pickableObjectsRef.current = [];
+      for (const [pid, meta] of allOpponentMetaRef.current.entries()) {
+        meta.ring.visible = canPick;
+        meta.labelEl.classList.toggle('pawn-label-pickable', canPick);
+        if (!canPick) {
+          meta.labelEl.classList.remove('pawn-label-locked');
+        }
+        if (meta.activeTagEl) {
+          meta.activeTagEl.style.display = canPick ? 'none' : '';
+        }
+        if (canPick) {
+          pickableMetaRef.current.set(pid, meta);
+          for (const m of meta.hitMeshes) {
+            pickableObjectsRef.current.push(m);
+          }
+        }
+      }
+    };
+    syncPickableRef.current = syncPickableState;
 
     // 3f. Dedicated persistent Card Action VFX layer (survives snapshot rebuilds at silky 60fps!)
     const fxGroup = new THREE.Group();
@@ -723,6 +960,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       dynamicGroup.clear();
       pawnMeshesRef.current.clear();
       pawnLabelsRef.current = [];
+      allOpponentMetaRef.current.clear();
       pickableMetaRef.current.clear();
       pickableObjectsRef.current = [];
       activeHaloRef.current = null;
@@ -739,6 +977,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       }
 
       const goalIdx = curView.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
+      syncGoalVisuals(goalIdx);
 
       // 3a. Reachable landing tile highlight before rolling D20
       const mePriv = curView.me;
@@ -770,27 +1009,9 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         }
       }
 
-      // 3b. Short-lesson Finish Flag Beacon
-      if (goalIdx < SUMMIT_TILE_INDEX) {
-        const gPose = tileWorldPose(goalIdx);
-        const flagGroup = new THREE.Group();
-        flagGroup.position.set(gPose.x, gPose.y + 0.12, gPose.z);
-        flagGroup.rotation.y = gPose.angle;
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.05, 8), spire.brassMat);
-        pole.position.set(0.32 * gPose.scale, 0.52, -0.32 * gPose.scale);
-        flagGroup.add(pole);
-        const flagEl = document.createElement('div');
-        flagEl.className = 'goal-3d-badge';
-        flagEl.textContent = '🏁终点';
-        const flagObj = new CSS2DObject(flagEl);
-        flagObj.position.set(0.32 * gPose.scale, 1.12, -0.32 * gPose.scale);
-        flagObj.renderOrder = 10;
-        flagGroup.add(flagObj);
-        dynamicGroup.add(flagGroup);
-      }
-
       // 3c. Dynamic Tile Obstacles (Maze Wall aligned radially across path, Dark Rift, Ghost Wisp, Landlord Pennant)
       for (const tile of BOARD_TILES) {
+        if (tile.index > goalIdx) continue;
         const dyn = curView.tiles[tile.index];
         if (!dyn) continue;
         const pose = tileWorldPose(tile.index);
@@ -1108,8 +1329,10 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             }
           }
 
+          const isOpponentTarget = player.id !== myPlayerId && player.isAlive;
           let lockRingMesh: THREE.Mesh | null = null;
-          if (canBePicked) {
+          const opponentHitMeshes: THREE.Object3D[] = [];
+          if (isOpponentTarget) {
             const lockRing = new THREE.Mesh(
               new THREE.TorusGeometry(0.38 * pawnScale, 0.048, 10, 28),
               new THREE.MeshStandardMaterial({
@@ -1120,13 +1343,14 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             );
             lockRing.rotation.x = Math.PI / 2;
             lockRing.position.y = 0.1;
+            lockRing.visible = canBePicked;
             pawnGroup.add(lockRing);
             lockRingMesh = lockRing;
 
             built.group.traverse((child) => {
               if (child instanceof THREE.Mesh) {
                 child.userData = { pickPlayer: player };
-                pickableObjectsRef.current.push(child);
+                opponentHitMeshes.push(child);
               }
             });
           }
@@ -1137,12 +1361,13 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
           if (isMe) {
             classes.push('pawn-label-me');
             if (isActive) classes.push('pawn-label-me-active');
-          } else if (canBePicked) {
-            classes.push('pawn-label-pickable');
           } else if (isActive) {
             classes.push('pawn-label-active');
           } else if (isCrowded) {
             classes.push('pawn-label-compact');
+          }
+          if (canBePicked) {
+            classes.push('pawn-label-pickable');
           }
           nameEl.className = classes.join(' ');
 
@@ -1168,11 +1393,14 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             nameEl.appendChild(labelTxt);
           }
 
-          if (isActive && !canBePicked) {
+          let activeTagEl: HTMLElement | null = null;
+          if (isActive) {
             const activeTag = document.createElement('span');
             activeTag.className = 'pawn-active-tag';
             activeTag.textContent = isMe ? '你的回合' : '操作中';
+            if (canBePicked) activeTag.style.display = 'none';
             nameEl.appendChild(activeTag);
+            activeTagEl = activeTag;
           }
 
           const nameObj = new CSS2DObject(nameEl);
@@ -1185,12 +1413,14 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
           nameObj.renderOrder = isMe ? 30 : isActive ? 24 : canBePicked ? 18 : 5;
           pawnGroup.add(nameObj);
           pawnLabelsRef.current.push({ el: nameEl, isMe, isActive, pawnGroup });
-          if (canBePicked && lockRingMesh) {
-            pickableMetaRef.current.set(player.id, {
+          if (isOpponentTarget && lockRingMesh) {
+            allOpponentMetaRef.current.set(player.id, {
               player,
               pawnGroup,
               ring: lockRingMesh,
               labelEl: nameEl,
+              activeTagEl,
+              hitMeshes: opponentHitMeshes,
               midY: scaledTopY * 0.62,
             });
           }
@@ -1199,6 +1429,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
           pawnMeshesRef.current.set(player.id, pawnGroup);
         });
       }
+      syncPickableState();
     };
 
     syncDynamicRef.current = rebuildDynamicEntities;
@@ -1217,7 +1448,11 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     };
 
     const pickFrontPawn = (): PlayerPublicView | null => {
-      if (!callbacksRef.current.canPickPlayer || pickableObjectsRef.current.length === 0) return null;
+      if (!callbacksRef.current.canPickPlayer) return null;
+      if (pickableObjectsRef.current.length === 0 && allOpponentMetaRef.current.size > 0) {
+        syncPickableState();
+      }
+      if (pickableObjectsRef.current.length === 0) return null;
       const pawnHits = raycaster.intersectObjects(pickableObjectsRef.current, false);
       if (pawnHits.length === 0) return null;
       const cliffHits = raycaster.intersectObjects(spire.occluderMeshes, false);
@@ -1243,7 +1478,11 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     };
 
     pickAtClientPointRef.current = (clientX: number, clientY: number): BoardPickHit | null => {
-      if (!callbacksRef.current.canPickPlayer || pickableMetaRef.current.size === 0) return null;
+      if (!callbacksRef.current.canPickPlayer) return null;
+      if (pickableMetaRef.current.size === 0 && allOpponentMetaRef.current.size > 0) {
+        syncPickableState();
+      }
+      if (pickableMetaRef.current.size === 0) return null;
       const rect = renderer.domElement.getBoundingClientRect();
       if (
         rect.width <= 0 ||
@@ -1548,6 +1787,11 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         meBeaconRef.current.obj.position.y = meBeaconRef.current.baseY + Math.sin(t * 4.4) * 0.08;
         meBeaconRef.current.obj.rotation.y = t * 2.1;
       }
+      if (shortGoalCrownRef.current) {
+        shortGoalCrownRef.current.obj.position.y =
+          shortGoalCrownRef.current.baseY + Math.sin(t * 2.4) * 0.11;
+        shortGoalCrownRef.current.obj.rotation.y = t * 0.9;
+      }
       for (const rotor of propellerRefs.current) {
         rotor.rotation.y = t * 8.5;
       }
@@ -1601,8 +1845,10 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       activeBeaconRef.current = null;
       meRingRef.current = null;
       meBeaconRef.current = null;
+      shortGoalCrownRef.current = null;
       propellerRefs.current = [];
       pawnLabelsRef.current = [];
+      allOpponentMetaRef.current.clear();
       pickableMetaRef.current.clear();
       fxControllerRef.current = null;
       pickAtClientPointRef.current = null;
@@ -1611,20 +1857,42 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       camTweenRef.current = null;
       flyToRef.current = null;
       syncDynamicRef.current = null;
+      syncPickableRef.current = null;
+      syncGoalVisualsRef.current = null;
     };
   }, []);
 
-  // Disable OrbitControls while dragging a card so dragging across the board never spins the camera
+  // Disable OrbitControls & freeze any camera tween while dragging a card; flush any deferred snapshot rebuild once drag finishes
   useEffect(() => {
     if (controlsRef.current) {
       controlsRef.current.enabled = !isDraggingCard;
     }
+    if (isDraggingCard) {
+      camTweenRef.current = null;
+    } else if (deferredRebuildRef.current) {
+      deferredRebuildRef.current = false;
+      syncDynamicRef.current?.();
+    }
   }, [isDraggingCard]);
 
-  // Re-sync dynamic 3D entities whenever game state, active operator, or target-pick state changes
+  // Toggle target lock rings & pickability with ZERO mesh disposal/rebuild so pawns never flicker during drag!
   useEffect(() => {
+    syncPickableRef.current?.();
+  }, [canPickPlayer]);
+
+  // Sync short-map goal fog & golden crown beacon when goalTileIndex changes
+  useEffect(() => {
+    syncGoalVisualsRef.current?.(view.config.goalTileIndex ?? SUMMIT_TILE_INDEX);
+  }, [view.config.goalTileIndex]);
+
+  // Re-sync dynamic 3D entities whenever game state or active operator changes (deferred if player is mid-drag)
+  useEffect(() => {
+    if (isDraggingCardRef.current) {
+      deferredRebuildRef.current = true;
+      return;
+    }
     syncDynamicRef.current?.();
-  }, [view, canPickPlayer, operatingPlayerId]);
+  }, [view, operatingPlayerId]);
 
   // Sync dedicated 3D Card Action VFX controller & gently frame both caster and target on new cast
   useEffect(() => {
