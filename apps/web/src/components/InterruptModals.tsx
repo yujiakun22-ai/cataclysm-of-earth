@@ -93,10 +93,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           showcaseActive ? 'bg-black/52 pt-40 sm:pt-36' : 'bg-black/75'
         }`}
       >
-        <div className="wood-panel w-full max-w-xl rounded-3xl border-2 border-rose-500/60 p-6 shadow-2xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="defend-choice-title"
+          className="wood-panel w-full max-w-xl rounded-3xl border-2 border-rose-500/60 p-6 shadow-2xl"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-1 text-xs font-bold text-rose-300">
-              <Shield className="h-3.5 w-3.5" /> 防御二选一 · 不限时
+              <Shield className="h-3.5 w-3.5" aria-hidden="true" /> 防御二选一 · 不限时
             </span>
             {intr.remainingHits > 1 && (
               <span className="rounded-full bg-amber-500/25 px-2.5 py-0.5 text-xs font-bold text-amber-300">
@@ -134,7 +139,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             </div>
           </div>
 
-          <h2 className="mt-4 text-xl font-black text-amber-100">
+          <h2 id="defend-choice-title" className="mt-4 text-xl font-black text-amber-100">
             {intr.attackerName} 使用【{intr.sourceLabel}】攻击了 {intr.defenderName}！
           </h2>
           <p className="mt-1.5 text-xs text-stone-300">
@@ -150,10 +155,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           {isDefender && !seenTips.includes('defend') && (
             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/50 px-3 py-2 text-[11px] text-emerald-100">
               <span className="flex items-center gap-1.5">
-                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                 <strong>萌新锦囊：</strong>前期手牌比秘密值钱，优先选右边【说出真心话】免伤还能白拿 +2 元宝！
               </span>
-              <button onClick={() => dismissTip('defend')} className="shrink-0 text-emerald-300 underline">
+              <button
+                type="button"
+                aria-label="关闭防御萌新锦囊提示"
+                onClick={() => dismissTip('defend')}
+                className="shrink-0 text-emerald-300 underline"
+              >
                 知道了
               </button>
             </div>
@@ -163,7 +173,9 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             <div className="mt-5 space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <button
+                  type="button"
                   disabled={!intr.canDiscardAll}
+                  aria-label="弃光全部手牌以免疫本次攻击"
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'DISCARD_ALL' })}
                   className="flex flex-col items-start rounded-2xl border border-stone-500/50 bg-stone-900/90 p-4 text-left transition hover:border-amber-400 disabled:opacity-40"
                 >
@@ -176,6 +188,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 </button>
 
                 <button
+                  type="button"
+                  aria-label="说出真心话免疫伤害并公开下一层真实情报"
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'TRUTH' })}
                   className="flex flex-col items-start rounded-2xl border border-amber-400/70 bg-gradient-to-br from-amber-500/25 to-orange-600/25 p-4 text-left transition hover:brightness-115"
                 >
@@ -189,12 +203,14 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               {/* Secret 3rd bluff option when holding【瞒天过海】! */}
               {intr.canFakeTruth && (
                 <button
+                  type="button"
+                  aria-label="发动瞒天过海伪造假真心话"
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' })}
                   className="flex w-full items-center justify-between rounded-2xl border-2 border-yellow-400 bg-gradient-to-r from-yellow-500/30 via-amber-500/25 to-orange-500/30 p-3.5 text-left transition hover:brightness-115"
                 >
                   <div>
                     <div className="flex items-center gap-1.5 text-sm font-black text-yellow-200">
-                      <Sparkles className="h-4 w-4" /> 🎭 发动【瞒天过海】：伪造假真心话（+2 元宝）
+                      <Sparkles className="h-4 w-4" aria-hidden="true" /> 🎭 发动【瞒天过海】：伪造假真心话（+2 元宝）
                     </div>
                     <div className="mt-0.5 text-xs text-yellow-100/85">
                       消耗手牌中的【瞒天过海】，向全场播报一条天衣无缝的虚假情报误导推理！
@@ -211,10 +227,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               </span>
               {myPublic?.isHost && view.config.botSpeed === 'paused' && defenderPub?.isBot && (
                 <button
+                  type="button"
+                  aria-label="恢复 AI 自动行动"
                   onClick={() => sendAction({ type: 'SET_BOT_SPEED', speed: 'normal' })}
                   className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-3 py-1 text-xs font-black text-stone-950 hover:bg-amber-200"
                 >
-                  <Play className="h-3 w-3 fill-current" /> 恢复 AI 行动
+                  <Play className="h-3 w-3 fill-current" aria-hidden="true" /> 恢复 AI 行动
                 </button>
               )}
             </div>
@@ -244,10 +262,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           showcaseActive ? 'bg-black/55 pt-40 sm:pt-36' : 'bg-black/80'
         }`}
       >
-        <div className="wood-panel w-full max-w-lg rounded-3xl border-2 border-red-500 p-6 shadow-[0_0_50px_rgba(239,68,68,0.45)]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="why-qte-title"
+          className="wood-panel w-full max-w-lg rounded-3xl border-2 border-red-500 p-6 shadow-[0_0_50px_rgba(239,68,68,0.45)]"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/30 px-3 py-1 text-xs font-black text-red-200">
-              <AlertTriangle className="h-4 w-4" /> 🚨 灵魂拷问 QTE · 不限时
+              <AlertTriangle className="h-4 w-4" aria-hidden="true" /> 🚨 灵魂拷问 QTE · 不限时
             </span>
             <span className="text-xs text-red-300">千万别点含“为什么”的选项！</span>
           </div>
@@ -281,13 +304,14 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             </div>
           </div>
 
-          <h2 className="mt-4 text-lg font-bold text-amber-100">{intr.prompt}</h2>
+          <h2 id="why-qte-title" className="mt-4 text-lg font-bold text-amber-100">{intr.prompt}</h2>
 
           {isTarget ? (
             <div className="mt-5 space-y-2.5">
               {intr.options.map((opt) => (
                 <button
                   key={opt.id}
+                  type="button"
                   onClick={() => sendAction({ type: 'WHY_QTE_ANSWER', optionId: opt.id })}
                   className="w-full rounded-xl border border-amber-400/35 bg-stone-900/90 px-4 py-3 text-left text-sm font-bold text-amber-50 transition hover:border-amber-300 hover:bg-amber-500/20"
                 >
@@ -303,10 +327,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               </span>
               {myPublic?.isHost && view.config.botSpeed === 'paused' && targetPub?.isBot && (
                 <button
+                  type="button"
+                  aria-label="恢复 AI 自动行动"
                   onClick={() => sendAction({ type: 'SET_BOT_SPEED', speed: 'normal' })}
                   className="inline-flex items-center gap-1 rounded-lg bg-amber-300 px-3 py-1 text-xs font-black text-stone-950 hover:bg-amber-200"
                 >
-                  <Play className="h-3 w-3 fill-current" /> 恢复 AI 行动
+                  <Play className="h-3 w-3 fill-current" aria-hidden="true" /> 恢复 AI 行动
                 </button>
               )}
             </div>
@@ -325,14 +351,21 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
     const targetList = [...rawTargetList].sort(
       (a, b) => (rankedNight.byId.get(a.id)?.orderIndex ?? 0) - (rankedNight.byId.get(b.id)?.orderIndex ?? 0),
     );
-    const selected = nightTargetId || targetList[0]?.id || '';
+    const selected = targetList.some((p) => p.id === nightTargetId)
+      ? nightTargetId
+      : targetList[0]?.id || '';
 
     return (
       <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-sm">
-        <div className="w-full max-w-lg rounded-3xl border border-indigo-400/50 bg-slate-950/95 p-6 shadow-[0_0_60px_rgba(79,70,229,0.35)]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="night-action-title"
+          className="w-full max-w-lg rounded-3xl border border-indigo-400/50 bg-slate-950/95 p-6 shadow-[0_0_60px_rgba(79,70,229,0.35)]"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/25 px-3 py-1 text-xs font-bold text-indigo-200">
-              <Moon className="h-3.5 w-3.5" /> 黑桃黑夜 · 暗箱行动（不限时）
+              <Moon className="h-3.5 w-3.5" aria-hidden="true" /> 黑桃黑夜 · 暗箱行动（不限时）
             </span>
             <span
               className="rounded-full px-2.5 py-0.5 text-xs font-black text-white"
@@ -367,7 +400,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             })}
           </div>
 
-          <h2 className="mt-4 text-xl font-black text-indigo-100">
+          <h2 id="night-action-title" className="mt-4 text-xl font-black text-indigo-100">
             夜间专属技能：【{role.nightSkillName}】
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-indigo-200/80">{role.nightSkillDesc}</p>
@@ -376,10 +409,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           {!seenTips.includes('night') && (
             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-100">
               <span className="flex items-center gap-1.5">
-                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                 <strong>萌新锦囊：</strong>不知道选谁时，选格数最靠前的领跑者放技能准没错！
               </span>
-              <button onClick={() => dismissTip('night')} className="shrink-0 text-amber-300 underline">
+              <button
+                type="button"
+                aria-label="关闭黑夜萌新锦囊提示"
+                onClick={() => dismissTip('night')}
+                className="shrink-0 text-amber-300 underline"
+              >
                 知道了
               </button>
             </div>
@@ -388,12 +426,14 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           {needsTarget && targetList.length > 0 && (
             <div className="mt-4">
               <div className="mb-2 text-xs font-semibold text-indigo-200">选择技能目标：</div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="选择夜间技能目标">
                 {targetList.map((p) => {
                   const entry = rankedNight.byId.get(p.id);
                   return (
                     <button
                       key={p.id}
+                      type="button"
+                      aria-pressed={selected === p.id}
                       onClick={() => setNightTargetId(p.id)}
                       className={`flex flex-col gap-1.5 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
                         selected === p.id
@@ -426,6 +466,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
           <div className="mt-5 flex flex-wrap gap-2.5">
             <button
+              type="button"
+              aria-label={`发动夜间主技能 ${role.nightSkillName}`}
               onClick={() =>
                 sendAction({
                   type: 'NIGHT_SKILL',
@@ -441,6 +483,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             {/* Secondary specialized night skills */}
             {me.roleId === 'immortal_elder' && (
               <button
+                type="button"
+                aria-label="发动天雷诛杀（3 点破盾重创）"
                 onClick={() =>
                   sendAction({
                     type: 'NIGHT_SKILL',
@@ -451,12 +495,14 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 title="高风险剧版铁律：指中杀手/魔王造成 3 点破盾重创并公开曝光其真身；若误劈法师或好人将失去全部手牌且微醺！"
                 className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 px-3 py-3 text-xs font-black text-stone-950 shadow-lg hover:brightness-110"
               >
-                <Zap className="h-3.5 w-3.5" /> 天雷诛杀(3伤破盾)
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" /> 天雷诛杀(3伤破盾)
               </button>
             )}
 
             {me.roleId === 'mage' && (
               <button
+                type="button"
+                aria-label="发动奥术洞察（摸 2 张精选锦囊并获 1 元宝）"
                 onClick={() => sendAction({ type: 'NIGHT_SKILL', skillAction: 'SECONDARY' })}
                 className="flex-1 rounded-xl border border-sky-400/60 bg-sky-500/20 px-3 py-3 text-xs font-black text-sky-200 hover:bg-sky-500/30"
               >
@@ -466,6 +512,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
             {me.roleId === 'demon_ranger' && (
               <button
+                type="button"
+                aria-label="发动疾风换位（与目标互换棋盘位置）"
                 onClick={() =>
                   sendAction({
                     type: 'NIGHT_SKILL',
@@ -480,6 +528,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             )}
 
             <button
+              type="button"
+              aria-label="跳过本轮夜间行动选择蛰伏"
               onClick={() => sendAction({ type: 'NIGHT_SKILL', skillAction: 'SKIP' })}
               className="rounded-xl border border-slate-600 px-4 py-3 text-xs font-semibold text-slate-300 hover:bg-slate-800"
             >
@@ -498,10 +548,17 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
     const nextLesson: SoloLessonId | null = lesson === 1 ? 2 : lesson === 2 ? 3 : null;
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
-        <div className="wood-panel max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-amber-400 p-6 shadow-[0_0_70px_rgba(251,191,36,0.3)]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="game-over-title"
+          className="wood-panel max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-amber-400 p-6 shadow-[0_0_70px_rgba(251,191,36,0.3)]"
+        >
           <div className="text-center">
-            <Trophy className="mx-auto h-12 w-12 text-amber-400" />
-            <h2 className="mt-2 text-2xl font-black text-amber-200">飞跃创界山 · 终局大揭秘！</h2>
+            <Trophy className="mx-auto h-12 w-12 text-amber-400" aria-hidden="true" />
+            <h2 id="game-over-title" className="mt-2 text-2xl font-black text-amber-200">
+              飞跃创界山 · 终局大揭秘！
+            </h2>
             <p className="mt-2 text-sm font-semibold text-amber-100">{view.winReason}</p>
             {lesson && (
               <div className="mt-2.5 inline-flex items-center gap-2 rounded-full border border-emerald-400/50 bg-emerald-950/60 px-4 py-1 text-xs font-black text-emerald-200">
@@ -579,6 +636,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             {nextLesson && myPublic && (
               <button
+                type="button"
+                aria-label={`直接进入展博速成第 ${nextLesson} 课`}
                 onClick={() => void startSoloPractice(myPublic.name, nextLesson)}
                 className="btn-tactile btn-tactile-emerald rounded-xl px-6 py-3 text-sm font-black"
               >
@@ -587,6 +646,8 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             )}
             {isHost ? (
               <button
+                type="button"
+                aria-label="返回房间大厅并准备下一局"
                 onClick={restartToLobby}
                 className="btn-tactile btn-tactile-amber rounded-xl px-6 py-3 text-sm font-black"
               >
@@ -594,7 +655,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               </button>
             ) : (
               <div className="flex items-center gap-2 text-xs text-amber-200/80">
-                <Eye className="h-4 w-4" /> 等待房主开启下一局……
+                <Eye className="h-4 w-4" aria-hidden="true" /> 等待房主开启下一局……
               </div>
             )}
           </div>
