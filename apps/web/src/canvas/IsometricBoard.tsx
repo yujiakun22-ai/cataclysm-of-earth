@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
 import type { ActiveActionFx } from '../components/cardActionMeta';
-import { BOARD_PALETTE, BOARD_TILE_COUNT, SPIRE_TIERS, tileWorldPose } from './themes';
+import { BOARD_PALETTE, SPIRE_TIERS, tileWorldPose } from './themes';
 import { ThreeLegoBoard, type BoardPickerHandle, type CameraPreset } from './ThreeLegoBoard';
 import { LiteBoard25D } from './LiteBoard25D';
 import {
@@ -191,9 +191,18 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
   const info = hoveredTile ?? pinnedTile;
   const infoTier = info ? SPIRE_TIERS[tileWorldPose(info.index).tierIndex] : null;
   const goalIdx = view.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
+  const goalSteps = Math.max(1, goalIdx + 1);
+  const isShortMap = goalIdx < SUMMIT_TILE_INDEX;
+  const goalTier = SPIRE_TIERS[tileWorldPose(goalIdx).tierIndex];
+  const activeGaugeBands = SPIRE_TIERS.map((tier) => {
+    const start = tier.stepRange[0];
+    const end = Math.min(tier.stepRange[1], goalSteps);
+    const span = Math.max(0, end - start + 1);
+    return { tier, start, end, span };
+  }).filter((b) => b.span > 0);
   const aliveClimbers = view.players.filter((p) => p.isAlive);
   const myPlayerId = view.me?.playerId ?? null;
-  const leaderPos = aliveClimbers.reduce((best, p) => Math.max(best, p.position), 0);
+  const leaderPos = aliveClimbers.reduce((best, p) => Math.max(best, Math.min(goalIdx, p.position)), 0);
   const leaderTier = SPIRE_TIERS[tileWorldPose(leaderPos).tierIndex];
 
   return (
@@ -369,7 +378,7 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
               onClick={togglePreset}
               title={
                 cameraPreset === 'hero'
-                  ? `切换至高空俯瞰，一屏全览 ${BOARD_TILE_COUNT} 格山脉`
+                  ? `切换至高空俯瞰，一屏全览 ${goalSteps} 格山脉`
                   : '切回低仰角史诗攀登视角'
               }
               className="flex items-center gap-1 rounded-lg border border-[#b8925e]/45 bg-[#141c27]/88 px-2 py-1 text-[11px] font-bold text-[#ead2a8] shadow backdrop-blur transition hover:border-[#d8b47c] hover:bg-[#1e2938]"
@@ -428,34 +437,37 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         </button>
       </div>
 
-      {/* Right-Edge Forged-Iron Vertical Altitude Gauge (海拔 1-60 格 · 五大海拔带实时进度) */}
+      {/* Right-Edge Forged-Iron Vertical Altitude Gauge strictly bound to goalIdx (1..goalSteps) */}
       <div
         className={`iron-crest pointer-events-none absolute right-3 top-1/2 z-10 hidden -translate-y-1/2 flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 shadow-xl backdrop-blur-md transition-opacity duration-150 sm:flex ${
           canPickPlayer || isDraggingCard ? 'opacity-25' : 'opacity-95'
         }`}
-        aria-label={`海拔进度标尺 1 至 ${goalIdx + 1} 格`}
+        aria-label={`海拔进度标尺 1 至 ${goalSteps} 格`}
       >
         <div className="text-center leading-tight">
-          <div className="text-[10px] font-black tracking-wider text-sky-100">海拔</div>
-          <div className="font-mono text-[9px] font-bold text-[#d8b47c]">1-{goalIdx + 1}格</div>
+          <div className="text-[10px] font-black tracking-wider text-sky-100">
+            {isShortMap ? '👑 终点' : '海拔'}
+          </div>
+          <div className="font-mono text-[9px] font-bold text-[#d8b47c]">1-{goalSteps}格</div>
         </div>
 
         <div className="relative h-44 w-2.5 overflow-visible rounded-full border border-[#b8925e]/50 bg-[#0b1018]/90 shadow-inner">
-          {/* 5 Altitude Biome Color Bands stacked bottom -> top */}
+          {/* Active Altitude Biome Color Bands proportionally scaled strictly to 1..goalSteps */}
           <div className="flex h-full w-full flex-col-reverse overflow-hidden rounded-full opacity-90">
-            {SPIRE_TIERS.map((tier) => (
+            {activeGaugeBands.map(({ tier, start, end, span }) => (
               <div
                 key={tier.index}
-                className="flex-1 border-t border-black/35 first:border-t-0"
-                style={{ backgroundColor: tier.gaugeHex }}
-                title={`${tier.name}（${tier.stepRange[0]}–${tier.stepRange[1]}格）`}
+                className="border-t border-black/35 first:border-t-0"
+                style={{ flexGrow: span, backgroundColor: tier.gaugeHex }}
+                title={`${tier.name}（${start}–${end}格）`}
               />
             ))}
           </div>
 
           {/* Live climber position pins */}
           {aliveClimbers.map((p) => {
-            const pct = Math.max(0, Math.min(100, (p.position / Math.max(1, goalIdx)) * 100));
+            const clampedPos = Math.max(0, Math.min(goalIdx, p.position));
+            const pct = Math.max(0, Math.min(100, (clampedPos / Math.max(1, goalIdx)) * 100));
             const isMe = p.id === myPlayerId;
             const isOp = p.id === operatingPlayerId;
             return (
@@ -477,8 +489,13 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
           })}
         </div>
 
-        <div className="text-center font-mono text-[9px] font-black text-sky-200/90">
-          ▲{leaderPos + 1}
+        <div className="text-center leading-tight">
+          <div className="font-mono text-[9px] font-black text-sky-200/95">
+            ▲{leaderPos + 1}/{goalSteps}
+          </div>
+          <div className="max-w-[48px] truncate text-[8.5px] font-bold text-slate-300">
+            {leaderTier.name}
+          </div>
         </div>
       </div>
 
@@ -488,14 +505,24 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
           <div className="flex flex-wrap items-center gap-1.5 font-black text-[#efd8b0]">
             <span>第 {info.stepNumber} 格</span>
             <span>·</span>
-            <span>{info.label}</span>
+            <span>{info.index === goalIdx && isShortMap ? '本局终点冠座' : info.label}</span>
             {infoTier && (
               <span className="rounded border border-sky-200/20 bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-bold text-sky-100">
                 {infoTier.name}
               </span>
             )}
           </div>
-          <p className="mt-1 text-slate-200">{info.description}</p>
+          {info.index > goalIdx ? (
+            <p className="mt-1 font-semibold text-slate-400">
+              🔒 短途教学未开放区域（本局终点为第 {goalSteps} 格，上方区域已封雾锁定）
+            </p>
+          ) : info.index === goalIdx && isShortMap ? (
+            <p className="mt-1 font-semibold text-amber-200">
+              👑 本局终局登顶格！率先踏入此处将跳过陷阱并直接开启创界山决赛！
+            </p>
+          ) : (
+            <p className="mt-1 text-slate-200">{info.description}</p>
+          )}
           {view.tiles[info.index]?.hasMazeWall && (
             <p className="mt-1 font-semibold text-orange-300">🧱 当前存在峭壁迷宫高墙！</p>
           )}
@@ -538,10 +565,10 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
         <span className="rounded-md border border-[#b8925e]/30 bg-[#0d141e]/75 px-2 py-0.5 backdrop-blur">
           {renderMode === '3d'
             ? '左键旋转 · 右键拖拽上下平移 · 滚轮聚焦缩放 · 点击格子查规则'
-            : '2.5D 史诗画卷 · 60 格五重海拔 · 点击格子查看规则'}
+            : `2.5D 史诗画卷 · ${goalSteps} 格${activeGaugeBands.length}重海拔 · 点击格子查看规则`}
         </span>
         <span className="rounded-md border border-sky-300/35 bg-[#0d141e]/80 px-2 py-0.5 font-bold text-sky-100 backdrop-blur">
-          🏔️ 第 {goalIdx + 1} 格 · 凛冬雪巅决赛
+          👑 第 {goalSteps} 格 · {isShortMap ? `${goalTier.name}终点决赛` : '凛冬雪巅决赛'}
         </span>
       </div>
     </div>

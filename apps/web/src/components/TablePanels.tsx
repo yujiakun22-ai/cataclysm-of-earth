@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Camera, ChevronRight, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, Trash2, X, Zap } from 'lucide-react';
+import { BookOpen, Camera, ChevronDown, ChevronRight, ChevronUp, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, Trash2, X, Zap } from 'lucide-react';
 import {
-  ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS,
-  type ClientGameView, type PlayerPublicView, type RoleId,
+  ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS, SUMMIT_TILE_INDEX,
+  type ClientGameView, type GameLogEntry, type PlayerPublicView, type RoleId,
 } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
@@ -83,6 +83,7 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
   };
   const rankedEntry = rankPlayersByProgress(view.players).byId.get(p.id);
   const dossierStyle = buildPawnStyleMap(view.players).get(p.id);
+  const goalSteps = Math.max(1, (view.config.goalTileIndex ?? SUMMIT_TILE_INDEX) + 1);
   return (
     <Drawer left title={`${p.name} · 情报档案`} close={close}>
       <div className="space-y-4 text-xs leading-relaxed">
@@ -107,7 +108,7 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
             isLeader={rankedEntry?.isLeader ?? false}
             variant="pill"
           />
-          <span className="font-mono font-black text-sky-200">第 {p.position + 1} 格</span>
+          <span className="font-mono font-black text-sky-200">第 {p.position + 1}/{goalSteps} 格</span>
           <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size="sm" showNumeric />
           {isSelf || view.phase === 'GAME_OVER' ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/65 bg-amber-400/20 px-2 py-0.5 font-mono font-black text-yellow-200">
@@ -217,6 +218,8 @@ export function Roster({
   const fxBeam = activeFx?.beam ?? null;
   const turn = getTurnHighlight(view);
   const isSingleActor = turn.operatingIds.length === 1;
+  const isCompact = view.players.length >= 6;
+  const goalSteps = Math.max(1, (view.config.goalTileIndex ?? SUMMIT_TILE_INDEX) + 1);
   const seatRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const prevPrimaryRef = useRef<string | null | undefined>(undefined);
   const primaryId = turn.primaryOperator?.id ?? null;
@@ -237,21 +240,43 @@ export function Roster({
   }, [primaryId]);
 
   return (
-    <aside className="roster wood-panel flex min-w-0 gap-2 overflow-auto rounded-2xl p-2 pt-3 lg:flex-col lg:gap-2.5 lg:pt-2">
-      <div className="hidden items-center justify-between border-b border-[#b8925e]/25 px-1.5 pb-1.5 text-xs font-black text-[#e6cca0] lg:flex">
+    <aside className="roster wood-panel flex min-w-0 flex-col rounded-2xl p-2">
+      <div className="hidden shrink-0 items-center justify-between border-b border-[#b8925e]/25 px-1.5 pb-1.5 text-xs font-black text-[#e6cca0] lg:flex">
         <span className="inline-flex items-center gap-1.5">
           <span>攀登榜 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
           <span className="rounded bg-[#b8925e]/20 px-1.5 py-[1px] text-[10px] font-bold text-[#d8b47c]">
-            按格数排名
+            终点 {goalSteps} 格
           </span>
         </span>
         <Eye size={14}/>
       </div>
+      {/* Fixed-height selection hint / idle tip bar so starting a card drag NEVER shifts seat cards vertically */}
+      <div
+        className={`mt-1.5 hidden h-7 shrink-0 items-center rounded-lg border px-2 text-[11px] transition-colors lg:flex ${
+          prompt
+            ? 'border-rose-300/65 bg-rose-950/95 font-black text-rose-100 shadow-inner'
+            : 'border-[#b8925e]/20 bg-black/25 font-medium text-stone-400'
+        }`}
+        title={prompt ? `正在选择【${prompt}】的目标` : '点击任意玩家查看情报档案或花 2 元宝指认身份'}
+      >
+        <span className="truncate">
+          {prompt
+            ? `🎯 ${prompt} · ${isDraggingCard ? '拖到对手松手' : '选择对手'}`
+            : '👁️ 点头像查情报 · 2元宝指认身份'}
+        </span>
+      </div>
       {prompt && (
-        <div className="rounded-xl border border-rose-300/60 bg-rose-950/95 p-2 text-xs font-black text-rose-100 shadow-inner">
-          🎯 {prompt} · {isDraggingCard ? '拖到对手松手' : '选择对手'}
+        <div className="mb-1.5 flex h-7 shrink-0 items-center rounded-lg border border-rose-300/60 bg-rose-950/95 px-2 text-xs font-black text-rose-100 shadow-inner lg:hidden">
+          <span className="truncate">
+            🎯 {prompt} · {isDraggingCard ? '拖到对手松手' : '选择对手'}
+          </span>
         </div>
       )}
+      <div
+        className={`flex min-h-0 flex-1 gap-2 overflow-x-auto pb-0.5 lg:mt-1.5 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pr-0.5 ${
+          isCompact ? 'lg:gap-1.5' : 'lg:gap-2'
+        }`}
+      >
       {rankedList.map(({ player: p, rank, isLeader }) => {
         const mine = me?.playerId === p.id;
         const operating = turn.operatingSet.has(p.id);
@@ -274,6 +299,43 @@ export function Roster({
         const soften = p.isAlive && isSingleActor && !operating && !eligible && !isFxCaster && !isFxTarget;
         const opIcon =
           opBadge === '防御中' ? '🛡️' : opBadge === '作答中' ? '🚨' : opBadge === '思考中' ? '🌙' : opBadge === '决策中' ? '⛩️' : null;
+        const statusText = status(p);
+
+        const inlinePill = isLocked ? (
+          <span className="shrink-0 rounded-full bg-amber-300 px-1.5 py-[1px] text-[9px] font-black leading-tight text-stone-950 shadow">
+            {isDraggingCard ? '松手释放' : '锁定'}
+          </span>
+        ) : (isFxCaster || isFxTarget) && fxBeam ? (
+          <span
+            className="shrink-0 rounded-full border border-black/40 px-1.5 py-[1px] text-[9px] font-black leading-tight text-stone-950 shadow"
+            style={{ backgroundColor: isFxTarget ? fxBeam.accentHex : '#fde047' }}
+          >
+            {isFxCaster && fxBeam.targetScope === 'self'
+              ? `${fxBeam.icon} 生效`
+              : isFxCaster
+                ? `${fxBeam.icon} 出牌`
+                : `${fxBeam.icon} 目标`}
+          </span>
+        ) : operating && opBadge ? (
+          <span
+            className={`inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 py-[1px] text-[9.5px] font-black leading-tight shadow-sm ${
+              mine
+                ? 'border-stone-950/60 bg-gradient-to-r from-yellow-200 to-amber-400 text-stone-950'
+                : opBadge === '防御中' || opBadge === '作答中'
+                  ? 'border-rose-200/80 bg-rose-600 text-white'
+                  : opBadge === '思考中'
+                    ? 'border-indigo-200/80 bg-indigo-500 text-white'
+                    : opBadge === '决策中'
+                      ? 'border-purple-200/80 bg-purple-600 text-white'
+                      : 'border-amber-100/80 bg-amber-400 text-stone-950'
+            }`}
+          >
+            <span className="operator-ping inline-block h-1.5 w-1.5 rounded-full bg-current" />
+            {opIcon ?? <Zap className="h-2.5 w-2.5 fill-current" />}
+            <span>{opBadge}</span>
+          </span>
+        ) : null;
+
         return (
           <button key={p.id}
             ref={(el) => {
@@ -285,13 +347,15 @@ export function Roster({
             data-rank={rank ?? 'ghost'}
             data-position={p.position + 1}
             aria-current={operating ? 'step' : undefined}
-            title={eligible ? `第 ${rank ?? '-'} 名 · 第 ${p.position + 1} 格 · 选择目标（${pawnStyle.label}）` : `${rank ? `第 ${rank} 名 · ` : ''}第 ${p.position + 1} 格 · ${operating && opBadge ? `【${opBadge}】` : ''}查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
+            title={eligible ? `第 ${rank ?? '-'} 名 · 第 ${p.position + 1}/${goalSteps} 格 · 选择目标（${pawnStyle.label}）` : `${rank ? `第 ${rank} 名 · ` : ''}第 ${p.position + 1}/${goalSteps} 格 · ${operating && opBadge ? `【${opBadge}】` : ''}查看情报、推理笔记与身份指认 · 棋子：${pawnStyle.label}`}
             disabled={!!prompt && !eligible}
             onMouseEnter={() => { if (eligible && !isDraggingCard) onHoverTarget?.(p.id); }}
             onMouseLeave={() => { if (!isDraggingCard && hoveredTargetId === p.id) onHoverTarget?.(null); }}
-            className={`seat relative flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left text-xs transition ${
+            className={`seat relative flex shrink-0 items-center rounded-xl border text-left text-xs transition ${
+              isCompact ? 'seat-compact gap-1.5 px-2 py-1.5' : 'gap-2 p-2'
+            } ${
               isLocked
-                ? 'scale-[1.03] border-amber-300 bg-rose-700/80 ring-2 ring-amber-300 shadow-[0_0_20px_rgba(250,204,21,0.55)]'
+                ? 'border-amber-300 bg-rose-700/80 ring-2 ring-amber-300 shadow-[0_0_16px_rgba(250,204,21,0.5)]'
                 : eligible
                   ? 'border-rose-400 bg-rose-950/75 ring-1 ring-rose-300'
                   : isFxTarget
@@ -299,9 +363,9 @@ export function Roster({
                     : isFxCaster
                       ? 'border-amber-300 bg-amber-900/45 ring-2 ring-amber-300/75'
                       : operating && mine
-                        ? 'seat-operating-me z-[2] scale-[1.02] border-2 border-yellow-200 bg-gradient-to-r from-amber-400/40 via-amber-500/25 to-cyan-900/35'
+                        ? 'seat-operating-me z-[2] border-2 border-yellow-200 bg-gradient-to-r from-amber-400/40 via-amber-500/25 to-cyan-900/35'
                         : operating
-                          ? 'seat-operating-other z-[2] scale-[1.02] border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-amber-700/20 to-amber-950/45'
+                          ? 'seat-operating-other z-[2] border-2 border-amber-300 bg-gradient-to-r from-amber-500/35 via-amber-700/20 to-amber-950/45'
                           : mine
                             ? 'border-sky-300/55 bg-gradient-to-r from-sky-500/18 to-[#0e1b2a]/70 ring-1 ring-sky-300/35'
                             : isLeader
@@ -311,45 +375,10 @@ export function Roster({
             onClick={() => eligible ? pick(p) : setOpened(p.id)}>
             {operating && !isLocked && (
               <span
-                className="pointer-events-none absolute inset-y-1.5 left-0.5 w-1 rounded-full"
+                className="pointer-events-none absolute inset-y-1 left-0.5 w-1 rounded-full"
                 style={{ backgroundColor: mine ? '#fef08a' : p.colorHex }}
                 aria-hidden="true"
               />
-            )}
-            {isLocked && (
-              <span className="absolute -top-2 right-2 rounded-full bg-amber-300 px-1.5 py-[1px] text-[9px] font-black text-stone-950 shadow">
-                {isDraggingCard ? '松手释放' : '锁定'}
-              </span>
-            )}
-            {!isLocked && (isFxCaster || isFxTarget) && fxBeam && (
-              <span
-                className="absolute -top-2 right-2 rounded-full border border-black/50 px-1.5 py-[1px] text-[9px] font-black text-stone-950 shadow"
-                style={{ backgroundColor: isFxTarget ? fxBeam.accentHex : '#fde047' }}
-              >
-                {isFxCaster && fxBeam.targetScope === 'self'
-                  ? `${fxBeam.icon} 生效`
-                  : isFxCaster
-                    ? `${fxBeam.icon} 出牌`
-                    : `${fxBeam.icon} 目标`}
-              </span>
-            )}
-            {!isLocked && !(isFxCaster || isFxTarget) && operating && opBadge && (
-              <span
-                className={`absolute -top-2.5 right-2 inline-flex items-center gap-1 rounded-full border px-2 py-[1px] text-[10px] font-black shadow-md ${
-                  mine
-                    ? 'border-stone-950/60 bg-gradient-to-r from-yellow-200 to-amber-400 text-stone-950'
-                    : opBadge === '防御中' || opBadge === '作答中'
-                      ? 'border-rose-200/80 bg-rose-600 text-white'
-                      : opBadge === '思考中'
-                        ? 'border-indigo-200/80 bg-indigo-500 text-white'
-                        : opBadge === '决策中'
-                          ? 'border-purple-200/80 bg-purple-600 text-white'
-                          : 'border-amber-100/80 bg-amber-400 text-stone-950'
-                }`}
-              >
-                <span className="operator-ping inline-block h-1.5 w-1.5 rounded-full bg-current" />
-                {opIcon ?? <Zap className="h-2.5 w-2.5 fill-current" />} {opBadge}
-              </span>
             )}
             <span
               className={`avatar relative shrink-0 ${mine ? 'avatar-me' : ''}`}
@@ -357,52 +386,83 @@ export function Roster({
               aria-hidden="true"
             >
               <PawnPortraitSvg styleId={pawnStyle.id} colorHex={p.colorHex} avatarUrl={p.avatarUrl} className="h-[88%] w-[88%]" />
-              {p.isHost && <Crown className="absolute -top-2 -left-1 fill-amber-400 text-amber-200" size={13}/>}
+              {p.isHost && <Crown className="absolute -left-0.5 -top-0.5 fill-amber-400 text-amber-200 drop-shadow" size={11}/>}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
+              {/* Row 1: Rank + Name + Inline Operating/Turn Pill (kept strictly INSIDE card bounds!) */}
+              <span className="flex items-center gap-1">
                 <RankBadge rank={rank} isAlive={p.isAlive} isLeader={isLeader} />
-                <span className="min-w-0 flex-1 truncate text-xs font-bold text-stone-100">
+                <span className={`min-w-0 flex-1 truncate font-bold text-stone-100 ${isCompact ? 'text-[11.5px] leading-tight' : 'text-xs'}`}>
                   {p.name}{mine ? ' · 我' : p.isBot && !p.name.startsWith('AI') ? ' · AI' : ''}
                 </span>
+                {inlinePill}
               </span>
-              <span className="mt-1.5 flex items-center justify-between gap-1.5">
-                <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size="sm" />
+              {/* Row 2: Hearts + Self Gold (compact) + Dynamic Step Progress */}
+              <span className={`flex items-center justify-between gap-1 ${isCompact ? 'mt-1' : 'mt-1.5'}`}>
+                <span className="flex min-w-0 items-center gap-1">
+                  <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size={isCompact ? 'xs' : 'sm'} />
+                  {isCompact && mine && (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300/65 bg-amber-400/20 px-1.5 py-[0.5px] font-mono text-[10px] font-black text-yellow-200"
+                      title={`你当前拥有 ${p.gold} 颗金元宝`}
+                    >
+                      <GoldIngotIcon className="h-3 w-3" />
+                      {p.gold}
+                    </span>
+                  )}
+                </span>
                 <span
-                  className={`shrink-0 rounded-md border px-1.5 py-[1px] font-mono text-[11px] font-black leading-tight ${
+                  className={`shrink-0 rounded-md border px-1.5 py-[1px] font-mono text-[10.5px] font-black leading-tight ${
                     isLeader
                       ? 'border-amber-300/75 bg-amber-400/20 text-yellow-200'
                       : 'border-sky-300/35 bg-sky-950/60 text-sky-200'
                   }`}
                 >
-                  {p.position + 1} 格
+                  第 {p.position + 1}/{goalSteps} 格
                 </span>
               </span>
-              <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                {mine && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-300/75 bg-amber-400/20 px-2 py-[1px] font-mono text-[11px] font-black text-yellow-200 shadow-[0_0_8px_rgba(251,191,36,0.25)]"
-                    title={`你当前拥有 ${p.gold} 颗金元宝`}
-                  >
-                    <GoldIngotIcon className="h-3.5 w-3.5" />
-                    {p.gold} 元宝
+              {/* Row 3: Compact single-line intel/status or spacious non-compact footer */}
+              {isCompact ? (
+                (knownRole || excludedCount > 0 || statusText) && (
+                  <span className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] leading-tight">
+                    {!mine && knownRole && (
+                      <span className="shrink-0 font-bold text-teal-300">✓{ROLE_DEFINITIONS[knownRole].name}</span>
+                    )}
+                    {!mine && !knownRole && excludedCount > 0 && (
+                      <span className="shrink-0 text-cyan-300">🔍排{excludedCount}</span>
+                    )}
+                    {statusText && <span className="truncate text-sky-200/95">{statusText}</span>}
                   </span>
-                )}
-                <span className="truncate">{SPIRE_TIERS[tileWorldPose(p.position).tierIndex].name}</span>
-              </span>
-              {!mine && knownRole && (
-                <span className="mt-0.5 block text-[10px] font-bold text-teal-300">✓ {ROLE_DEFINITIONS[knownRole].name}</span>
+                )
+              ) : (
+                <>
+                  <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                    {mine && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-300/75 bg-amber-400/20 px-2 py-[1px] font-mono text-[11px] font-black text-yellow-200 shadow-[0_0_8px_rgba(251,191,36,0.25)]"
+                        title={`你当前拥有 ${p.gold} 颗金元宝`}
+                      >
+                        <GoldIngotIcon className="h-3.5 w-3.5" />
+                        {p.gold} 元宝
+                      </span>
+                    )}
+                    <span className="truncate">{SPIRE_TIERS[tileWorldPose(p.position).tierIndex].name}</span>
+                  </span>
+                  {!mine && knownRole && (
+                    <span className="mt-0.5 block text-[10px] font-bold text-teal-300">✓ {ROLE_DEFINITIONS[knownRole].name}</span>
+                  )}
+                  {!mine && !knownRole && excludedCount > 0 && (
+                    <span className="mt-0.5 block text-[10px] text-cyan-300">🔍 已排雷 {excludedCount} 项</span>
+                  )}
+                  {statusText && <span className="mt-0.5 block truncate text-[10px] text-sky-200">{statusText}</span>}
+                </>
               )}
-              {!mine && !knownRole && excludedCount > 0 && (
-                <span className="mt-0.5 block text-[10px] text-cyan-300">🔍 已排雷 {excludedCount} 项</span>
-              )}
-              {status(p) && <span className="mt-0.5 block text-[10px] text-sky-200">{status(p)}</span>}
             </span>
-            <ChevronRight size={13} className="shrink-0 text-stone-400"/>
+            <ChevronRight size={isCompact ? 12 : 13} className="shrink-0 text-stone-400"/>
           </button>
         );
       })}
-      <span className="hidden px-1 text-[11px] text-stone-400 lg:block">点头像查看情报或指认身份</span>
+      </div>
       {detail && <Dossier key={detail.id} view={view} p={detail} close={() => setOpened('')}/>}
     </aside>
   );
@@ -439,60 +499,224 @@ function Archive({ view, close, initial }: ViewProps & { close: () => void; init
   );
 }
 
+const LOG_TOKEN_RE =
+  /(【[^】]+】|「[^」]+」|红警报|为什么|扣\s*\d+\s*血|HP\s*-\d+|阵亡|暴击|重创|天雷诛杀|暗黑裂隙|微醺|定身|\+\d+\s*(?:颗)?(?:金)?元宝|登顶印记|法力护盾|护盾|摸\s*\d+\s*张?牌|前进\s*\d+\s*格|后退\s*\d+\s*格|第\s*\d+\s*格|互换|潜行)/g;
+
+const LOG_DANGER_RE = /^(红警报|为什么|扣\s*\d+\s*血|HP\s*-\d+|阵亡|暴击|重创|天雷诛杀|暗黑裂隙|微醺|定身)$/;
+const LOG_REWARD_RE = /^(\+\d+\s*(?:颗)?(?:金)?元宝|登顶印记|法力护盾|护盾|摸\s*\d+\s*张?牌)$/;
+const LOG_MOVE_RE = /^(前进\s*\d+\s*格|后退\s*\d+\s*格|第\s*\d+\s*格|互换|潜行)$/;
+
+function renderHighlightedLogText(text: string): ReactNode {
+  const parts = text.split(LOG_TOKEN_RE);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith('【') || part.startsWith('「')) {
+      return (
+        <span key={idx} className="font-bold text-amber-200">
+          {part}
+        </span>
+      );
+    }
+    if (LOG_DANGER_RE.test(part)) {
+      return (
+        <span key={idx} className="font-bold text-rose-300">
+          {part}
+        </span>
+      );
+    }
+    if (LOG_REWARD_RE.test(part)) {
+      return (
+        <span key={idx} className="font-bold text-emerald-300">
+          {part}
+        </span>
+      );
+    }
+    if (LOG_MOVE_RE.test(part)) {
+      return (
+        <span key={idx} className="font-semibold text-sky-300">
+          {part}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function logToneStyle(tone: GameLogEntry['tone']): string {
+  switch (tone) {
+    case 'alarm':
+      return 'border-red-400 bg-red-950/35 text-red-100';
+    case 'danger':
+      return 'border-rose-400/80 bg-rose-950/25 text-rose-100/95';
+    case 'gold':
+      return 'border-amber-400/80 bg-amber-950/20 text-amber-50';
+    case 'night':
+      return 'border-indigo-400/80 bg-indigo-950/25 text-indigo-100';
+    case 'victory':
+      return 'border-yellow-300 bg-yellow-950/30 text-yellow-100';
+    default:
+      return 'border-[#b8925e]/55 bg-black/20 text-slate-200';
+  }
+}
+
 export function Feed({ view }: ViewProps) {
   const [tab, setTab] = useState<keyof HistoryData | null>(null);
   const [text, setText] = useState('');
+  const [chatOverride, setChatOverride] = useState<boolean | null>(null);
   const sendChat = useGameStore(s => s.sendChat);
   const chat = useRef<HTMLDivElement>(null);
+  const seenChatCountRef = useRef(view.chat.length);
+
+  const humanCount = useMemo(
+    () => view.players.filter((p) => !p.isBot).length,
+    [view.players],
+  );
+  const isSoloOrAiOnly = humanCount <= 1;
+  const isChatCollapsed = chatOverride ?? isSoloOrAiOnly;
+
   useEffect(() => {
-    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [view.chat.at(-1)?.id]);
+    setChatOverride(null);
+    seenChatCountRef.current = view.chat.length;
+  }, [view.roomCode]);
+
+  useEffect(() => {
+    if (!isChatCollapsed) {
+      seenChatCountRef.current = view.chat.length;
+      if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
+    }
+  }, [view.chat.at(-1)?.id, view.chat.length, isChatCollapsed]);
+
+  const unreadChatCount = isChatCollapsed
+    ? Math.max(0, view.chat.length - seenChatCountRef.current)
+    : 0;
+  const recentLogs = useMemo(() => view.logs.slice(-20).reverse(), [view.logs]);
+
   return (
-    <aside className="wood-panel feed flex min-w-0 flex-col rounded-2xl text-xs text-slate-200">
-      <button onClick={() => setTab('logs')} className="feed-heading">
-        <ScrollText size={15}/> 展博战报 <History className="ml-auto" size={14}/> 全部
-      </button>
-      <div className="max-h-[42%] overflow-auto px-3">
-        {view.logs.slice(-3).reverse().map(l => <p key={l.id} title={l.text}
-          className="mb-2 line-clamp-3 border-l-2 border-[#b8925e]/50 pl-2 text-[11px] leading-relaxed wrap-anywhere">
-          {l.text}
-        </p>)}
-      </div>
-      <button className="feed-heading mt-1 border-t border-slate-500/20" onClick={() => setTab('chat')}>
-        <MessageCircle size={15}/> 客厅聊天 <History className="ml-auto" size={14}/> 历史
-      </button>
-      <div ref={chat} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-2 leading-relaxed wrap-anywhere">
-        {!view.chat.length && <span className="text-stone-400">聊聊谁最可疑？</span>}
-        {view.chat.map(c => <p key={c.id} className={c.triggeredAlarm ? 'text-rose-300' : ''}>
-          <b style={{ color: view.players.find(p => p.id === c.senderId)?.colorHex }}>{c.senderName}　</b>{c.text}
-        </p>)}
-      </div>
-      {!view.isSpectator && (
-        <div className="border-t border-white/10 px-2 pt-1.5 pb-2">
-          <div className="mb-1.5 flex flex-wrap gap-1">
-            {(view.me?.isMutedByRole
-              ? ['👀', '🙏', '🔥', '👻']
-              : ['⚡ 快点出牌呀', '🏳️ 别打我', '🕳️ 前面有坑!', '🍿 吃瓜看戏']
-            ).map((quick) => (
-              <button
-                key={quick}
-                type="button"
-                onClick={() => void sendChat(quick)}
-                className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-amber-100/85 hover:bg-white/15"
+    <aside className="wood-panel feed flex min-w-0 flex-col overflow-hidden rounded-2xl text-xs text-slate-200">
+      {/* Battle Log Panel: ~62% height (or full height when chat is collapsed in solo/AI games) */}
+      <div className={`flex min-h-0 flex-col ${isChatCollapsed ? 'flex-1' : 'basis-[62%]'}`}>
+        <div className="feed-heading shrink-0">
+          <ScrollText size={15}/>
+          <span>展博战报</span>
+          <span className="rounded bg-white/10 px-1.5 py-[1px] font-mono text-[10px] font-bold text-amber-200/80">
+            近{recentLogs.length}条
+          </span>
+          <button
+            type="button"
+            onClick={() => setTab('logs')}
+            className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-amber-200/90 transition hover:bg-white/10"
+          >
+            <History size={13}/> 全部
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2.5 pb-2">
+          {recentLogs.length === 0 ? (
+            <p className="py-3 text-center text-[11px] text-stone-400">对局即将开始，战报将实时播报…</p>
+          ) : (
+            recentLogs.map((l) => (
+              <div
+                key={l.id}
+                className={`rounded-r-lg border-l-2 px-2 py-1 text-[11.5px] leading-relaxed wrap-anywhere ${logToneStyle(l.tone)}`}
               >
-                {quick}
+                <span className="mr-1.5 inline-block rounded bg-black/35 px-1 py-[0.5px] font-mono text-[9.5px] font-bold text-amber-300/85">
+                  R{l.round}
+                </span>
+                {renderHighlightedLogText(l.text)}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Chat Panel: ~38% height in multiplayer, collapsed by default into compact expandable bar in solo/AI matches */}
+      {isChatCollapsed ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-500/25 bg-black/30 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setChatOverride(false)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-bold text-[#d8b47c] hover:text-amber-200"
+          >
+            <MessageCircle size={14} className="shrink-0" />
+            <span className="truncate">客厅聊天</span>
+            <span className="rounded bg-white/10 px-1.5 py-[1px] font-mono text-[10px] text-slate-300">
+              {view.chat.length}
+            </span>
+            {unreadChatCount > 0 && (
+              <span className="rounded-full bg-rose-500 px-1.5 py-[1px] text-[10px] font-black text-white">
+                +{unreadChatCount}
+              </span>
+            )}
+            <span className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-[10px] font-semibold text-slate-400">
+              展开 <ChevronUp size={13} />
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('chat')}
+            className="shrink-0 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10"
+          >
+            历史
+          </button>
+        </div>
+      ) : (
+        <div className="flex min-h-0 basis-[38%] flex-col border-t border-slate-500/25">
+          <div className="feed-heading shrink-0">
+            <MessageCircle size={15}/>
+            <span>客厅聊天</span>
+            <div className="ml-auto flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setTab('chat')}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-amber-200/90 transition hover:bg-white/10"
+              >
+                <History size={13}/> 历史
               </button>
-            ))}
+              <button
+                type="button"
+                aria-label="收起聊天"
+                title="收起聊天栏，扩大战报视野"
+                onClick={() => setChatOverride(true)}
+                className="rounded-md p-0.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+              >
+                <ChevronDown size={14}/>
+              </button>
+            </div>
           </div>
-          <form className="flex gap-1" onSubmit={async e => {
-            e.preventDefault();
-            if (text.trim() && await sendChat(text.trim())) setText('');
-          }}>
-            <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
-              placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
-              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2"/>
-            <button aria-label="发送消息" className="btn-tactile btn-tactile-amber rounded-lg p-2"><Send size={14}/></button>
-          </form>
+          <div ref={chat} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-2 leading-relaxed wrap-anywhere">
+            {!view.chat.length && <span className="text-[11px] text-stone-400">聊聊谁最可疑？（小心禁词！）</span>}
+            {view.chat.map(c => <p key={c.id} className={c.triggeredAlarm ? 'text-rose-300' : ''}>
+              <b style={{ color: view.players.find(p => p.id === c.senderId)?.colorHex }}>{c.senderName}　</b>{c.text}
+            </p>)}
+          </div>
+          {!view.isSpectator && (
+            <div className="shrink-0 border-t border-white/10 px-2 pt-1.5 pb-2">
+              <div className="mb-1.5 flex flex-wrap gap-1">
+                {(view.me?.isMutedByRole
+                  ? ['👀', '🙏', '🔥', '👻']
+                  : ['⚡ 快点出牌呀', '🏳️ 别打我', '🕳️ 前面有坑!', '🍿 吃瓜看戏']
+                ).map((quick) => (
+                  <button
+                    key={quick}
+                    type="button"
+                    onClick={() => void sendChat(quick)}
+                    className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-amber-100/85 hover:bg-white/15"
+                  >
+                    {quick}
+                  </button>
+                ))}
+              </div>
+              <form className="flex gap-1" onSubmit={async e => {
+                e.preventDefault();
+                if (text.trim() && await sendChat(text.trim())) setText('');
+              }}>
+                <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
+                  placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 py-1"/>
+                <button aria-label="发送消息" className="btn-tactile btn-tactile-amber rounded-lg p-2"><Send size={14}/></button>
+              </form>
+            </div>
+          )}
         </div>
       )}
       {tab && <Archive initial={tab} close={() => setTab(null)} view={view}/>}

@@ -362,19 +362,22 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       });
 
       socket.on('connect', () => {
+        if (get().transportMode !== 'server') return;
         set({ connected: true });
         void get().syncServerProfileAvatar();
-        if (!get().view && get().savedSession && get().savedSession?.mode !== 'p2p-host') {
+        const saved = get().savedSession;
+        if (!get().view && saved && (!saved.mode || saved.mode === 'server')) {
           void get().attemptReconnect(true);
         }
       });
 
       socket.on('disconnect', () => {
+        if (get().transportMode !== 'server') return;
         set({ connected: false });
       });
 
       socket.on('state:snapshot', (snapshot: ClientGameView) => {
-        if (get().p2pRole === 'solo') return;
+        if (get().transportMode !== 'server' || get().p2pRole === 'solo') return;
         applySnapshot(snapshot);
       });
 
@@ -386,6 +389,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       if (current === mode) return;
       const sock = get().socket;
       if (sock) {
+        sock.removeAllListeners();
         sock.disconnect();
         set({ socket: null });
       }
@@ -405,9 +409,19 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         connected: mode === 'p2p',
         view: null,
         playerId: null,
+        selectedCardUid: null,
+        selectedHiddenAttack: null,
+        selectingGoldDare: false,
+        selectedDareId: null,
         avatarUrl: nextAvatarUrl,
       });
       get().connect();
+      get().showToast(
+        mode === 'p2p'
+          ? '已切换至纯浏览器 P2P 模式（单人秒开 · 6位房号 WebRTC 直连）'
+          : '正在切换至权威服务端模式…',
+        'info',
+      );
     },
 
     setProfileName: (name) => {

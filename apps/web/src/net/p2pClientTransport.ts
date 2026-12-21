@@ -46,6 +46,7 @@ export class P2PClientTransport {
     { resolve: (res: Record<string, unknown> | null) => void; timer: ReturnType<typeof setTimeout> }
   >();
   private reqSeq = 0;
+  private resetEpoch = 0;
   private unloadHandler: ((e: BeforeUnloadEvent) => void) | null = null;
 
   constructor(callbacks: P2PTransportCallbacks) {
@@ -57,6 +58,7 @@ export class P2PClientTransport {
   }
 
   public reset(): void {
+    this.resetEpoch += 1;
     if (this.tickTimer) {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
@@ -158,9 +160,16 @@ export class P2PClientTransport {
     error?: string;
   }> {
     this.reset();
+    const epoch = this.resetEpoch;
     const { Peer: PeerCtor } = await import('peerjs');
+    if (epoch !== this.resetEpoch) {
+      return { ok: false, error: '连接模式已切换' };
+    }
 
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (epoch !== this.resetEpoch) {
+        return { ok: false, error: '连接模式已切换' };
+      }
       const code = generateRoomCode();
       const peerId = `${PEER_PREFIX}${code}`;
 
@@ -203,6 +212,14 @@ export class P2PClientTransport {
       if (opened.retry) continue;
       if (!opened.ok || !opened.peer) {
         return { ok: false, error: opened.error ?? '创建 P2P 房间失败' };
+      }
+      if (epoch !== this.resetEpoch) {
+        try {
+          opened.peer.destroy();
+        } catch {
+          // ignore
+        }
+        return { ok: false, error: '连接模式已切换' };
       }
 
       const peer = opened.peer;
@@ -281,8 +298,12 @@ export class P2PClientTransport {
     error?: string;
   }> {
     this.reset();
+    const epoch = this.resetEpoch;
     const cleanCode = roomCode.trim().toUpperCase();
     const { Peer: PeerCtor } = await import('peerjs');
+    if (epoch !== this.resetEpoch) {
+      return { ok: false, error: '连接模式已切换' };
+    }
 
     const connected = await new Promise<{
       ok: boolean;
@@ -339,6 +360,15 @@ export class P2PClientTransport {
 
     if (!connected.ok || !connected.peer || !connected.conn) {
       return { ok: false, error: connected.error ?? '加入房间失败' };
+    }
+    if (epoch !== this.resetEpoch) {
+      try {
+        connected.conn.close();
+        connected.peer.destroy();
+      } catch {
+        // ignore
+      }
+      return { ok: false, error: '连接模式已切换' };
     }
 
     this.peer = connected.peer;

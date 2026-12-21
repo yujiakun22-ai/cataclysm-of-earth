@@ -1,5 +1,5 @@
 import { forwardRef, useId, useImperativeHandle, useRef } from 'react';
-import { SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
+import { BOARD_TILES, SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
 import type { ActiveActionFx } from '../components/cardActionMeta';
 import { BoardArt } from './BoardArt';
 import { LITE_D20_POS, sceneHeight, sceneWidth, tilePoint } from './themes';
@@ -36,9 +36,13 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
 ) {
   const beamGradId = useId();
   const activeBeamGradId = useId();
+  const goalBeaconGradId = useId();
+  const goalAuraGradId = useId();
+  const lockedFogGradId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pawnCoordsRef = useRef<Array<{ player: PlayerPublicView; x: number; y: number }>>([]);
   const goalIdx = view.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
+  const isShortMap = goalIdx < SUMMIT_TILE_INDEX;
   const mePriv = view.me;
   const myPlayerId = mePriv?.playerId ?? null;
   const activeId = operatingPlayerId ?? view.activePlayerId;
@@ -117,6 +121,21 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
             <stop offset="45%" stopColor="#facc15" stopOpacity="0.18" />
             <stop offset="100%" stopColor="#fde047" stopOpacity="0" />
           </linearGradient>
+          <linearGradient id={goalBeaconGradId} x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#fef08a" stopOpacity="0.62" />
+            <stop offset="42%" stopColor="#f59e0b" stopOpacity="0.26" />
+            <stop offset="100%" stopColor="#fde047" stopOpacity="0" />
+          </linearGradient>
+          <radialGradient id={goalAuraGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#fef08a" stopOpacity="0.72" />
+            <stop offset="52%" stopColor="#f59e0b" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id={lockedFogGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#070e1a" stopOpacity="0.86" />
+            <stop offset="65%" stopColor="#132033" stopOpacity="0.62" />
+            <stop offset="100%" stopColor="#1e293b" stopOpacity="0" />
+          </radialGradient>
         </defs>
         {/* Night dim overlay */}
         {view.timeOfDay === 'NIGHT' && (
@@ -157,24 +176,153 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           );
         })}
 
-        {/* Short lesson goal flag */}
-        {goalIdx < SUMMIT_TILE_INDEX && (() => {
-          const g = tilePoint(goalIdx);
+        {/* Short-map locked fog & dim veil over tiles beyond goalIdx (index > goalIdx) */}
+        {isShortMap && (() => {
+          const lockedTiles = BOARD_TILES.filter((t) => t.index > goalIdx);
+          const lockedTrailPts = BOARD_TILES.filter((t) => t.index >= goalIdx)
+            .map((t) => {
+              const p = tilePoint(t.index);
+              return `${p.x},${p.y}`;
+            })
+            .join(' ');
+          const origSummitPt = tilePoint(SUMMIT_TILE_INDEX);
           return (
-            <g transform={`translate(${g.x} ${g.y - 20})`}>
-              <ellipse rx={36 * g.scale} ry={18 * g.scale} fill="#facc15" fillOpacity="0.28" stroke="#fef08a" strokeWidth="3" />
-              <text
-                y="-14"
-                textAnchor="middle"
-                fill="#fef08a"
-                fontSize="18"
-                fontWeight="900"
-                stroke="#111827"
-                strokeWidth="4"
-                paintOrder="stroke"
+            <g>
+              {/* Soft fog mask dampening the painted summit ice aura & upper connecting trail */}
+              <circle
+                cx={origSummitPt.x}
+                cy={origSummitPt.y}
+                r="92"
+                fill={`url(#${lockedFogGradId})`}
+              />
+              {lockedTrailPts && (
+                <polyline
+                  points={lockedTrailPts}
+                  fill="none"
+                  stroke="#08101c"
+                  strokeWidth="13"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  opacity="0.7"
+                />
+              )}
+              {lockedTiles.map((t) => {
+                const pt = tilePoint(t.index);
+                const isOrigSummit = t.index === SUMMIT_TILE_INDEX;
+                const rx = (isOrigSummit ? 44 : 32) * pt.scale;
+                const ry = (isOrigSummit ? 22 : 16) * pt.scale;
+                const depth = (isOrigSummit ? 10 : 7.5) * pt.scale;
+                return (
+                  <g key={`locked_${t.index}`} transform={`translate(${pt.x} ${pt.y})`}>
+                    <polygon
+                      points={`${-rx},0 0,${ry} ${rx},0 ${rx},${depth} 0,${ry + depth} ${-rx},${depth}`}
+                      fill="#060b14"
+                      fillOpacity="0.78"
+                    />
+                    <polygon
+                      points={`0,${-ry} ${rx},0 0,${ry} ${-rx},0`}
+                      fill="#09111f"
+                      fillOpacity="0.74"
+                      stroke="#475569"
+                      strokeWidth="1.2"
+                      strokeDasharray="3 3"
+                    />
+                    <ellipse
+                      cy={-2 * pt.scale}
+                      rx={rx * 0.72}
+                      ry={ry * 0.56}
+                      fill="#94a3b8"
+                      fillOpacity="0.16"
+                    />
+                    {isOrigSummit && (
+                      <text
+                        y="4"
+                        textAnchor="middle"
+                        fill="#94a3b8"
+                        fontSize="13"
+                        fontWeight="800"
+                        opacity="0.85"
+                      >
+                        🔒 封雾
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })()}
+
+        {/* Summit Crown & Golden Beacon anchored strictly on the actual goalIdx tile */}
+        {isShortMap && (() => {
+          const g = tilePoint(goalIdx);
+          const rx = 38 * g.scale;
+          const ry = 19 * g.scale;
+          return (
+            <g transform={`translate(${g.x} ${g.y})`}>
+              {/* Golden radial ground aura + rising vertical beacon pillar */}
+              <circle
+                className="peak-light"
+                cy={-4 * g.scale}
+                r={68 * g.scale}
+                fill={`url(#${goalAuraGradId})`}
+              />
+              <polygon
+                points={`${-22 * g.scale},0 ${22 * g.scale},0 ${12 * g.scale},${-116 * g.scale} ${-12 * g.scale},${-116 * g.scale}`}
+                fill={`url(#${goalBeaconGradId})`}
+              />
+              {/* Pulsing golden diamond rim around actual goal tile */}
+              <polygon
+                points={`0,${-ry} ${rx},0 0,${ry} ${-rx},0`}
+                fill="#facc15"
+                fillOpacity="0.28"
+                stroke="#fef08a"
+                strokeWidth="3.2"
+              />
+              <polygon
+                points={`0,${-ry} ${rx},0 0,${ry} ${-rx},0`}
+                fill="none"
+                stroke="#fde047"
+                strokeWidth="2.2"
               >
-                🏁终点
-              </text>
+                <animateTransform
+                  attributeName="transform"
+                  type="scale"
+                  from="1"
+                  to="1.45"
+                  dur="1.6s"
+                  repeatCount="indefinite"
+                />
+                <animate
+                  attributeName="stroke-opacity"
+                  from="0.9"
+                  to="0"
+                  dur="1.6s"
+                  repeatCount="indefinite"
+                />
+              </polygon>
+              {/* Floating Summit Crown Plaque */}
+              <g transform={`translate(0 ${-48 * g.scale})`}>
+                <rect
+                  x="-54"
+                  y="-16"
+                  width="108"
+                  height="24"
+                  rx="12"
+                  fill="rgba(28, 17, 6, 0.94)"
+                  stroke="#fde047"
+                  strokeWidth="2.2"
+                />
+                <text
+                  y="1"
+                  textAnchor="middle"
+                  fill="#fef08a"
+                  fontSize="13.5"
+                  fontWeight="900"
+                >
+                  👑 终点 第{goalIdx + 1}格
+                </text>
+              </g>
             </g>
           );
         })()}
@@ -182,6 +330,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
         {/* Tile dynamic markers */}
         {Object.entries(view.tiles).map(([k, dyn]) => {
           const idx = Number(k);
+          if (idx > goalIdx) return null;
           if (!dyn.hasMazeWall && !dyn.hasDarkRift && !dyn.ghostPrankBy && !dyn.ownerPlayerId) return null;
           const pt = tilePoint(idx);
           const owner = dyn.ownerPlayerId ? view.players.find((p) => p.id === dyn.ownerPlayerId) : null;

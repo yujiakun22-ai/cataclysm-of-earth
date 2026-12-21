@@ -787,7 +787,7 @@ export function HandCard({
       disabled={disabled}
       aria-pressed={isSelected || isDragging}
       aria-label={`${card.name}，${familyLabel}，${card.shortDesc ?? card.description}${card.requiresTarget ? '，拖拽或点击选择目标使用' : '，向上拖拽或点击使用'}`}
-      title={`${card.name}（${familyLabel} · ${tag.full}）\n${card.description}\n${disabled ? '' : card.requiresTarget ? '提示：按住拖拽到目标对象/棋盘棋子，或点击弹出目标列表' : '提示：向上拖拽至棋盘释放，或直接点击打出'}`}
+      title={`${card.name}（${familyLabel} · ${tag.full}）\n${card.description}\n${disabled ? '' : card.requiresTarget ? '提示：点击展开目标托盘，或拖拽至目标对象/棋盘棋子释放' : '提示：点击直接打出，或向上拖拽至棋盘释放'}`}
       onClick={() => onClick(card)}
       onPointerDown={disabled ? undefined : (e) => onPointerDown?.(card, e)}
       onDragStart={(e) => e.preventDefault()}
