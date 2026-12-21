@@ -1114,9 +1114,13 @@ export class GameRoomEngine {
     if (this.checkVictory()) return;
     const current = this.state.players[this.state.activePlayerIndex];
     if (current) {
-      // Auto-skip any unanswered optional tile choice when ending turn so turns never soft-lock
+      // Auto-skip any unanswered optional tile choice for alive players; just clear if dead so ghosts never draw cards!
       if (this.state.pendingTileChoice?.playerId === current.id) {
-        this.handleTileChoice(current, 'skip');
+        if (current.isAlive) {
+          this.handleTileChoice(current, 'skip');
+        } else {
+          this.state.pendingTileChoice = null;
+        }
       }
       current.isRooted = false;
       current.isSilencedCards = false;
@@ -2079,6 +2083,10 @@ export class GameRoomEngine {
     if (!prompt || prompt.playerId !== player.id) {
       return { ok: false, error: '当前没有待处理的落点购买选择' };
     }
+    if (!player.isAlive) {
+      this.state.pendingTileChoice = null;
+      return { ok: false, error: '阵亡玩家无法执行落点选择' };
+    }
     const dyn = this.state.tiles[prompt.tileIndex];
     if (choice === 'buy') {
       if (player.gold < prompt.cost) {
@@ -2936,22 +2944,40 @@ export class GameRoomEngine {
     const fromTileBefore = player.position;
     if (mode === 'BOOST_SELF') {
       this.movePlayer(player, 4, 'walk');
-      player.hand.push(...this.drawCards(1, true));
-      this.recordActionBeam({
-        from: player,
-        targetScope: 'self',
-        fromTileIndex: fromTileBefore,
-        toTileIndex: player.position,
-        label: '点卡钞能力·冲刺',
-        sourceType: 'skill',
-        vfx: 'cash_power',
-        icon: '💳',
-        accentHex: '#22d3ee',
-        actionVerb: '爆发钞能力',
-        effectSummary: `怒冲前进 ${player.position - fromTileBefore} 格 · 摸 1 张精选神卡`,
-        detailText: `${player.name} 消耗 3 点点卡能量，强行推进至第 ${player.position + 1} 格并摸取 1 张精选牌！`,
-      });
-      this.addLog(`${ZHANBO_LINES.kunlunCash} ${player.name} 怒冲 ${player.position - fromTileBefore} 格并摸取 1 张神卡！`, 'gold', 'ZHANBO');
+      const moved = player.position - fromTileBefore;
+      if (player.isAlive) {
+        player.hand.push(...this.drawCards(1, true));
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: player.position,
+          label: '点卡钞能力·冲刺',
+          sourceType: 'skill',
+          vfx: 'cash_power',
+          icon: '💳',
+          accentHex: '#22d3ee',
+          actionVerb: '爆发钞能力',
+          effectSummary: `怒冲前进 ${moved} 格 · 摸 1 张精选神卡`,
+          detailText: `${player.name} 消耗 3 点点卡能量，强行推进至第 ${player.position + 1} 格并摸取 1 张精选牌！`,
+        });
+        this.addLog(`${ZHANBO_LINES.kunlunCash} ${player.name} 怒冲 ${moved} 格并摸取 1 张神卡！`, 'gold', 'ZHANBO');
+      } else {
+        this.recordActionBeam({
+          from: player,
+          targetScope: 'self',
+          fromTileIndex: fromTileBefore,
+          toTileIndex: player.position,
+          label: '点卡钞能力·冲刺',
+          sourceType: 'skill',
+          vfx: 'cash_power',
+          icon: '💳',
+          accentHex: '#22d3ee',
+          actionVerb: '爆发钞能力',
+          effectSummary: `冲刺途中遭遇致命暗黑裂隙倒下`,
+          detailText: `${player.name} 发动钞能力冲刺至第 ${player.position + 1} 格时踩中致命裂隙阵亡！`,
+        });
+      }
     } else {
       const leader = this.pickLeadingOpponent(player.id);
       if (leader) {
@@ -2977,7 +3003,13 @@ export class GameRoomEngine {
       }
     }
 
-    this.checkVictory();
+    if (!player.isAlive) {
+      if (!this.checkVictory()) {
+        this.advanceDayTurn();
+      }
+    } else {
+      this.checkVictory();
+    }
     return { ok: true };
   }
 
@@ -3807,10 +3839,12 @@ export class GameRoomEngine {
     }
     if (cmd === 'FORCE_NIGHT') {
       this.state.activeInterrupt = null;
+      this.state.pendingTileChoice = null;
       this.state.finale = null;
       this.state.timeOfDay = 'NIGHT';
       this.state.phase = 'NIGHT_ACTION';
-      this.state.phaseDeadlineMs = null;
+      this.state.dayFirstPlayerId = null;
+      this.state.phaseDeadlineMs = this.computeDeadline();
       for (const p of this.state.players) p.nightSubmission = null;
       this.addLog('🛠️ 沙盒测试：立刻切入【黑桃黑夜】体验夜间身份技能！', 'night', 'ZHANBO');
       return { ok: true };

@@ -1218,11 +1218,24 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(engine.state.phase).toBe('DAY_TURN_MAIN');
     expect(engine.state.activePlayerIndex).toBe(3);
 
-    // Night timeout auto-skips connected human
+    // Night timeout auto-skips connected human; FORCE_NIGHT clears pendingTileChoice and computes deadline automatically
     engine.state.config.enableSandbox = true;
+    engine.state.pendingTileChoice = {
+      playerId: p0.id,
+      playerName: p0.name,
+      tileIndex: 3,
+      stepNumber: 4,
+      tileType: 'rent',
+      cost: 2,
+      buyLabel: 'buy',
+      buyDescription: 'buy',
+      skipLabel: 'skip',
+      skipDescription: 'skip',
+    };
     engine.handleAction(hostId, { type: 'SANDBOX_CMD', cmd: 'FORCE_NIGHT' });
-    engine.state.phaseDeadlineMs = Date.now() + 45_000;
-    expect(engine.tick(engine.state.phaseDeadlineMs + 100)).toBe(true);
+    expect(engine.state.pendingTileChoice).toBeNull();
+    expect(engine.state.phaseDeadlineMs).not.toBeNull();
+    expect(engine.tick(engine.state.phaseDeadlineMs! + 100)).toBe(true);
     expect(engine.state.phase).not.toBe('NIGHT_ACTION');
   });
 
@@ -1732,5 +1745,53 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
         bottleId: 3,
       },
     });
+  });
+
+  it('guards dead-player hand draws on Kunlun lethal Dark Rift sprint and mid-turn death with open shop TILE_CHOICE', () => {
+    const engine = new GameRoomEngine('EDGE01', '昆仑', 'sock_ed', createSeededRng(2006));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [p0, p1] = engine.state.players;
+    // 1. Kunlun BOOST_SELF hitting a lethal Dark Rift must NOT draw a card and MUST advance the day turn!
+    p0.roleId = 'kunlun_slave';
+    p0.kunlunEnergy = 3;
+    p0.hp = 1;
+    p0.hasPactRevive = false;
+    p0.position = 4;
+    const handBeforeKunlun = p0.hand.length;
+    engine.state.tiles[6].hasDarkRift = true;
+    engine.state.tiles[6].darkRiftOwnerId = p1.id;
+    engine.state.activePlayerIndex = 0;
+
+    expect(engine.handleAction(p0.id, { type: 'KUNLUN_CASH_POWER', mode: 'BOOST_SELF' }).ok).toBe(true);
+    expect(p0.isAlive).toBe(false);
+    expect(p0.position).toBe(6);
+    expect(p0.hand.length).toBe(handBeforeKunlun); // dead player must NOT draw!
+    expect(engine.state.activePlayerIndex).not.toBe(0); // turn advanced!
+
+    // 2. Dead active player with an open shop TILE_CHOICE must clear prompt without drawing a card on advanceDayTurn!
+    engine.state.phase = 'DAY_TURN_MAIN';
+    engine.state.activePlayerIndex = 1;
+    p1.isAlive = false;
+    p1.isGhost = true;
+    const p1HandBefore = p1.hand.length;
+    engine.state.pendingTileChoice = {
+      playerId: p1.id,
+      playerName: p1.name,
+      tileIndex: 9,
+      stepNumber: 10,
+      tileType: 'shop',
+      cost: 2,
+      buyLabel: 'buy',
+      buyDescription: 'buy',
+      skipLabel: 'skip',
+      skipDescription: 'skip',
+    };
+    expect(engine.tick(Date.now() + 5000)).toBe(true);
+    expect(engine.state.pendingTileChoice).toBeNull();
+    expect(p1.hand.length).toBe(p1HandBefore); // dead player did NOT get shop skip draw!
   });
 });
