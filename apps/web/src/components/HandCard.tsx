@@ -6,6 +6,7 @@ interface HandCardProps {
   disabled: boolean;
   isSelected: boolean;
   isDragging?: boolean;
+  isMarkedForDiscard?: boolean;
   fanDeg: number;
   archY: number;
   onClick: (card: CardInstance) => void;
@@ -768,6 +769,7 @@ export function HandCard({
   disabled,
   isSelected,
   isDragging = false,
+  isMarkedForDiscard = false,
   fanDeg,
   archY,
   onClick,
@@ -785,8 +787,8 @@ export function HandCard({
       data-card-family={card.family}
       data-card-kind={card.kind}
       disabled={disabled}
-      aria-pressed={isSelected || isDragging}
-      aria-label={`${card.name}，${familyLabel}，${card.shortDesc ?? card.description}${card.requiresTarget ? '，拖拽或点击选择目标使用' : '，向上拖拽或点击使用'}`}
+      aria-pressed={isSelected || isDragging || isMarkedForDiscard}
+      aria-label={`${card.name}，${familyLabel}，${card.shortDesc ?? card.description}${isMarkedForDiscard ? '，已标记待弃置' : card.requiresTarget ? '，拖拽或点击选择目标使用' : '，向上拖拽或点击使用'}`}
       title={`${card.name}（${familyLabel} · ${tag.full}）\n${card.description}\n${disabled ? '' : card.requiresTarget ? '提示：点击展开目标托盘，或拖拽至目标对象/棋盘棋子释放' : '提示：点击直接打出，或向上拖拽至棋盘释放'}`}
       onClick={() => onClick(card)}
       onPointerDown={disabled ? undefined : (e) => onPointerDown?.(card, e)}
@@ -797,10 +799,19 @@ export function HandCard({
       className={`tactile-card group relative h-[152px] w-[112px] shrink-0 select-none rounded-[13px] text-left disabled:cursor-not-allowed disabled:opacity-70 disabled:saturate-[0.76] ${shellCls} ${
         disabled ? 'touch-pan-x' : isDragging ? 'touch-none cursor-grabbing' : 'touch-none cursor-grab'
       } ${isDragging ? 'tactile-card-dragging opacity-25 ring-2 ring-dashed ring-amber-300/80' : ''} ${
-        isSelected && !isDragging ? 'tactile-card-selected ring-2 ring-amber-300 ring-offset-2 ring-offset-stone-950' : ''
+        isMarkedForDiscard
+          ? 'tactile-card-selected ring-2 ring-rose-400 ring-offset-2 ring-offset-stone-950'
+          : isSelected && !isDragging
+            ? 'tactile-card-selected ring-2 ring-amber-300 ring-offset-2 ring-offset-stone-950'
+            : ''
       }`}
     >
       <CardFaceArt card={card} />
+      {isMarkedForDiscard && (
+        <span className="pointer-events-none absolute inset-x-1.5 top-1.5 z-30 rounded-md border border-rose-200/80 bg-rose-600/95 px-1.5 py-0.5 text-center text-[10px] font-black text-white shadow-lg">
+          🗑️ 待弃置
+        </span>
+      )}
     </button>
   );
 }

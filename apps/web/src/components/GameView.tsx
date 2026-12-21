@@ -13,6 +13,9 @@ import {
   SkipForward,
   Sparkles,
   Sun,
+  Timer,
+  Trash2,
+  Users,
   Volume2,
   VolumeX,
   Wrench,
@@ -25,6 +28,8 @@ import {
   formatRoleQuestDesc,
   HIDDEN_ATTACK_POOL,
   ROLE_DEFINITIONS,
+  ROLE_IDS,
+  SUMMIT_TILE_INDEX,
   type ActionBeamView,
   type BotSpeedMode,
   type CardInstance,
@@ -32,6 +37,7 @@ import {
   type HiddenAttackId,
   type PersonalHpEvent,
   type PlayerPublicView,
+  type RoleId,
 } from '@cataclysm/shared';
 import { IsometricBoard, type BoardPickerHandle } from '../canvas/IsometricBoard';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
@@ -103,6 +109,10 @@ export function GameView({ view }: GameViewProps) {
 
   const [showRoleCard, setShowRoleCard] = useState(true);
   const [sandboxBarOpen, setSandboxBarOpen] = useState(true);
+  const [sandboxJumpInput, setSandboxJumpInput] = useState('');
+  const [showRolePoolPopover, setShowRolePoolPopover] = useState(false);
+  const [discardMode, setDiscardMode] = useState(false);
+  const [discardUids, setDiscardUids] = useState<string[]>([]);
   const [inspectedPower, setInspectedPower] = useState<InspectedPowerInfo | null>(null);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
   const [now, setNow] = useState(() => Date.now());
@@ -260,7 +270,14 @@ export function GameView({ view }: GameViewProps) {
   const me = view.me;
   const myPublic = view.players.find((p) => p.id === me?.playerId);
   const myRole = me ? ROLE_DEFINITIONS[me.roleId] : null;
+  const goalIdx = view.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
+  const goalSteps = Math.max(1, goalIdx + 1);
+  const remainingTimeoutSec =
+    view.phaseTimeoutSec && view.phaseDeadlineMs
+      ? Math.max(0, Math.ceil((view.phaseDeadlineMs - now) / 1000))
+      : null;
   const isMyDayTurn = Boolean(me?.canPlayDayAction);
+  const hasExcessHand = Boolean(isMyDayTurn && me && me.excessHandCount > 0);
   const canPlayCards = Boolean(
     isMyDayTurn && !myPublic?.isSilencedCards && (me?.cardsPlayedThisTurn ?? 0) < 2,
   );
@@ -273,7 +290,9 @@ export function GameView({ view }: GameViewProps) {
   const isDraggingCard = Boolean(dragState);
   const selectedHiddenDef = selectedHiddenAttack ? HIDDEN_ATTACK_POOL[selectedHiddenAttack] : null;
   const dareCost = me?.roleId === 'thief' ? 4 : 5;
-  const canAffordDare = Boolean(isMyDayTurn && myPublic && myPublic.gold >= dareCost);
+  const canAffordDare = Boolean(
+    isMyDayTurn && !me?.daredThisTurn && myPublic && myPublic.gold >= dareCost,
+  );
   const shouldHighlightEndTurn = Boolean(
     isMyDayTurn &&
       me?.dayHasActedPrimary &&
@@ -571,6 +590,9 @@ export function GameView({ view }: GameViewProps) {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         setInspectedPower(null);
+        setShowRolePoolPopover(false);
+        setDiscardMode(false);
+        setDiscardUids([]);
         cancelAllTargeting();
       }
     };
@@ -643,10 +665,31 @@ export function GameView({ view }: GameViewProps) {
   useEffect(() => {
     if (view.phase === 'LOBBY' || view.phase === 'GAME_OVER') {
       setInspectedPower(null);
+      setShowRolePoolPopover(false);
+      setDiscardMode(false);
+      setDiscardUids([]);
     }
   }, [view.phase, view.roomCode]);
 
+  useEffect(() => {
+    if (!hasExcessHand) {
+      setDiscardMode(false);
+      setDiscardUids([]);
+      return;
+    }
+    const maxExcess = me?.excessHandCount ?? 0;
+    const validSet = new Set(me?.hand.map((c) => c.uid) ?? []);
+    setDiscardUids((prev) => prev.filter((uid) => validSet.has(uid)).slice(0, maxExcess));
+  }, [hasExcessHand, me?.excessHandCount, me?.hand]);
+
+  useEffect(() => {
+    if (me?.daredThisTurn && selectingGoldDare) {
+      setSelectingGoldDare(false);
+    }
+  }, [me?.daredThisTurn, selectingGoldDare, setSelectingGoldDare]);
+
   const handleCardPointerDown = (card: CardInstance, e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (discardMode) return;
     if (!canPlayCards) return;
     if (e.pointerType === 'mouse' && e.button !== 0) {
       cancelAllTargeting();
@@ -711,6 +754,14 @@ export function GameView({ view }: GameViewProps) {
   };
 
   const handleCardClick = (card: CardInstance) => {
+    if (discardMode && hasExcessHand && me) {
+      setDiscardUids((prev) => {
+        if (prev.includes(card.uid)) return prev.filter((id) => id !== card.uid);
+        if (prev.length >= me.excessHandCount) return prev;
+        return [...prev, card.uid];
+      });
+      return;
+    }
     if (performance.now() < suppressClickUntilRef.current) return;
     if (!canPlayCards) return;
     if (!card.requiresTarget) {
@@ -718,6 +769,15 @@ export function GameView({ view }: GameViewProps) {
       return;
     }
     setSelectedCardUid(selectedCardUid === card.uid ? null : card.uid);
+  };
+
+  const handleConfirmDiscard = async () => {
+    if (discardUids.length === 0) return;
+    const ok = await sendAction({ type: 'DISCARD_HAND_CARD', cardUids: discardUids });
+    if (ok) {
+      setDiscardUids([]);
+      setDiscardMode(false);
+    }
   };
 
   const toggleInspectedPower = (info: InspectedPowerInfo) => {
@@ -884,6 +944,73 @@ export function GameView({ view }: GameViewProps) {
             <span>·</span>
             <span>{view.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}</span>
           </div>
+
+          {/* Exact Role Composition Summary Pill & Popover (e.g., highlights 杀手 ×2 in 8-player matches) */}
+          {view.roleComposition.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowRolePoolPopover((v) => !v)}
+                aria-expanded={showRolePoolPopover}
+                title="点击查看本局精确职业配置表"
+                className="flex items-center gap-1 rounded-full border border-[#b8925e]/45 bg-[#121a24]/90 px-2.5 py-1 text-[11px] font-bold text-[#efd8b0] transition hover:border-amber-300 hover:bg-[#1a2534]"
+              >
+                <Users className="h-3 w-3 text-amber-300" />
+                <span className="hidden sm:inline">职业池</span>
+                {view.roleComposition
+                  .filter((e) => e.count > 1)
+                  .map((e) => (
+                    <span
+                      key={e.roleId}
+                      className="rounded-full bg-rose-500/30 px-1.5 py-[0.5px] text-[10px] font-black text-rose-200"
+                    >
+                      {ROLE_DEFINITIONS[e.roleId].name}×{e.count}
+                    </span>
+                  ))}
+              </button>
+              {showRolePoolPopover && (
+                <div
+                  role="dialog"
+                  aria-label="本局职业配置"
+                  className="ornate-panel absolute left-0 top-full z-40 mt-1.5 w-64 rounded-2xl border-amber-400/45 bg-[#0e1520]/98 p-3 text-xs shadow-2xl backdrop-blur-md"
+                >
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-black text-amber-200">
+                    <span>🎭 本局职业配置（共 {view.players.length} 人）</span>
+                    <button
+                      type="button"
+                      aria-label="关闭职业配置"
+                      onClick={() => setShowRolePoolPopover(false)}
+                      className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {view.roleComposition.map((entry) => {
+                      const def = ROLE_DEFINITIONS[entry.roleId];
+                      return (
+                        <span
+                          key={entry.roleId}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                            entry.count > 1
+                              ? 'border-rose-300/75 bg-rose-500/25 text-rose-100'
+                              : 'border-white/15 bg-black/35 text-slate-200'
+                          }`}
+                        >
+                          <span
+                            className="inline-block h-2 w-2 rounded-full"
+                            style={{ backgroundColor: def.badgeColor }}
+                          />
+                          <span>{def.name}</span>
+                          <span className="font-mono text-[10px] text-amber-200">×{entry.count}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Active Operator Spotlight Pill (replaces countdown timer) */}
@@ -947,18 +1074,34 @@ export function GameView({ view }: GameViewProps) {
               <span className="truncate text-sm font-black tracking-wide drop-shadow-sm">
                 {turnHighlight.headerTitle}
               </span>
-              {turnHighlight.headerChip && (
+              {remainingTimeoutSec !== null ? (
                 <span
-                  className={`shrink-0 rounded-full px-2 py-[1px] text-[10px] font-black ${
-                    turnHighlight.isMyActionRequired
-                      ? 'bg-stone-950/90 text-amber-300'
-                      : turnHighlight.isPausedAi
-                        ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/60'
-                        : 'bg-white/15 text-amber-200'
+                  aria-label={`剩余 ${remainingTimeoutSec} 秒`}
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-[1px] font-mono text-[10.5px] font-black ${
+                    remainingTimeoutSec <= 10
+                      ? 'animate-pulse bg-rose-600 text-white shadow-[0_0_12px_rgba(244,63,94,0.8)]'
+                      : turnHighlight.isMyActionRequired
+                        ? 'bg-stone-950/90 text-amber-300'
+                        : 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-300/50'
                   }`}
                 >
-                  {turnHighlight.headerChip}
+                  <Timer className="h-3 w-3" />
+                  {remainingTimeoutSec}s
                 </span>
+              ) : (
+                turnHighlight.headerChip && (
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-[1px] text-[10px] font-black ${
+                      turnHighlight.isMyActionRequired
+                        ? 'bg-stone-950/90 text-amber-300'
+                        : turnHighlight.isPausedAi
+                          ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/60'
+                          : 'bg-white/15 text-amber-200'
+                    }`}
+                  >
+                    {turnHighlight.headerChip}
+                  </span>
+                )
               )}
             </div>
             {turnHighlight.headerSub && (
@@ -1128,7 +1271,7 @@ export function GameView({ view }: GameViewProps) {
             <div className="absolute inset-x-0 bottom-5 z-20 mx-auto w-fit max-w-[90%] rounded-full border-2 border-indigo-300/70 bg-indigo-950/95 px-4 py-1.5 text-center text-xs font-bold text-indigo-100 shadow-[0_0_22px_rgba(129,140,248,0.55)]">
               🌙 你已提交夜间行动，
               {turnHighlight.operatingIds.length > 0
-                ? `正在等待：${formatOperatorNames(view.players, turnHighlight.operatingIds, me.playerId, 4)} 提交……（不限时）`
+                ? `正在等待：${formatOperatorNames(view.players, turnHighlight.operatingIds, me.playerId, 4)} 提交……（${remainingTimeoutSec !== null ? `剩余 ${remainingTimeoutSec}s` : '不限时'}）`
                 : '正在结算黎明战报……'}
             </div>
           )}
@@ -1158,79 +1301,152 @@ export function GameView({ view }: GameViewProps) {
             !(selectingGoldDare && isMyDayTurn) && (
               <div className="absolute bottom-10 left-3 z-20 max-w-[calc(100%-24px)]">
                 {sandboxBarOpen ? (
-                  <div className="ornate-panel flex flex-wrap items-center gap-1.5 rounded-xl border-cyan-400/50 bg-[#0b1622]/92 px-2.5 py-1.5 text-[11px] shadow-2xl backdrop-blur-md">
-                    <button
-                      type="button"
-                      onClick={() => setSandboxBarOpen(false)}
-                      title="收起沙盒快捷条"
-                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2 py-1 font-black text-cyan-200 transition hover:bg-cyan-500/30"
-                    >
-                      <Wrench className="h-3 w-3" />
-                      <span>沙盒快捷条</span>
-                      <ChevronDown className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'ADD_GOLD' })}
-                      className="rounded-lg border border-amber-400/45 bg-amber-500/15 px-2 py-1 font-bold text-amber-200 transition hover:bg-amber-500/25"
-                    >
-                      💰 +5元宝
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'FORCE_NIGHT' })}
-                      className="rounded-lg border border-indigo-400/45 bg-indigo-500/15 px-2 py-1 font-bold text-indigo-200 transition hover:bg-indigo-500/25"
-                    >
-                      🌙 切黑夜
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'OPEN_BRIBE_PACT' })}
-                      className="rounded-lg border border-purple-400/45 bg-purple-500/15 px-2 py-1 font-bold text-purple-200 transition hover:bg-purple-500/25"
-                    >
-                      ⛩️ 密室
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'showdown' })
-                      }
-                      className="rounded-lg border border-sky-400/35 bg-sky-500/10 px-2 py-1 font-bold text-sky-200 transition hover:bg-sky-500/20"
-                    >
-                      🃏 梭哈
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'uno_bomb' })
-                      }
-                      className="rounded-lg border border-orange-400/35 bg-orange-500/10 px-2 py-1 font-bold text-orange-200 transition hover:bg-orange-500/20"
-                    >
-                      💣 UNO
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'bacardi_guess' })
-                      }
-                      className="rounded-lg border border-teal-400/35 bg-teal-500/10 px-2 py-1 font-bold text-teal-200 transition hover:bg-teal-500/20"
-                    >
-                      🍾 冰锐
-                    </button>
-                    {view.players.some((p) => p.isBot) && (
+                  <div className="ornate-panel flex flex-col gap-1.5 rounded-xl border-cyan-400/50 bg-[#0b1622]/94 px-2.5 py-2 text-[11px] shadow-2xl backdrop-blur-md">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        title="点击切换 AI 行动速度"
-                        onClick={() => {
-                          const idx = BOT_SPEED_ORDER.indexOf(view.config.botSpeed);
-                          const next = BOT_SPEED_ORDER[(idx + 1) % BOT_SPEED_ORDER.length];
-                          void sendAction({ type: 'SET_BOT_SPEED', speed: next });
-                        }}
-                        className="rounded-lg border border-slate-500/45 bg-slate-800/80 px-2 py-1 font-bold text-slate-200 transition hover:border-cyan-300/60 hover:text-white"
+                        onClick={() => setSandboxBarOpen(false)}
+                        title="收起沙盒快捷条"
+                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-2 py-1 font-black text-cyan-200 transition hover:bg-cyan-500/30"
                       >
-                        {BOT_SPEED_LABELS[view.config.botSpeed]}
+                        <Wrench className="h-3 w-3" />
+                        <span>沙盒快捷条</span>
+                        <ChevronDown className="h-3 w-3" />
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'ADD_GOLD' })}
+                        className="rounded-lg border border-amber-400/45 bg-amber-500/15 px-2 py-1 font-bold text-amber-200 transition hover:bg-amber-500/25"
+                      >
+                        💰 +5元宝
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'FORCE_NIGHT' })}
+                        className="rounded-lg border border-indigo-400/45 bg-indigo-500/15 px-2 py-1 font-bold text-indigo-200 transition hover:bg-indigo-500/25"
+                      >
+                        🌙 切黑夜
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendAction({ type: 'SANDBOX_CMD', cmd: 'OPEN_BRIBE_PACT' })}
+                        className="rounded-lg border border-purple-400/45 bg-purple-500/15 px-2 py-1 font-bold text-purple-200 transition hover:bg-purple-500/25"
+                      >
+                        ⛩️ 密室
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'showdown' })
+                        }
+                        className="rounded-lg border border-sky-400/35 bg-sky-500/10 px-2 py-1 font-bold text-sky-200 transition hover:bg-sky-500/20"
+                      >
+                        🃏 梭哈
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'uno_bomb' })
+                        }
+                        className="rounded-lg border border-orange-400/35 bg-orange-500/10 px-2 py-1 font-bold text-orange-200 transition hover:bg-orange-500/20"
+                      >
+                        💣 UNO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void sendAction({ type: 'SANDBOX_CMD', cmd: 'TRIGGER_FINALE', finaleId: 'bacardi_guess' })
+                        }
+                        className="rounded-lg border border-teal-400/35 bg-teal-500/10 px-2 py-1 font-bold text-teal-200 transition hover:bg-teal-500/20"
+                      >
+                        🍾 冰锐
+                      </button>
+                      {view.players.some((p) => p.isBot) && (
+                        <button
+                          type="button"
+                          title="点击切换 AI 行动速度"
+                          onClick={() => {
+                            const idx = BOT_SPEED_ORDER.indexOf(view.config.botSpeed);
+                            const next = BOT_SPEED_ORDER[(idx + 1) % BOT_SPEED_ORDER.length];
+                            void sendAction({ type: 'SET_BOT_SPEED', speed: next });
+                          }}
+                          className="rounded-lg border border-slate-500/45 bg-slate-800/80 px-2 py-1 font-bold text-slate-200 transition hover:border-cyan-300/60 hover:text-white"
+                        >
+                          {BOT_SPEED_LABELS[view.config.botSpeed]}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Wave 2 Sandbox Tools: Jump to Tile & Switch Role */}
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-cyan-500/20 pt-1.5">
+                      <span className="font-bold text-cyan-200/90">📍 跳格：</span>
+                      {[
+                        { label: '起点', idx: 0 },
+                        { label: `山腰(${Math.ceil(goalIdx * 0.5) + 1})`, idx: Math.ceil(goalIdx * 0.5) },
+                        { label: `临近(${Math.max(1, goalSteps - 1)})`, idx: Math.max(0, goalIdx - 1) },
+                        { label: `终点(${goalSteps})`, idx: goalIdx },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => void sendAction({ type: 'SANDBOX_JUMP_TILE', tileIndex: preset.idx })}
+                          className="rounded-md border border-sky-400/35 bg-sky-950/70 px-1.5 py-0.5 font-bold text-sky-200 transition hover:bg-sky-800/70"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                      <form
+                        className="inline-flex items-center gap-1"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const step = Number.parseInt(sandboxJumpInput.trim(), 10);
+                          if (!Number.isInteger(step)) return;
+                          const clampedIdx = Math.max(0, Math.min(goalIdx, step - 1));
+                          void sendAction({ type: 'SANDBOX_JUMP_TILE', tileIndex: clampedIdx });
+                          setSandboxJumpInput('');
+                        }}
+                      >
+                        <input
+                          type="number"
+                          min={1}
+                          max={goalSteps}
+                          value={sandboxJumpInput}
+                          onChange={(e) => setSandboxJumpInput(e.target.value)}
+                          placeholder={`1-${goalSteps}`}
+                          aria-label="跳至指定格数"
+                          className="w-14 rounded-md border border-cyan-400/40 bg-black/55 px-1.5 py-0.5 font-mono text-[11px] text-cyan-100 placeholder:text-slate-500 focus:border-cyan-300 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-md bg-cyan-500/25 px-1.5 py-0.5 font-bold text-cyan-100 hover:bg-cyan-500/40"
+                        >
+                          跳
+                        </button>
+                      </form>
+
+                      {me && (
+                        <label className="ml-auto inline-flex items-center gap-1 font-bold text-amber-200">
+                          <span>🎭 职业：</span>
+                          <select
+                            aria-label="沙盒切换我的职业"
+                            value={me.roleId}
+                            onChange={(e) =>
+                              void sendAction({
+                                type: 'SANDBOX_SWITCH_ROLE',
+                                roleId: e.target.value as RoleId,
+                              })
+                            }
+                            className="rounded-md border border-amber-400/45 bg-[#101925] px-1.5 py-0.5 text-[11px] font-bold text-amber-100 focus:border-amber-300 focus:outline-none"
+                          >
+                            {ROLE_IDS.map((rid) => (
+                              <option key={rid} value={rid}>
+                                {ROLE_DEFINITIONS[rid].name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <button
@@ -1536,6 +1752,62 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
+            {/* Mid-turn Hand Overflow Interactive Discard Bar (when me.excessHandCount > 0) */}
+            {hasExcessHand && me && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/55 bg-amber-950/50 px-3 py-1.5 text-xs text-amber-100">
+                <div className="flex items-center gap-2">
+                  <Trash2 className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  {discardMode ? (
+                    <span>
+                      <strong>自选弃牌模式：</strong>点击下方手牌勾选要弃置的多余手牌（已选{' '}
+                      <strong className="text-rose-200">{discardUids.length}</strong> / 最多 {me.excessHandCount} 张）
+                    </span>
+                  ) : (
+                    <span>
+                      <strong>手牌超出上限（{me.hand.length}/{me.maxHandSize}，多出 {me.excessHandCount} 张）：</strong>
+                      回合中可自由保留/使用，结束回合将自动弃置最早手牌，也可现在自选弃置。
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {discardMode ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={discardUids.length === 0}
+                        onClick={() => void handleConfirmDiscard()}
+                        className="rounded-lg bg-rose-500 px-2.5 py-1 text-[11px] font-black text-white shadow hover:bg-rose-400 disabled:opacity-40"
+                      >
+                        确认弃置（{discardUids.length}）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscardMode(false);
+                          setDiscardUids([]);
+                        }}
+                        className="rounded-lg border border-white/20 px-2.5 py-1 text-[11px] font-bold text-stone-200 hover:bg-white/10"
+                      >
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelAllTargeting();
+                        setDiscardMode(true);
+                        setDiscardUids([]);
+                      }}
+                      className="rounded-lg border border-amber-300/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-black text-amber-100 transition hover:bg-amber-500/35"
+                    >
+                      🗑️ 自选弃置多余手牌
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               {/* Secret Identity Mini Card (Forged-Iron Medallion) */}
               {me && myRole && (
@@ -1592,6 +1864,33 @@ export function GameView({ view }: GameViewProps) {
                         {me.nightArmorReady && ' · 夜袭减伤可用'}
                         {isMyDayTurn && ` · 剩余出牌 ${2 - me.cardsPlayedThisTurn}`}
                       </div>
+                      {(me.elderThunderCooldown > 0 ||
+                        me.rangerNightSkillCooldown > 0 ||
+                        me.dicePenalty > 0 ||
+                        me.isChatMuted) && (
+                        <div className="flex flex-wrap gap-1 pt-0.5 text-[10px]">
+                          {me.elderThunderCooldown > 0 && (
+                            <span className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-[0.5px] font-bold text-amber-200">
+                              ⚡ 天雷冷却 {me.elderThunderCooldown} 夜
+                            </span>
+                          )}
+                          {me.rangerNightSkillCooldown > 0 && (
+                            <span className="rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-[0.5px] font-bold text-emerald-200">
+                              💨 潜行/换位冷却 {me.rangerNightSkillCooldown} 夜
+                            </span>
+                          )}
+                          {me.dicePenalty > 0 && (
+                            <span className="rounded border border-violet-400/50 bg-violet-500/20 px-1.5 py-[0.5px] font-bold text-violet-200">
+                              👻 鬼火减益 · 下次掷骰 -{me.dicePenalty}
+                            </span>
+                          )}
+                          {me.isChatMuted && (
+                            <span className="rounded border border-fuchsia-400/50 bg-fuchsia-500/20 px-1.5 py-[0.5px] font-bold text-fuchsia-200">
+                              🔇 本轮鬼火封口禁言
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1604,12 +1903,13 @@ export function GameView({ view }: GameViewProps) {
                     <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
                   )}
                   {me?.hand.map((card, idx) => {
-                    const isSelected = selectedCardUid === card.uid;
-                    const isDragging = dragState?.card.uid === card.uid;
+                    const isSelected = !discardMode && selectedCardUid === card.uid;
+                    const isDragging = !discardMode && dragState?.card.uid === card.uid;
+                    const isMarkedForDiscard = discardMode && discardUids.includes(card.uid);
                     const mid = (me.hand.length - 1) / 2;
                     const fanDeg = Math.max(-3.5, Math.min(3.5, (idx - mid) * 1.15));
                     const archY = Math.round(Math.abs(idx - mid) * 1.6);
-                    const disabled = !canPlayCards;
+                    const disabled = discardMode ? false : !canPlayCards;
                     return (
                       <HandCard
                         key={card.uid}
@@ -1617,6 +1917,7 @@ export function GameView({ view }: GameViewProps) {
                         disabled={disabled}
                         isSelected={isSelected}
                         isDragging={isDragging}
+                        isMarkedForDiscard={isMarkedForDiscard}
                         fanDeg={fanDeg}
                         archY={archY}
                         onClick={handleCardClick}
@@ -1642,6 +1943,11 @@ export function GameView({ view }: GameViewProps) {
                     <Dice5 className="h-4 w-4" />
                     {isMyDayTurn && !me?.dayHasActedPrimary ? '① ' : ''}
                     {myPublic?.isCursedDice ? '掷 0/1/2 异种骰' : '掷 D20 跑图'}
+                    {me && me.dicePenalty > 0 && (
+                      <span className="rounded bg-violet-950/85 px-1 py-[0.5px] font-mono text-[10px] text-violet-200">
+                        -{me.dicePenalty}
+                      </span>
+                    )}
                   </button>
                   <button
                     disabled={!isMyDayTurn || me?.dayHasActedPrimary}
@@ -1660,7 +1966,11 @@ export function GameView({ view }: GameViewProps) {
                   <button
                     disabled={!canAffordDare}
                     onClick={() => setSelectingGoldDare(!selectingGoldDare)}
-                    title={`消耗 ${dareCost} 颗金元宝发动大冒险（你当前拥有 ${myPublic?.gold ?? 0} 颗元宝）`}
+                    title={
+                      me?.daredThisTurn
+                        ? '每回合最多发动 1 次大冒险（本回合已使用）'
+                        : `消耗 ${dareCost} 颗金元宝发动大冒险（你当前拥有 ${myPublic?.gold ?? 0} 颗元宝）`
+                    }
                     className={`btn-tactile flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black disabled:opacity-45 ${
                       selectingGoldDare
                         ? 'btn-tactile-rose'
@@ -1670,10 +1980,16 @@ export function GameView({ view }: GameViewProps) {
                     }`}
                   >
                     <Flame className="h-3.5 w-3.5 shrink-0" />
-                    <span>大冒险</span>
+                    <span>{me?.daredThisTurn ? '已大冒险' : '大冒险'}</span>
                     <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200/40 bg-black/35 px-1.5 py-[1px] font-mono text-[10px] font-black text-yellow-200">
-                      <GoldIngotIcon className="h-3 w-3" />
-                      {myPublic?.gold ?? 0}/{dareCost}
+                      {me?.daredThisTurn ? (
+                        '1/1'
+                      ) : (
+                        <>
+                          <GoldIngotIcon className="h-3 w-3" />
+                          {myPublic?.gold ?? 0}/{dareCost}
+                        </>
+                      )}
                     </span>
                   </button>
                   <button

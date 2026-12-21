@@ -50,6 +50,8 @@ function renderStatusChips(p: PlayerPublicView) {
   if (p.isRooted) chips.push({ key: 'root', label: '⛓️定身', cls: 'bg-amber-500/30 text-amber-100 border-amber-300/60' });
   if (p.isTipsy) chips.push({ key: 'tip', label: '🍺微醺', cls: 'bg-rose-500/25 text-rose-100 border-rose-300/50' });
   if (p.isCursedDice) chips.push({ key: 'cur', label: '🎲异骰', cls: 'bg-purple-500/30 text-purple-100 border-purple-300/50' });
+  if (p.dicePenalty && p.dicePenalty > 0) chips.push({ key: 'dpen', label: `👻骰-${p.dicePenalty}`, cls: 'bg-violet-500/30 text-violet-100 border-violet-300/50' });
+  if (p.isChatMuted) chips.push({ key: 'mute', label: '🔇封口', cls: 'bg-fuchsia-500/30 text-fuchsia-100 border-fuchsia-300/50' });
   if (p.isSilencedCards) chips.push({ key: 'sil', label: '🤐禁牌', cls: 'bg-stone-500/35 text-stone-100 border-stone-300/50' });
   return chips;
 }

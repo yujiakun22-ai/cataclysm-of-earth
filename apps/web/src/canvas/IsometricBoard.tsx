@@ -527,7 +527,11 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
             <p className="mt-1 font-semibold text-orange-300">🧱 当前存在峭壁迷宫高墙！</p>
           )}
           {view.tiles[info.index]?.hasDarkRift && (
-            <p className="mt-1 font-semibold text-fuchsia-300">🕳️ 当前潜伏魔王暗黑裂隙！</p>
+            <p className="mt-1 font-semibold text-fuchsia-300">
+              {view.tiles[info.index]?.darkRiftOwnerId && view.tiles[info.index]?.darkRiftOwnerId === myPlayerId
+                ? '🕳️ 你埋下的魔王暗黑裂隙（自身免疫且经过可获 +1 元宝）！'
+                : '🕳️ 当前潜伏魔王暗黑裂隙！'}
+            </p>
           )}
           {view.tiles[info.index]?.ghostPrankBy && (
             <p className="mt-1 font-semibold text-purple-300">
