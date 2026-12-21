@@ -20,6 +20,7 @@ export function mapD20Result(
   roleId?: RoleId,
   isTipsy = false,
   isCursedDice = false,
+  dicePenalty = 0,
 ): D20Outcome {
   if (isCursedDice) {
     const mutantSteps = rawRoll % 3; // 0, 1, or 2
@@ -34,9 +35,13 @@ export function mapD20Result(
   }
 
   const clampedRaw = Math.max(1, Math.min(20, Math.round(rawRoll)));
-  const effectiveRoll = isTipsy ? Math.max(1, clampedRaw - 3) : clampedRaw;
+  const totalPenalty = (isTipsy ? 3 : 0) + Math.max(0, Math.round(dicePenalty));
+  const effectiveRoll = Math.max(1, clampedRaw - totalPenalty);
 
-  const isCrit = !isTipsy && (clampedRaw === 20 || (roleId === 'demon_ranger' && clampedRaw === 19));
+  const isCrit =
+    !isTipsy &&
+    totalPenalty === 0 &&
+    (clampedRaw === 20 || (roleId === 'demon_ranger' && clampedRaw === 19));
   const isFumble = clampedRaw === 1;
 
   if (isFumble) {
@@ -68,9 +73,9 @@ export function determineNextTimeOfDay(
   warmupDayRounds = 2,
 ): TimeOfDay {
   if (round <= warmupDayRounds) return 'DAY';
+  if (consecutiveNights >= 1) return 'DAY';
   if (consecutiveDays >= 2) return 'NIGHT';
-  if (consecutiveNights >= 2) return 'DAY';
-  return rng() < 0.45 ? 'NIGHT' : 'DAY';
+  return rng() < 0.34 ? 'NIGHT' : 'DAY';
 }
 
 const TABOO_PATTERNS = [
@@ -105,15 +110,25 @@ export interface TruthContext {
   rng?: () => number;
 }
 
+export function computeTruthGoldReward(
+  existingDisclosures: TruthDisclosure[],
+  roleExposedPublicly: boolean,
+): number {
+  if (roleExposedPublicly) return 0;
+  const maxTier = existingDisclosures.reduce((max, d) => Math.max(max, d.tier), 0);
+  return maxTier < 4 ? 2 : 0;
+}
+
 export function buildNextTruthDisclosure(ctx: TruthContext): {
   disclosure: TruthDisclosure;
   revealedCardUids: string[];
 } {
   const count = ctx.existingDisclosures.length;
+  const maxTier = ctx.existingDisclosures.reduce((max, d) => Math.max(max, d.tier), 0);
   const rng = ctx.rng ?? Math.random;
   const id = `truth_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
 
-  if (count === 0) {
+  if (maxTier < 1) {
     const uniqueActive = [...new Set(ctx.allActiveRoleIds)];
     const myArch: RoleArchetype = ROLE_DEFINITIONS[ctx.roleId].archetype;
     const sameRoles = uniqueActive.filter((r) => ROLE_DEFINITIONS[r].archetype === myArch);
@@ -131,7 +146,7 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
     };
   }
 
-  if (count === 1 && ctx.hand.length > 0) {
+  if (maxTier === 1 && ctx.hand.length > 0) {
     const sample = ctx.hand.slice(0, 2);
     const names = sample.map((c) => `「${c.name}」`).join('、');
     return {
@@ -145,7 +160,7 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
     };
   }
 
-  if (count <= 2) {
+  if (maxTier < 3) {
     const otherRoles = [...new Set(ctx.allActiveRoleIds)].filter((r) => r !== ctx.roleId);
     const shuffled = [...otherRoles].sort(() => rng() - 0.5);
     const excluded = shuffled.slice(0, Math.min(3, shuffled.length));
@@ -316,10 +331,11 @@ export function buildFakeTruthWithCards(ctx: TruthContext): {
 } {
   const rng = ctx.rng ?? Math.random;
   const count = ctx.existingDisclosures.length;
+  const maxTier = ctx.existingDisclosures.reduce((max, d) => Math.max(max, d.tier), 0);
   const id = `truth_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
   const uniqueActive = [...new Set(ctx.allActiveRoleIds)];
 
-  if (count === 0) {
+  if (maxTier < 1) {
     const myArch: RoleArchetype = ROLE_DEFINITIONS[ctx.roleId].archetype;
     const fakeArch: RoleArchetype = myArch === 'shadow_raid' ? 'control_rush' : 'shadow_raid';
     const fakeRoles = uniqueActive.filter((r) => ROLE_DEFINITIONS[r].archetype === fakeArch);
@@ -341,7 +357,7 @@ export function buildFakeTruthWithCards(ctx: TruthContext): {
     };
   }
 
-  if (count === 1 && ctx.hand.length > 0) {
+  if (maxTier === 1 && ctx.hand.length > 0) {
     const sampleCount = Math.min(2, ctx.hand.length);
     const fakeCards = buildFakeRevealedSample(sampleCount, rng);
     const names = fakeCards.map((c) => `「${c.name}」`).join('、');
@@ -357,7 +373,7 @@ export function buildFakeTruthWithCards(ctx: TruthContext): {
     };
   }
 
-  if (count <= 2) {
+  if (maxTier < 3) {
     // Pretend to exclude their ACTUAL role to throw detectives off the scent!
     const otherRoles = uniqueActive.filter((r) => r !== ctx.roleId);
     const shuffledOthers = [...otherRoles].sort(() => rng() - 0.5);

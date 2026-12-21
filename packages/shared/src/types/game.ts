@@ -11,7 +11,27 @@ export const FRAGMENTS_PER_MARK = 2;
 export const ELDER_THUNDER_DAMAGE = 3;
 export type HealthStatus = '健康' | '受伤' | '重伤' | '濒死' | '阵亡';
 export type RoleArchetype = 'shadow_raid' | 'control_rush';
+export type RoleAlignment = 'righteous' | 'evil' | 'neutral';
+export type TurnTimeoutSec = 0 | 45 | 60;
 export type WealthStatus = '囊中羞涩' | '小有积蓄' | '富甲一方';
+
+export interface RoleCompositionEntry {
+  roleId: RoleId;
+  count: number;
+}
+
+export interface TileChoicePromptView {
+  playerId: string;
+  playerName: string;
+  tileIndex: number;
+  stepNumber: number;
+  tileType: 'rent' | 'shop';
+  cost: number;
+  buyLabel: string;
+  buyDescription: string;
+  skipLabel: string;
+  skipDescription: string;
+}
 export type CardActionTag = 'attack' | 'position' | 'utility';
 export type SoloLessonId = 1 | 2 | 3;
 
@@ -192,6 +212,8 @@ export interface TileDynamicState {
   hasMazeWall: boolean;
   ownerPlayerId: string | null;
   hasDarkRift: boolean;
+  /** Only projected to the owning Demon Lord (or at GAME_OVER) to preserve anti-cheat isolation */
+  darkRiftOwnerId?: string | null;
   ghostPrankBy?: string | null;
 }
 
@@ -206,7 +228,8 @@ export interface RoomConfig {
   preferredFinale: FinaleMinigameId | 'random';
   /** 最大回合上限；0 表示不限制 */
   maxRounds: number;
-  turnTimeoutSec: number;
+  /** 可选软超时（秒）：0 表示不限时，45/60 表示多人房软超时自动托管 */
+  turnTimeoutSec: TurnTimeoutSec;
   nightTimeoutSec: number;
   tutorialLesson: SoloLessonId | null;
   goalTileIndex: number;
@@ -241,6 +264,8 @@ export interface PlayerPublicView {
   }>;
   isTipsy: boolean;
   isCursedDice: boolean; // 0/1/2 异种骰
+  dicePenalty?: number; // 鬼火骰子减益（下次掷骰 -2）
+  isChatMuted?: boolean; // 鬼火封口咒 1 轮聊天禁言
   isRooted: boolean; // 下回合无法移动
   isSilencedCards: boolean; // 沉默誓言禁牌
   hasShield: boolean;
@@ -265,9 +290,18 @@ export interface PlayerPrivateView {
   kunlunEnergy: number; // 0..3
   markFragments: number;
   accusedThisTurn: boolean;
+  daredThisTurn: boolean;
   availableRoles: RoleId[];
   cardsPlayedThisTurn: number;
+  maxHandSize: number;
+  excessHandCount: number;
   nightArmorReady: boolean;
+  elderThunderCooldown: number;
+  rangerNightSkillCooldown: number;
+  hasSubmittedBribe: boolean;
+  hasSubmittedPact: boolean;
+  dicePenalty: number;
+  isChatMuted: boolean;
   questProgress: number;
   questTarget: number;
   questCompleted: boolean;
@@ -298,6 +332,8 @@ export interface DefendInterruptView {
   remainingHits: number;
   canDiscardAll: boolean;
   canFakeTruth: boolean;
+  /** 元宝奖励：仅在揭露新层级情报且身份未公开时为 2，否则为 0 */
+  truthGoldReward: number;
   partyTruthQuestion?: string;
   deadlineMs: number | null;
 }
@@ -355,8 +391,11 @@ export interface ClientGameView {
   timeOfDay: TimeOfDay;
   turnDirection: 1 | -1;
   activePlayerId: string | null;
+  dayFirstPlayerId: string | null;
   phaseDeadlineMs: number | null;
+  phaseTimeoutSec: number | null;
   config: RoomConfig;
+  roleComposition: RoleCompositionEntry[];
   players: PlayerPublicView[];
   me: PlayerPrivateView | null;
   isSpectator: boolean;
@@ -364,6 +403,8 @@ export interface ClientGameView {
   deckCount: number;
   discardCount: number;
   activeInterrupt: ActiveInterruptView | null;
+  pendingTileChoice: TileChoicePromptView | null;
+  finaleGhostWindowUntilMs: number | null;
   alarmFlashUntilMs: number;
   lastDiceRoll: LastDiceRoll | null;
   lastActionBeam: ActionBeamView | null;

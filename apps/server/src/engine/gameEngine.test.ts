@@ -84,12 +84,15 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
 
     expect(engine.handleAction(p1.id, { type: 'BRIBE_BID', amount: 2, demand: 'RIG_DRAW' }).ok).toBe(true);
 
-    // Anti-cheat: p1 cannot see p0's bid
+    // Anti-cheat: p1 cannot see p0's bid; decoupled flags let both players explicitly conclude via SKIP_WINDOW
     const p1ViewMid = projectRoomForViewer(engine.state, p1.id, false);
     expect(p1ViewMid.me?.myCurrentBribe?.amount).toBe(2);
+    expect(p1ViewMid.me?.hasSubmittedBribe).toBe(true);
+    expect(p0.hasSkippedWindow).toBe(false);
+    expect(p1.hasSkippedWindow).toBe(false);
 
-    // Skip rest of players to resolve window immediately
-    for (const p of engine.state.players.slice(2)) {
+    // Explicit Skip/Done from all alive players resolves the chamber window
+    for (const p of engine.state.players) {
       engine.handleAction(p.id, { type: 'SKIP_WINDOW' });
     }
 
@@ -426,13 +429,33 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
       expect(engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' }).ok).toBe(true);
     }
 
-    // Full-HP Demon Lord survives with 2 HP, shield broken, and villain identity exposed
+    // Full-HP Demon Lord survives with 2 HP, shield broken, villain identity exposed, and Elder Thunder enters 1-night cooldown
     expect(demon.hasShield).toBe(false);
     expect(demon.hp).toBe(5 - ELDER_THUNDER_DAMAGE);
     expect(demon.isAlive).toBe(true);
     expect(demon.roleExposedPublicly).toBe(true);
+    expect(elder.elderThunderCooldown).toBe(1);
+    expect(projectRoomForViewer(engine.state, elder.id, false).me?.elderThunderCooldown).toBe(1);
 
-    // A second Thunder Kill finishes off a 2-HP Demon Lord
+    // Immediate next night: Thunder Kill MUST be rejected while on 1-night cooldown!
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    expect(
+      engine.handleAction(elder.id, {
+        type: 'NIGHT_SKILL',
+        skillAction: 'SECONDARY',
+        targetPlayerId: demon.id,
+      }).ok,
+    ).toBe(false);
+
+    // Elder uses SKIP/PRIMARY on the cooldown night -> cooldown clears back to 0!
+    for (const p of [elder, demon, p2, p3]) {
+      expect(engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' }).ok).toBe(true);
+    }
+    expect(elder.elderThunderCooldown).toBe(0);
+
+    // Next night after cooldown clears: second Thunder Kill finishes off the 2-HP Demon Lord!
     engine.state.timeOfDay = 'NIGHT';
     engine.state.phase = 'NIGHT_ACTION';
     for (const p of engine.state.players) p.nightSubmission = null;
@@ -526,15 +549,24 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     std.fillBots(stdHost);
     std.startGame(stdHost);
 
+    const finishDayRound = (eng: GameRoomEngine) => {
+      const startRound = eng.state.round;
+      for (let i = 0; i < eng.state.players.length && eng.state.phase === 'DAY_TURN_MAIN' && eng.state.round === startRound; i++) {
+        const cur = eng.state.players[eng.state.activePlayerIndex];
+        eng.handleAction(cur.id, { type: 'END_DAY_TURN' });
+      }
+    };
+
     expect(std.state.round).toBe(1);
     expect(std.state.timeOfDay).toBe('DAY');
-    for (const p of std.state.players) std.handleAction(p.id, { type: 'END_DAY_TURN' });
-    // End of R1 skips chamber -> directly R2 DAY
+    finishDayRound(std);
+    // End of R1 skips chamber -> directly R2 DAY (and daytime starter rotated to seat 1!)
     expect(std.state.round).toBe(2);
     expect(std.state.phase).toBe('DAY_TURN_MAIN');
     expect(std.state.timeOfDay).toBe('DAY');
+    expect(std.state.activePlayerIndex).toBe(1);
 
-    for (const p of std.state.players) std.handleAction(p.id, { type: 'END_DAY_TURN' });
+    finishDayRound(std);
     // End of R2 skips chamber -> directly R3 NIGHT
     expect(std.state.round).toBe(3);
     expect(std.state.phase).toBe('NIGHT_ACTION');
@@ -1132,5 +1164,634 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(pubTarget.revealedCards.length).toBeGreaterThanOrEqual(1);
     expect(pubTarget.truthDisclosures.at(-1)?.tier).toBe(2);
     expect(pubTarget.truthDisclosures.at(-1)?.summary).toContain(pubTarget.revealedCards[0].name);
+  });
+
+  // =========================================================================
+  // Phase 2 (P1) Comprehensive Regression Tests
+  // =========================================================================
+
+  it('rotates daytime first-player seat across alive players and enforces optional soft turn timeouts (Phase 2 III.1)', () => {
+    const engine = new GameRoomEngine('ROT001', '房主', 'sock_rot', createSeededRng(2001));
+    const hostId = engine.state.players[0].id;
+    expect(engine.updateConfig(hostId, { maxPlayers: 4, turnTimeoutSec: 45, progressivePacing: false }).ok).toBe(true);
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const p0 = engine.state.players[0];
+    const p1 = engine.state.players[1];
+    const p2 = engine.state.players[2];
+    expect(engine.state.activePlayerIndex).toBe(0);
+    expect(projectRoomForViewer(engine.state, hostId, false).dayFirstPlayerId).toBe(p0.id);
+    expect(projectRoomForViewer(engine.state, hostId, false).phaseTimeoutSec).toBe(45);
+    expect(engine.state.phaseDeadlineMs).not.toBeNull();
+
+    // Soft timeout on DAY_TURN_MAIN auto-draws 2 cards & advances turn for connected human!
+    const handBefore = p0.hand.length;
+    const expiry = (engine.state.phaseDeadlineMs ?? Date.now()) + 100;
+    expect(engine.tick(expiry)).toBe(true);
+    expect(p0.hand.length).toBe(Math.min(6, handBefore + 2));
+    expect(engine.state.activePlayerIndex).toBe(1);
+
+    // Finish Round 1 (force next rounds to DAY and eliminate seat 2 to verify skipping dead seats)
+    engine.state.preRolledNextTimeOfDay = 'DAY';
+    while (engine.state.phase === 'DAY_TURN_MAIN' && engine.state.round === 1) {
+      const cur = engine.state.players[engine.state.activePlayerIndex];
+      engine.handleAction(cur.id, { type: 'END_DAY_TURN' });
+    }
+    expect(engine.state.round).toBe(2);
+    expect(engine.state.activePlayerIndex).toBe(1); // Rotated from 0 -> 1!
+    expect(projectRoomForViewer(engine.state, hostId, false).dayFirstPlayerId).toBe(p1.id);
+
+    // Eliminate seat 2, finish Round 2 + Chamber -> Round 3 should skip dead seat 2 and start at seat 3!
+    p2.isAlive = false;
+    p2.isGhost = true;
+    engine.state.preRolledNextTimeOfDay = 'DAY';
+    while (engine.state.phase === 'DAY_TURN_MAIN' && engine.state.round === 2) {
+      const cur = engine.state.players[engine.state.activePlayerIndex];
+      engine.handleAction(cur.id, { type: 'END_DAY_TURN' });
+    }
+    // Bribe & Pact window opens at end of Round 2 -> verify soft timeout auto-closes chamber!
+    expect(engine.state.phase).toBe('BRIBE_AND_PACT_WINDOW');
+    expect(engine.state.phaseDeadlineMs).not.toBeNull();
+    expect(engine.tick((engine.state.phaseDeadlineMs ?? Date.now()) + 100)).toBe(true);
+    expect(engine.state.round).toBe(3);
+    expect(engine.state.phase).toBe('DAY_TURN_MAIN');
+    expect(engine.state.activePlayerIndex).toBe(3);
+
+    // Night timeout auto-skips connected human; FORCE_NIGHT clears pendingTileChoice and computes deadline automatically
+    engine.state.config.enableSandbox = true;
+    engine.state.pendingTileChoice = {
+      playerId: p0.id,
+      playerName: p0.name,
+      tileIndex: 3,
+      stepNumber: 4,
+      tileType: 'rent',
+      cost: 2,
+      buyLabel: 'buy',
+      buyDescription: 'buy',
+      skipLabel: 'skip',
+      skipDescription: 'skip',
+    };
+    engine.handleAction(hostId, { type: 'SANDBOX_CMD', cmd: 'FORCE_NIGHT' });
+    expect(engine.state.pendingTileChoice).toBeNull();
+    expect(engine.state.phaseDeadlineMs).not.toBeNull();
+    expect(engine.tick(engine.state.phaseDeadlineMs! + 100)).toBe(true);
+    expect(engine.state.phase).not.toBe('NIGHT_ACTION');
+  });
+
+  it('distinguishes walking/stealth (wall-blocked, triggers rift) vs teleport/swap (bypasses walls) and updates quests (Phase 2 III.1 & III.2)', () => {
+    const engine = new GameRoomEngine('MOV001', '妖侠', 'sock_mv', createSeededRng(2002));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [ranger, target, p2, p3] = engine.state.players;
+    ranger.roleId = 'demon_ranger';
+    target.roleId = 'mage';
+    ranger.position = 4;
+    // Place maze wall on tile 5 -> walking/stealth from 4 by +2 MUST stop at tile 5!
+    engine.state.tiles[5].hasMazeWall = true;
+
+    // 1. Stealth (PRIMARY) moves +2 max and is blocked by maze wall at tile 5
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    expect(engine.handleAction(ranger.id, { type: 'NIGHT_SKILL', skillAction: 'PRIMARY' }).ok).toBe(true);
+    for (const p of [target, p2, p3]) {
+      engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    }
+    expect(ranger.position).toBe(5);
+    expect(engine.state.tiles[5].hasMazeWall).toBe(false);
+    // Shared 1-night cooldown activates!
+    expect(ranger.rangerNightSkillCooldown).toBe(1);
+    expect(projectRoomForViewer(engine.state, ranger.id, false).me?.rangerNightSkillCooldown).toBe(1);
+
+    // Next night: BOTH PRIMARY and SECONDARY must be rejected while on cooldown!
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    expect(engine.handleAction(ranger.id, { type: 'NIGHT_SKILL', skillAction: 'PRIMARY' }).ok).toBe(false);
+    expect(
+      engine.handleAction(ranger.id, { type: 'NIGHT_SKILL', skillAction: 'SECONDARY', targetPlayerId: target.id }).ok,
+    ).toBe(false);
+    // Skipping 1 night clears cooldown
+    for (const p of engine.state.players) {
+      expect(engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' }).ok).toBe(true);
+    }
+    expect(ranger.rangerNightSkillCooldown).toBe(0);
+
+    // 2. Teleport/swap (SECONDARY 疾风换位) bypasses maze walls AND updates secret mission threshold!
+    ranger.position = 5;
+    target.position = 32; // >= midway (30)
+    engine.state.tiles[10].hasMazeWall = true; // wall between 5 and 32
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    expect(
+      engine.handleAction(ranger.id, { type: 'NIGHT_SKILL', skillAction: 'SECONDARY', targetPlayerId: target.id }).ok,
+    ).toBe(true);
+    for (const p of [target, p2, p3]) {
+      engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    }
+    expect(ranger.position).toBe(32);
+    expect(target.position).toBe(5);
+    expect(engine.state.tiles[10].hasMazeWall).toBe(true); // bypassed!
+    expect(ranger.questCompleted).toBe(true); // updated secret mission!
+    expect(ranger.rangerNightSkillCooldown).toBe(1); // shared cooldown triggered!
+
+    // 3. Movement card (chaos_treasure +2) is walking and stops on maze wall
+    engine.state.phase = 'DAY_TURN_MAIN';
+    engine.state.activePlayerIndex = 0;
+    ranger.position = 12;
+    ranger.cardsPlayedThisTurn = 0;
+    engine.state.tiles[13].hasMazeWall = true;
+    ranger.hand.unshift({
+      uid: 'treasure_wall_test',
+      kind: 'chaos_treasure',
+      family: 'chaos',
+      name: '圣衣宝箱',
+      description: '+2',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    expect(engine.handleAction(ranger.id, { type: 'PLAY_CARD', cardUid: 'treasure_wall_test' }).ok).toBe(true);
+    expect(ranger.position).toBe(13); // blocked at 13 instead of jumping to 14!
+    expect(engine.state.tiles[13].hasMazeWall).toBe(false);
+  });
+
+  it('enforces neutral Thief vs Elder Thunder, Demon Lord self-rift immunity & trigger-only quest, and Assassin backlash guard (Phase 2 III.2)', () => {
+    const engine = new GameRoomEngine('ROLE2P', '测试', 'sock_r2', createSeededRng(2003));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 8 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    // 8-player roleComposition exposes assassin x2
+    const comp = projectRoomForViewer(engine.state, hostId, false).roleComposition;
+    expect(comp.find((c) => c.roleId === 'assassin')?.count).toBe(2);
+
+    const [elder, thief, demon, assassin, ...rest] = engine.state.players;
+    elder.roleId = 'immortal_elder';
+    thief.roleId = 'thief';
+    demon.roleId = 'demon_lord';
+    assassin.roleId = 'assassin';
+    demon.questProgress = 0;
+    demon.questCompleted = false;
+
+    // 1. Demon Lord rift target tile restricted to 1..goalTileIndex-1
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    expect(
+      engine.handleAction(demon.id, { type: 'NIGHT_SKILL', skillAction: 'PRIMARY', targetTileIndex: 0 }).ok,
+    ).toBe(false);
+    expect(
+      engine.handleAction(demon.id, {
+        type: 'NIGHT_SKILL',
+        skillAction: 'PRIMARY',
+        targetTileIndex: engine.state.config.goalTileIndex,
+      }).ok,
+    ).toBe(false);
+
+    // Place valid dark rift at tile 7 (so rolling 4 steps from tile 6 lands on tile 10 'draw', isolating +1 rift gold!)
+    const elderHandCountBefore = elder.hand.length;
+    expect(
+      engine.handleAction(demon.id, { type: 'NIGHT_SKILL', skillAction: 'PRIMARY', targetTileIndex: 7 }).ok,
+    ).toBe(true);
+    expect(
+      engine.handleAction(elder.id, { type: 'NIGHT_SKILL', skillAction: 'SECONDARY', targetPlayerId: thief.id }).ok,
+    ).toBe(true);
+    for (const p of [thief, assassin, ...rest]) {
+      engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    }
+
+    // Thief is neutral: Elder is NOT punished (keeps hand + gets night +2 cards, NOT tipsy), Thief unharmed & inspected!
+    expect(elder.hand.length).toBe(elderHandCountBefore + 2);
+    expect(elder.isTipsy).toBe(false);
+    expect(elder.inspectedRoles[thief.id]).toBe('thief');
+    expect(thief.hp).toBe(5);
+
+    // Demon Lord placing rift MUST NOT increment questProgress!
+    expect(engine.state.tiles[7].hasDarkRift).toBe(true);
+    expect(engine.state.tiles[7].darkRiftOwnerId).toBe(demon.id);
+    expect(demon.questProgress).toBe(0);
+    // Anti-cheat: Demon sees own darkRiftOwnerId, other players do NOT!
+    expect(projectRoomForViewer(engine.state, demon.id, false).tiles[7].darkRiftOwnerId).toBe(demon.id);
+    expect(projectRoomForViewer(engine.state, elder.id, false).tiles[7].darkRiftOwnerId).toBeUndefined();
+
+    // Demon Lord walking across OWN dark rift: immune, gains +1 gold, rift remains active!
+    engine.state.phase = 'DAY_TURN_MAIN';
+    engine.state.timeOfDay = 'DAY';
+    engine.state.activePlayerIndex = engine.state.players.indexOf(demon);
+    demon.position = 6;
+    demon.dayHasActedPrimary = false;
+    demon.isTipsy = false;
+    demon.isCursedDice = false;
+    const demonGoldBefore = demon.gold;
+    const demonHpBefore = demon.hp;
+    (engine as unknown as { rng: () => number }).rng = () => 0.5; // D20=11 -> 4 steps: 6 -> 10 (draw tile, 0 gold) across rift at 7!
+    expect(engine.handleAction(demon.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(demon.hp).toBe(demonHpBefore);
+    expect(demon.gold).toBe(demonGoldBefore + 1);
+    expect(demon.position).toBe(10);
+    expect(engine.state.tiles[7].hasDarkRift).toBe(true); // still active for opponents!
+    expect(demon.questProgress).toBe(0); // own passage doesn't count!
+
+    // Another player (thief) steps on tile 7 -> takes 1 dmg, consumes rift, increments Demon Lord quest!
+    engine.state.activePlayerIndex = engine.state.players.indexOf(thief);
+    thief.position = 6;
+    thief.dayHasActedPrimary = false;
+    thief.isTipsy = false;
+    thief.isCursedDice = false;
+    expect(engine.handleAction(thief.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(thief.position).toBe(7);
+    expect(thief.hp).toBe(4);
+    expect(engine.state.tiles[7].hasDarkRift).toBe(false);
+    expect(demon.questProgress).toBe(1);
+
+    // 2. Assassin backlash kill (pact_reflect) MUST NOT falsely expose Assassin!
+    engine.state.timeOfDay = 'DAY';
+    engine.state.phase = 'DAY_TURN_MAIN';
+    engine.state.activePlayerIndex = engine.state.players.indexOf(thief);
+    thief.hp = 2;
+    thief.hasPactRevive = false;
+    assassin.hasPactReflect = true;
+    assassin.roleExposedPublicly = false;
+    thief.cardsPlayedThisTurn = 0;
+    thief.hand.unshift({
+      uid: 'atk_into_reflect',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♠K',
+      description: 'atk',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    expect(
+      engine.handleAction(thief.id, { type: 'PLAY_CARD', cardUid: 'atk_into_reflect', targetPlayerId: assassin.id }).ok,
+    ).toBe(true);
+    expect(thief.isAlive).toBe(false);
+    expect(assassin.roleExposedPublicly).toBe(false); // backlash MUST NOT expose Assassin!
+  });
+
+  it('fixes Truth inflation, optional rent/shop TILE_CHOICE, dead landlord rent, dares, Thief bribe tie-break, Pact revive, decoupled chamber, and hand overflow (Phase 2 III.3)', () => {
+    const engine = new GameRoomEngine('ECO001', '经济学家', 'sock_ec', createSeededRng(2004));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [p0, p1, p2, p3] = engine.state.players;
+    p0.roleId = 'mage';
+    p1.roleId = 'thief';
+
+    // 1. Truth defense anti-inflation: Tier 4 already reached -> 0 gold!
+    p1.hasShield = false;
+    p1.gold = 3;
+    p1.truthDisclosures = [
+      { id: 'd1', tier: 1, round: 1, summary: 't1' },
+      { id: 'd2', tier: 2, round: 1, summary: 't2' },
+      { id: 'd3', tier: 3, round: 1, summary: 't3' },
+      { id: 'd4', tier: 4, round: 1, summary: 't4' },
+    ];
+    p0.hand.unshift({
+      uid: 'stk_inf',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♥10',
+      description: 'atk',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    engine.state.activePlayerIndex = 0;
+    expect(engine.handleAction(p0.id, { type: 'PLAY_CARD', cardUid: 'stk_inf', targetPlayerId: p1.id }).ok).toBe(true);
+    const intrView = projectRoomForViewer(engine.state, p1.id, false).activeInterrupt;
+    expect(intrView?.kind === 'DEFEND_CHOICE' && intrView.truthGoldReward).toBe(0);
+    expect(engine.handleAction(p1.id, { type: 'DEFEND_CHOICE', choice: 'TRUTH' }).ok).toBe(true);
+    expect(p1.gold).toBe(3); // 0 gold granted!
+
+    // Also 0 gold if identity is already publicly exposed even at tier 0!
+    p2.hasShield = false;
+    p2.gold = 2;
+    p2.truthDisclosures = [];
+    p2.roleExposedPublicly = true;
+    p0.cardsPlayedThisTurn = 0;
+    p0.hand.unshift({
+      uid: 'stk_exp',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♠10',
+      description: 'atk',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    expect(engine.handleAction(p0.id, { type: 'PLAY_CARD', cardUid: 'stk_exp', targetPlayerId: p2.id }).ok).toBe(true);
+    expect(engine.handleAction(p2.id, { type: 'DEFEND_CHOICE', choice: 'TRUTH' }).ok).toBe(true);
+    expect(p2.gold).toBe(2); // 0 gold granted!
+
+    // 2. Optional TILE_CHOICE on rent & shop + dead landlord pays no rent
+    const rentTile = BOARD_TILES.find((t) => t.type === 'rent')!;
+    const shopTile = BOARD_TILES.find((t) => t.type === 'shop')!;
+    p0.gold = 5;
+    p0.position = rentTile.index - 2;
+    p0.dayHasActedPrimary = false;
+    (engine as unknown as { rng: () => number }).rng = () => 0.1; // D20=3 -> 2 steps onto rentTile!
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(rentTile.index);
+    expect(p0.gold).toBe(5); // NOT auto-charged!
+    expect(engine.state.tiles[rentTile.index].ownerPlayerId).toBeNull();
+    expect(projectRoomForViewer(engine.state, p0.id, false).pendingTileChoice?.tileType).toBe('rent');
+    // Skip buying rent tile
+    expect(engine.handleAction(p0.id, { type: 'TILE_CHOICE', choice: 'skip' }).ok).toBe(true);
+    expect(p0.gold).toBe(5);
+    expect(engine.state.tiles[rentTile.index].ownerPlayerId).toBeNull();
+    expect(engine.state.pendingTileChoice).toBeNull();
+
+    // Shop tile: optional buy shield vs skip (draw 1 stratagem)
+    p0.hasShield = false;
+    p0.position = shopTile.index - 2;
+    p0.dayHasActedPrimary = false;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(shopTile.index);
+    expect(engine.state.pendingTileChoice?.tileType).toBe('shop');
+    expect(engine.handleAction(p0.id, { type: 'TILE_CHOICE', choice: 'buy' }).ok).toBe(true);
+    expect(p0.hasShield).toBe(true);
+    expect(p0.gold).toBe(3);
+
+    // Dead landlord does NOT collect rent!
+    engine.state.tiles[rentTile.index].ownerPlayerId = p3.id;
+    p3.isAlive = false;
+    p3.gold = 2;
+    p0.position = rentTile.index - 2;
+    p0.dayHasActedPrimary = false;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.gold).toBe(3); // unchanged!
+    expect(p3.gold).toBe(2); // dead landlord gained 0!
+    p3.isAlive = true;
+
+    // 3. Dares: validate availableDares, max 1/turn, shield halves impact, duel_showdown ties favor initiator & no +2 gold to target!
+    engine.state.availableDares = ['heavy_burden', 'duel_showdown', 'open_hand'];
+    p0.gold = 12;
+    p0.daredThisTurn = false;
+    // Unavailable dare rejected
+    expect(
+      engine.handleAction(p0.id, { type: 'TRIGGER_GOLD_DARE', targetPlayerId: p1.id, dareId: 'vow_of_silence' }).ok,
+    ).toBe(false);
+    // Shield breaks & halves heavy_burden (-1 tile instead of -2 + cursed dice)
+    p1.hasShield = true;
+    p1.position = 10;
+    p1.isCursedDice = false;
+    expect(
+      engine.handleAction(p0.id, { type: 'TRIGGER_GOLD_DARE', targetPlayerId: p1.id, dareId: 'heavy_burden' }).ok,
+    ).toBe(true);
+    expect(p1.hasShield).toBe(false);
+    expect(p1.position).toBe(9); // halved from 2 to 1!
+    expect(p1.isCursedDice).toBe(false); // shielded from curse!
+    // 2nd dare same turn rejected!
+    expect(
+      engine.handleAction(p0.id, { type: 'TRIGGER_GOLD_DARE', targetPlayerId: p1.id, dareId: 'open_hand' }).ok,
+    ).toBe(false);
+
+    // duel_showdown: target wins -> NO +2 gold payout; tie -> initiator wins!
+    // Note: addLog consumes 1 rng() call before pScore & tScore rolls
+    p0.daredThisTurn = false;
+    p1.hasShield = false;
+    p1.gold = 4;
+    p1.position = 10;
+    const duelSeq = [0.5, 0.05, 0.95]; // [addLog, pScore=1, tScore=13 (target wins)]
+    let duelCall = 0;
+    (engine as unknown as { rng: () => number }).rng = () => duelSeq[duelCall++] ?? 0.5;
+    expect(
+      engine.handleAction(p0.id, { type: 'TRIGGER_GOLD_DARE', targetPlayerId: p1.id, dareId: 'duel_showdown' }).ok,
+    ).toBe(true);
+    expect(p1.gold).toBe(4); // NO +2 gold!
+    expect(p1.position).toBe(10); // dodged cleanly!
+
+    p0.daredThisTurn = false;
+    p0.gold = 10;
+    (engine as unknown as { rng: () => number }).rng = () => 0.5; // tie: pScore=7, tScore=7 -> favors initiator!
+    const hpBeforeTie = p1.hp;
+    expect(
+      engine.handleAction(p0.id, { type: 'TRIGGER_GOLD_DARE', targetPlayerId: p1.id, dareId: 'duel_showdown' }).ok,
+    ).toBe(true);
+    expect(p1.position).toBe(7);
+    expect(p1.hp).toBe(hpBeforeTie - 1);
+
+    // 4. Immortal pact revive locks HP at 1 + grants shield (instead of healing 1 -> 2 HP)
+    p2.hp = 1;
+    p2.hasPactRevive = true;
+    p2.hasShield = false;
+    p0.daredThisTurn = false;
+    p0.gold = 10;
+    expect(
+      engine.handleAction(p0.id, { type: 'TRIGGER_GOLD_DARE', targetPlayerId: p2.id, dareId: 'open_hand' }).ok,
+    ).toBe(true);
+    expect(p2.isAlive).toBe(true);
+    expect(p2.hp).toBe(1); // locked at 1, NOT healed to 2!
+    expect(p2.hasShield).toBe(true); // shield granted!
+    expect(p2.hasPactRevive).toBe(false);
+
+    // 5. Decoupled Bribe & Pact window + Thief effectiveCost refund + random tie-breaking
+    engine.state.phase = 'BRIBE_AND_PACT_WINDOW';
+    p0.gold = 6;
+    p0.hasPact = false;
+    p0.hasVisitedAltar = true;
+    p0.hasSubmittedBribe = false;
+    p0.hasSubmittedPact = false;
+    p0.hasSkippedWindow = false;
+    p1.gold = 6;
+    p1.roleId = 'thief';
+    p1.hasSubmittedBribe = false;
+    p1.hasSubmittedPact = false;
+    p1.hasSkippedWindow = false;
+    p2.hasSkippedWindow = true;
+    p3.hasSkippedWindow = true;
+    engine.state.bribeBids = {};
+
+    // p1 (bot/first bidder, thief) bids 2 (effectiveCost=1); p0 (human, second bidder) ALSO bids 2!
+    expect(engine.handleAction(p1.id, { type: 'BRIBE_BID', amount: 2, demand: 'RIG_DRAW' }).ok).toBe(true);
+    expect(engine.handleAction(p0.id, { type: 'BRIBE_BID', amount: 2, demand: 'RIG_DRAW' }).ok).toBe(true);
+    // p0 can ALSO open and sign Pact in the SAME window!
+    expect(engine.handleAction(p0.id, { type: 'OPEN_PACT_ALTAR' }).ok).toBe(true);
+    const choices = p0.pendingPactChoices!;
+    expect(engine.handleAction(p0.id, { type: 'SIGN_PACT_PICK', chosenAttacks: [choices[0], choices[1]] }).ok).toBe(true);
+    expect(p0.hasSubmittedBribe).toBe(true);
+    expect(p0.hasSubmittedPact).toBe(true);
+    expect(p0.hasSkippedWindow).toBe(false); // still waiting on explicit SKIP_WINDOW!
+
+    // With rng() = 0.99, tie-breaker picks index 1 (p0, the second bidder!) over p1 (first bidder)!
+    (engine as unknown as { rng: () => number }).rng = () => 0.99;
+    expect(engine.handleAction(p1.id, { type: 'SKIP_WINDOW' }).ok).toBe(true);
+    expect(engine.handleAction(p0.id, { type: 'SKIP_WINDOW' }).ok).toBe(true);
+    expect(p0.hasRiggedDraw).toBe(true);
+    expect(p0.gold).toBe(4); // won bid of 2
+    // Thief p1 bid 2 -> effectiveCost 1 -> refund floor(1/2) = 0 -> netCost 1 (NOT 0!)
+    expect(p1.gold).toBe(5);
+
+    // 6. Hand overflow protection: temporary overflow mid-turn + DISCARD_HAND_CARD + oldest-first trim
+    engine.state.phase = 'DAY_TURN_MAIN';
+    engine.state.activePlayerIndex = 0;
+    p0.hand = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+      uid: `card_${n}`,
+      kind: 'chaos_treasure' as const,
+      family: 'chaos' as const,
+      name: `测试牌${n}`,
+      description: 'desc',
+      requiresTarget: false,
+      isAttack: false,
+    }));
+    const overflowView = projectRoomForViewer(engine.state, p0.id, false);
+    expect(overflowView.me?.maxHandSize).toBe(6);
+    expect(overflowView.me?.excessHandCount).toBe(2);
+    // Player explicitly discards card_2 (1 of 2 excess)
+    expect(engine.handleAction(p0.id, { type: 'DISCARD_HAND_CARD', cardUids: ['card_2'] }).ok).toBe(true);
+    expect(p0.hand).toHaveLength(7);
+    expect(p0.hand.some((c) => c.uid === 'card_2')).toBe(false);
+    // Ending turn auto-trims remaining 1 excess from FRONT (card_1), protecting newest reward card_8 at tail!
+    p0.dayHasActedPrimary = true;
+    expect(engine.handleAction(p0.id, { type: 'END_DAY_TURN' }).ok).toBe(true);
+    expect(p0.hand).toHaveLength(6);
+    expect(p0.hand.some((c) => c.uid === 'card_1')).toBe(false);
+    expect(p0.hand.some((c) => c.uid === 'card_8')).toBe(true);
+  });
+
+  it('enforces pure light ghost wisp pranks, no-overwrite guard, finale human-ghost >=8s window, sandbox jump/role, and FINALE_ACTION pass-through (Phase 2 III.4 & IV.1)', () => {
+    const engine = new GameRoomEngine('GHST01', '房主', 'sock_gh', createSeededRng(2005));
+    const host = engine.state.players[0];
+    engine.updateConfig(host.id, { maxPlayers: 4, enableSandbox: true, botSpeed: 'fast' });
+    engine.fillBots(host.id);
+    engine.startGame(host.id);
+
+    const [p0, p1, p2, p3] = engine.state.players;
+
+    // 1. Ghost wisp forbids overwriting another ghost's wisp tile
+    p2.isAlive = false;
+    p2.isGhost = true;
+    p3.isAlive = false;
+    p3.isGhost = true;
+    expect(engine.handleAction(p2.id, { type: 'GHOST_PLACE_PRANK', targetTileIndex: 5 }).ok).toBe(true);
+    expect(engine.handleAction(p3.id, { type: 'GHOST_PLACE_PRANK', targetTileIndex: 5 }).ok).toBe(false);
+
+    // Ghost wisp NEVER gifts a free card (check all 4 RNG outcomes: -1 tile, -1 gold, -2 dice, 1-round chat mute)
+    const handBeforeWisp = p0.hand.length;
+    p0.position = 4;
+    p0.dayHasActedPrimary = false;
+    p0.isTipsy = false;
+    p0.isCursedDice = false;
+    let calls = 0;
+    // Call 0: D20 roll 0.1 -> roll 3 -> 2 steps; Call 1: prank roll 0.8 -> outcome 3 (1-round chat mute!)
+    (engine as unknown as { rng: () => number }).rng = () => (calls++ === 0 ? 0.1 : 0.8);
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.hand.length).toBe(handBeforeWisp); // NO free draw!
+    expect(p0.chatMutedUntilRound).toBeGreaterThanOrEqual(engine.state.round);
+    expect(engine.handleChat(p0.id, '你好世界').ok).toBe(false); // muted!
+    expect(engine.handleChat(p0.id, '👻😂').ok).toBe(true); // emoji allowed!
+
+    // 2. Sandbox debug commands: SANDBOX_JUMP_TILE & SANDBOX_SWITCH_ROLE
+    expect(engine.handleAction(p0.id, { type: 'SANDBOX_JUMP_TILE', tileIndex: 25 }).ok).toBe(true);
+    expect(p0.position).toBe(25);
+    expect(engine.handleAction(p0.id, { type: 'SANDBOX_SWITCH_ROLE', roleId: 'kunlun_slave' }).ok).toBe(true);
+    expect(p0.roleId).toBe('kunlun_slave');
+    expect(p0.kunlunEnergy).toBeGreaterThanOrEqual(1);
+    // Reject out-of-range jump & non-sandbox jump
+    engine.state.config.goalTileIndex = 29;
+    expect(engine.handleAction(p0.id, { type: 'SANDBOX_JUMP_TILE', tileIndex: 30 }).ok).toBe(false);
+    engine.state.config.enableSandbox = false;
+    expect(engine.handleAction(p0.id, { type: 'SANDBOX_JUMP_TILE', tileIndex: 10 }).ok).toBe(false);
+    expect(engine.handleAction(p0.id, { type: 'SANDBOX_SWITCH_ROLE', roleId: 'mage' }).ok).toBe(false);
+
+    // 3. Human ghost entering FINALE_MINIGAME slows fast AI -> normal and enforces >=8s reaction window!
+    p2.isAlive = true;
+    p2.isGhost = false;
+    p3.isAlive = true;
+    p3.isGhost = false;
+    p0.isAlive = false; // Human host is dead -> guaranteed ghost in finale!
+    p0.isGhost = true;
+    engine.state.config.botSpeed = 'fast';
+    engine.state.config.preferredFinale = 'uno_bomb';
+    expect(engine.triggerChuangjieFinale(p1.id, '测试真人幽灵终局窗口')).toBe(true);
+    expect(engine.state.phase).toBe('FINALE_MINIGAME');
+    expect(engine.state.config.botSpeed).toBe('normal'); // auto-slowed from fast!
+    expect(engine.state.finaleGhostWindowUntilMs).not.toBeNull();
+    const graceEnd = engine.state.finaleGhostWindowUntilMs!;
+    expect(graceEnd - Date.now()).toBeGreaterThanOrEqual(7000);
+    // During grace window (while human ghost holds cards), AI ticks hold back!
+    expect(engine.tick(graceEnd - 3000)).toBe(false);
+    // Once grace window elapses, AI ticks resume cleanly!
+    expect(engine.tick(graceEnd + 2000)).toBe(true);
+
+    // 4. Verify FINALE_ACTION passes through Wave 2 fields verbatim to finale.handleAction
+    const received: unknown[] = [];
+    const origHandle = engine.state.finale!.handleAction.bind(engine.state.finale!);
+    engine.state.finale!.handleAction = (pid, input) => {
+      received.push({ pid, input });
+      return origHandle(pid, input);
+    };
+    engine.handleAction(p1.id, {
+      type: 'FINALE_ACTION',
+      action: 'UNO_GOLD_DEFUSE',
+      chosenColor: 'blue',
+      targetPlayerId: p2.id,
+      bottleId: 3,
+    });
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      pid: p1.id,
+      input: {
+        action: 'UNO_GOLD_DEFUSE',
+        chosenColor: 'blue',
+        targetPlayerId: p2.id,
+        bottleId: 3,
+      },
+    });
+  });
+
+  it('guards dead-player hand draws on Kunlun lethal Dark Rift sprint and mid-turn death with open shop TILE_CHOICE', () => {
+    const engine = new GameRoomEngine('EDGE01', '昆仑', 'sock_ed', createSeededRng(2006));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [p0, p1] = engine.state.players;
+    // 1. Kunlun BOOST_SELF hitting a lethal Dark Rift must NOT draw a card and MUST advance the day turn!
+    p0.roleId = 'kunlun_slave';
+    p0.kunlunEnergy = 3;
+    p0.hp = 1;
+    p0.hasPactRevive = false;
+    p0.position = 4;
+    const handBeforeKunlun = p0.hand.length;
+    engine.state.tiles[6].hasDarkRift = true;
+    engine.state.tiles[6].darkRiftOwnerId = p1.id;
+    engine.state.activePlayerIndex = 0;
+
+    expect(engine.handleAction(p0.id, { type: 'KUNLUN_CASH_POWER', mode: 'BOOST_SELF' }).ok).toBe(true);
+    expect(p0.isAlive).toBe(false);
+    expect(p0.position).toBe(6);
+    expect(p0.hand.length).toBe(handBeforeKunlun); // dead player must NOT draw!
+    expect(engine.state.activePlayerIndex).not.toBe(0); // turn advanced!
+
+    // 2. Dead active player with an open shop TILE_CHOICE must clear prompt without drawing a card on advanceDayTurn!
+    engine.state.phase = 'DAY_TURN_MAIN';
+    engine.state.activePlayerIndex = 1;
+    p1.isAlive = false;
+    p1.isGhost = true;
+    const p1HandBefore = p1.hand.length;
+    engine.state.pendingTileChoice = {
+      playerId: p1.id,
+      playerName: p1.name,
+      tileIndex: 9,
+      stepNumber: 10,
+      tileType: 'shop',
+      cost: 2,
+      buyLabel: 'buy',
+      buyDescription: 'buy',
+      skipLabel: 'skip',
+      skipDescription: 'skip',
+    };
+    expect(engine.tick(Date.now() + 5000)).toBe(true);
+    expect(engine.state.pendingTileChoice).toBeNull();
+    expect(p1.hand.length).toBe(p1HandBefore); // dead player did NOT get shop skip draw!
   });
 });

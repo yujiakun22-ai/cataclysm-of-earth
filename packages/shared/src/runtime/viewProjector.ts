@@ -1,4 +1,4 @@
-import { canDiscardAllToDefend } from '../rules/engineRules.js';
+import { canDiscardAllToDefend, computeTruthGoldReward } from '../rules/engineRules.js';
 import { ROLE_DEFINITIONS } from '../data/roles.js';
 import {
   ROLE_IDS,
@@ -8,6 +8,8 @@ import {
   type DebriefItem,
   type PlayerPrivateView,
   type PlayerPublicView,
+  type RoleCompositionEntry,
+  type TileDynamicState,
 } from '../types/game.js';
 import type { ServerPlayerState, ServerRoomState } from './types.js';
 
@@ -62,6 +64,13 @@ function projectPlayerPublic(
     })),
     isTipsy: player.isTipsy,
     isCursedDice: player.isCursedDice,
+    ...(player.dicePenalty > 0 ? { dicePenalty: player.dicePenalty } : {}),
+    ...(room.phase !== 'LOBBY' &&
+    room.phase !== 'GAME_OVER' &&
+    player.isAlive &&
+    player.chatMutedUntilRound >= room.round
+      ? { isChatMuted: true }
+      : {}),
     isRooted: player.isRooted,
     isSilencedCards: player.isSilencedCards,
     hasShield: player.hasShield,
@@ -102,6 +111,9 @@ function projectInterrupt(
       remainingHits: intr.remainingHits,
       canDiscardAll: canDiscardAllToDefend(defender?.hand.length ?? 0),
       canFakeTruth: defenderHasDeceive,
+      truthGoldReward: defender
+        ? computeTruthGoldReward(defender.truthDisclosures, defender.roleExposedPublicly)
+        : 0,
       partyTruthQuestion: intr.partyTruthQuestion,
       deadlineMs: intr.deadlineMs,
     };
@@ -150,10 +162,13 @@ export function projectRoomForViewer(
       room.phase === 'BRIBE_AND_PACT_WINDOW' &&
       selfPlayer.isAlive &&
       !selfPlayer.hasPact &&
+      !selfPlayer.hasSubmittedPact &&
+      !selfPlayer.hasSkippedWindow &&
       (selfPlayer.hasVisitedAltar ||
         selfPlayer.hp <= 3 ||
         room.round >= (room.config.tutorialLesson === 3 ? 2 : 3));
 
+    const maxHandSize = 6;
     me = {
       playerId: selfPlayer.id,
       roleId: selfPlayer.roleId,
@@ -164,9 +179,22 @@ export function projectRoomForViewer(
       kunlunEnergy: selfPlayer.kunlunEnergy,
       markFragments: selfPlayer.markFragments,
       accusedThisTurn: selfPlayer.accusedThisTurn,
+      daredThisTurn: selfPlayer.daredThisTurn,
       availableRoles: ROLE_IDS.filter((role) => room.players.some((p) => p.roleId === role)),
       cardsPlayedThisTurn: selfPlayer.cardsPlayedThisTurn,
+      maxHandSize,
+      excessHandCount: Math.max(0, selfPlayer.hand.length - maxHandSize),
       nightArmorReady: selfPlayer.nightArmorReady,
+      elderThunderCooldown: selfPlayer.elderThunderCooldown,
+      rangerNightSkillCooldown: selfPlayer.rangerNightSkillCooldown,
+      hasSubmittedBribe: selfPlayer.hasSubmittedBribe,
+      hasSubmittedPact: selfPlayer.hasSubmittedPact,
+      dicePenalty: selfPlayer.dicePenalty,
+      isChatMuted:
+        room.phase !== 'LOBBY' &&
+        room.phase !== 'GAME_OVER' &&
+        selfPlayer.isAlive &&
+        selfPlayer.chatMutedUntilRound >= room.round,
       questProgress: selfPlayer.questProgress,
       questTarget: roleDef.questTarget,
       questCompleted: selfPlayer.questCompleted,
@@ -236,6 +264,28 @@ export function projectRoomForViewer(
     }
   }
 
+  const roleComposition: RoleCompositionEntry[] =
+    room.phase === 'LOBBY'
+      ? []
+      : ROLE_IDS.map((roleId) => ({
+          roleId,
+          count: room.players.filter((p) => p.roleId === roleId).length,
+        })).filter((entry) => entry.count > 0);
+
+  const sanitizedTiles: Record<number, TileDynamicState> = {};
+  for (const [key, tile] of Object.entries(room.tiles)) {
+    const showRiftOwner =
+      room.phase === 'GAME_OVER' ||
+      (!isSpectator && Boolean(viewerPlayerId) && tile.darkRiftOwnerId === viewerPlayerId);
+    sanitizedTiles[Number(key)] = {
+      hasMazeWall: tile.hasMazeWall,
+      ownerPlayerId: tile.ownerPlayerId,
+      hasDarkRift: tile.hasDarkRift,
+      ...(showRiftOwner && tile.darkRiftOwnerId ? { darkRiftOwnerId: tile.darkRiftOwnerId } : {}),
+      ...(tile.ghostPrankBy ? { ghostPrankBy: tile.ghostPrankBy } : {}),
+    };
+  }
+
   return {
     roomCode: room.roomCode,
     phase: room.phase,
@@ -244,15 +294,23 @@ export function projectRoomForViewer(
     timeOfDay: room.timeOfDay,
     turnDirection: room.turnDirection,
     activePlayerId: activePlayer?.id ?? null,
+    dayFirstPlayerId: room.dayFirstPlayerId,
     phaseDeadlineMs: room.phaseDeadlineMs,
+    phaseTimeoutSec:
+      room.phaseDeadlineMs !== null && room.config.turnTimeoutSec > 0
+        ? room.config.turnTimeoutSec
+        : null,
     config: { ...room.config },
+    roleComposition,
     players: room.players.map((p) => projectPlayerPublic(p, room, selfPlayer)),
     me,
     isSpectator,
-    tiles: { ...room.tiles },
+    tiles: sanitizedTiles,
     deckCount: room.deck.length,
     discardCount: room.discard.length,
     activeInterrupt: projectInterrupt(room, isSpectator ? null : viewerPlayerId),
+    pendingTileChoice: room.pendingTileChoice ? { ...room.pendingTileChoice } : null,
+    finaleGhostWindowUntilMs: room.finaleGhostWindowUntilMs,
     alarmFlashUntilMs: room.alarmFlashUntilMs,
     lastDiceRoll: room.lastDiceRoll,
     lastActionBeam: room.lastActionBeam

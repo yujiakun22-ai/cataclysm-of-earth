@@ -27,7 +27,7 @@ export const DARE_CONTRACTS: Record<DareContractId, DareContractDef> = {
   duel_showdown: {
     id: 'duel_showdown',
     name: '背水单挑',
-    description: '与发起者拼随机扑克点数，若目标落败则 HP -1、弃 1 牌且后退 3 格；若目标赢了反拿 +2 元宝！',
+    description: '与发起者拼随机扑克点数（平局算发起者胜），若目标落败则 HP -1、弃 1 牌且后退 3 格；若目标点数更高则成功避险免罚！',
     partyPrompt: '【整活附加】输家必须在聊天框夸赞赢家一句 10 字以上的彩虹屁！',
   },
   vow_of_silence: {

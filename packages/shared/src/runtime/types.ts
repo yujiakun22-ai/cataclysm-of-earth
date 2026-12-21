@@ -12,6 +12,7 @@ import type {
   RaceId,
   RoleId,
   RoomConfig,
+  TileChoicePromptView,
   TileDynamicState,
   TimeOfDay,
   TruthDisclosure,
@@ -71,11 +72,16 @@ export interface ServerPlayerState {
   hasVisitedAltar: boolean;
   markFragments: number;
   accusedThisTurn: boolean;
+  daredThisTurn: boolean;
   nightArmorReady: boolean;
+  elderThunderCooldown: number;
+  rangerNightSkillCooldown: number;
   questProgress: number;
   questCompleted: boolean;
   isTipsy: boolean;
   isCursedDice: boolean;
+  dicePenalty: number;
+  chatMutedUntilRound: number;
   isRooted: boolean;
   isSilencedCards: boolean;
   hasShield: boolean;
@@ -88,6 +94,8 @@ export interface ServerPlayerState {
   roleExposedPublicly: boolean;
   colorHex: string;
   nightSubmission: NightSubmission | null;
+  hasSubmittedBribe: boolean;
+  hasSubmittedPact: boolean;
   hasSkippedWindow: boolean;
   dayHasActedPrimary: boolean;
   cardsPlayedThisTurn: number;
@@ -141,6 +149,8 @@ export interface ServerRoomState {
   consecutiveNights: number;
   turnDirection: 1 | -1;
   activePlayerIndex: number;
+  nextDayStartIndex: number;
+  dayFirstPlayerId: string | null;
   dayPlayersActedThisRound: Set<string>;
   phaseDeadlineMs: number | null;
   pausedTurnRemainingMs: number | null;
@@ -148,9 +158,12 @@ export interface ServerRoomState {
   players: ServerPlayerState[];
   spectators: ServerSpectator[];
   tiles: Record<number, TileDynamicState>;
+  darkRiftBonusClaimedTiles: Set<number>;
   deck: CardInstance[];
   discard: CardInstance[];
   activeInterrupt: ServerInterrupt | null;
+  pendingTileChoice: TileChoicePromptView | null;
+  finaleGhostWindowUntilMs: number | null;
   alarmFlashUntilMs: number;
   lastDiceRoll: LastDiceRoll | null;
   lastActionBeam: ActionBeamView | null;

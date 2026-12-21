@@ -104,4 +104,42 @@ describe('BrowserHostCoordinator (GitHub Pages Local + WebRTC P2P Host)', () => 
     const afterClear = coord.buildSnapshots().find((s) => s.targetConnId === 'HOST')!.view;
     expect(afterClear.players[1].avatarUrl).toBeUndefined();
   });
+
+  it('forwards Phase 2 turnTimeoutSec config, roleComposition, and sandbox jump/role actions via P2P host', () => {
+    const coord = new BrowserHostCoordinator('P2PP2X', '房主', seededRng(99));
+    expect(
+      coord.handlePeerRequest('HOST', 'room:config', {
+        maxPlayers: 8,
+        enableSandbox: true,
+        turnTimeoutSec: 45,
+      }).response?.ok,
+    ).toBe(true);
+    expect(coord.handlePeerRequest('HOST', 'room:fill_bots').response?.ok).toBe(true);
+    expect(coord.handlePeerRequest('HOST', 'room:start').response?.ok).toBe(true);
+
+    const view = coord.buildSnapshots()[0].view;
+    expect(view.config.turnTimeoutSec).toBe(45);
+    expect(view.phaseTimeoutSec).toBe(45);
+    expect(view.phaseDeadlineMs).not.toBeNull();
+    // 8-player role pool has 2 assassins!
+    const assassinComp = view.roleComposition.find((c) => c.roleId === 'assassin');
+    expect(assassinComp?.count).toBe(2);
+
+    // Sandbox jump & role switch through P2P protocol
+    expect(
+      coord.handlePeerRequest('HOST', 'game:action', {
+        type: 'SANDBOX_JUMP_TILE',
+        tileIndex: 20,
+      }).response?.ok,
+    ).toBe(true);
+    expect(
+      coord.handlePeerRequest('HOST', 'game:action', {
+        type: 'SANDBOX_SWITCH_ROLE',
+        roleId: 'thief',
+      }).response?.ok,
+    ).toBe(true);
+    const updated = coord.buildSnapshots()[0].view;
+    expect(updated.players[0].position).toBe(20);
+    expect(updated.me?.roleId).toBe('thief');
+  });
 });
