@@ -29,16 +29,21 @@ export interface ShowdownPlayerView {
   name: string;
   colorHex: string;
   chips: number;
+  goldBonusChips: number;
   bet: number;
   raisesUsed: number;
   maxRaises: number;
   raiseCost: number;
+  peeksUsed: number;
+  maxPeeks: number;
+  peekCost: number;
   handCount: number;
-  visibleCards: PokerCard[]; // Full hand for self / showdown reveal; only revealed cards for others
+  visibleCards: PokerCard[]; // Full hand for self / showdown reveal; revealed or privately peeked cards for others
   handRankLabel?: string;
   swapsLeft: number;
   locked: boolean;
   isSummitLeader: boolean;
+  hasSummitMark: boolean;
 }
 
 export interface ShowdownView {
@@ -48,6 +53,10 @@ export interface ShowdownView {
   stage: 'BET_AND_SWAP' | 'REVEAL';
   pot: number;
   deadlineMs: number | null;
+  /** Timestamp (ms) when REVEAL finishes; mirrors deadlineMs during REVEAL for UI countdown bar */
+  revealEndsAt: number | null;
+  /** Total duration (ms) of the REVEAL countdown bar */
+  revealDurationMs: number;
   finalists: ShowdownPlayerView[];
   ghostBanner: string | null;
 }
@@ -68,6 +77,12 @@ export interface UnoBombPlayerView {
   colorHex: string;
   handCount: number;
   eliminated: boolean;
+  isSummitLeader: boolean;
+  hasSummitMark: boolean;
+  /** Remaining gold-funded 拆弹免伤 / 改色 charges */
+  defuseCharges: number;
+  /** Starting hand cards reduced via leftover gold (0 or 1) */
+  goldHandReduction: number;
   myHand?: UnoBombCard[]; // Only populated for self!
 }
 
@@ -94,6 +109,10 @@ export interface BacardiBottleView {
   colorHex: string;
   claimedByPlayerId: string | null;
   claimedByName: string | null;
+  /** True when protected by 防鬼手锁定封条 against GHOST_SHUFFLE_TWO */
+  isSealed: boolean;
+  sealedByPlayerId: string | null;
+  sealedByName: string | null;
   /** Only populated if this viewer peeked this bottle or stage === 'REVEAL' */
   knownQuality?: BottleQuality;
   knownLabel?: string;
@@ -108,7 +127,13 @@ export interface BacardiGuessView {
   subtitle: string;
   stage: 'PEEK_AND_BLUFF' | 'CLAIM_BOTTLE' | 'REVEAL';
   deadlineMs: number | null;
+  revealEndsAt: number | null;
+  revealDurationMs: number;
   peeksLeftForMe: number;
+  sealChargesForMe: number;
+  goldBonusPeeksForMe: number;
+  /** Bottle indices (0..4) currently protected by 防鬼手锁定封条 */
+  sealedBottleIds: number[];
   bottles: BacardiBottleView[];
   finalists: Array<{
     playerId: string;
@@ -117,6 +142,10 @@ export interface BacardiGuessView {
     hasFinishedPeek: boolean;
     claimedBottleIndex: number | null;
     bluffNote: string | null;
+    isSummitLeader: boolean;
+    hasSummitMark: boolean;
+    sealCharges: number;
+    goldBonusPeeks: number;
     score?: number;
   }>;
   ghostHints: string[];

@@ -6,7 +6,9 @@ import { UnoBombFinaleSession } from './unoBombPlugin.js';
 import { BacardiGuessFinaleSession } from './bacardiGuessPlugin.js';
 
 export * from './types.js';
-export { evaluatePokerHand } from './showdownPlugin.js';
+export { evaluatePokerHand, ShowdownFinaleSession } from './showdownPlugin.js';
+export { UnoBombFinaleSession } from './unoBombPlugin.js';
+export { BacardiGuessFinaleSession } from './bacardiGuessPlugin.js';
 
 const ALL_FINALE_IDS: FinaleMinigameId[] = ['showdown', 'uno_bomb', 'bacardi_guess'];
 

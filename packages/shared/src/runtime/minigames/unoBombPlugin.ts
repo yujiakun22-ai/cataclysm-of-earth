@@ -42,6 +42,10 @@ interface UnoSlot {
   colorHex: string;
   hand: UnoBombCard[];
   eliminated: boolean;
+  isSummitLeader: boolean;
+  hasSummitMark: boolean;
+  defuseCharges: number;
+  goldHandReduction: number;
 }
 
 export class UnoBombFinaleSession implements FinaleSession {
@@ -84,7 +88,17 @@ export class UnoBombFinaleSession implements FinaleSession {
     this.activeColor = this.topCard.color === 'wild' ? 'red' : this.topCard.color;
 
     this.slots = finalists.map((f) => {
-      const startCards = f.id === summitLeaderId || f.hasSummitMark ? 4 : 5;
+      const isLeader = f.id === summitLeaderId;
+      const hasSummitMark = Boolean(f.hasSummitMark);
+      // Stack leader (-1) + summit mark (-1) + gold>=5 (-1), floored at 3 cards.
+      // Any reduction beyond the 3-card floor converts into +1 bonus defuseCharge so no advantage is wasted.
+      const baseAfterAdvantage = 5 - (isLeader ? 1 : 0) - (hasSummitMark ? 1 : 0);
+      const wantsGoldHandReduction = f.gold >= 5 ? 1 : 0;
+      const rawStartCards = baseAfterAdvantage - wantsGoldHandReduction;
+      const startCards = Math.max(3, rawStartCards);
+      const goldHandReduction = Math.max(0, baseAfterAdvantage - startCards);
+      const overflowDefuse = Math.max(0, 3 - rawStartCards);
+      const defuseCharges = Math.floor(Math.max(0, f.gold) / 5) + overflowDefuse;
       const hand: UnoBombCard[] = [];
       for (let i = 0; i < startCards; i++) hand.push(this.drawOne());
       return {
@@ -93,8 +107,15 @@ export class UnoBombFinaleSession implements FinaleSession {
         colorHex: f.colorHex,
         hand,
         eliminated: false,
+        isSummitLeader: isLeader,
+        hasSummitMark,
+        defuseCharges,
+        goldHandReduction,
       };
     });
+
+    const leaderIdx = this.slots.findIndex((s) => s.isSummitLeader);
+    this.activeIndex = leaderIdx >= 0 ? leaderIdx : 0;
   }
 
   private nextCardUid(): string {
@@ -201,6 +222,43 @@ export class UnoBombFinaleSession implements FinaleSession {
       return { ok: true, log };
     }
 
+    if (input.action === 'UNO_GOLD_DEFUSE') {
+      if (active.defuseCharges <= 0) {
+        return { ok: false, error: '没有可用的元宝【拆弹免伤】次数' };
+      }
+      if (this.bombStack > 0) {
+        const before = this.bombStack;
+        const after = Math.floor(before / 2);
+        const reduced = before - after;
+        this.bombStack = after;
+        active.defuseCharges -= 1;
+        return {
+          ok: true,
+          log: `🛡️ ${active.name} 发动元宝【拆弹免伤】，将定时炸弹从 +${before} 削减 ${reduced} 张至 +${after}！（剩余 ${active.defuseCharges} 次）`,
+        };
+      }
+      if (input.chosenColor && input.chosenColor === this.activeColor) {
+        return {
+          ok: false,
+          error: `当前场上已经是【${COLOR_ZH[this.activeColor]}】，请选择其他颜色改色！`,
+        };
+      }
+      const handColorCard = active.hand.find(
+        (c) => c.color !== 'wild' && c.color !== this.activeColor,
+      );
+      const nextColor: UnoBombColor =
+        input.chosenColor ??
+        (handColorCard && handColorCard.color !== 'wild'
+          ? handColorCard.color
+          : COLORS.find((c) => c !== this.activeColor) ?? 'red');
+      this.activeColor = nextColor;
+      active.defuseCharges -= 1;
+      return {
+        ok: true,
+        log: `🎨 ${active.name} 发动元宝【拆弹改色】，强行将场上颜色扭转为「${COLOR_ZH[nextColor]}」！（剩余 ${active.defuseCharges} 次）`,
+      };
+    }
+
     return { ok: false, error: 'UNO 炸弹大逃杀不支持该操作' };
   }
 
@@ -210,23 +268,32 @@ export class UnoBombFinaleSession implements FinaleSession {
     if (!hand) return { ok: false, error: '你不是场外幽灵' };
     const idx = hand.findIndex((c) => c.uid === input.ghostCardUid);
     if (idx < 0) return { ok: false, error: '找不到该幽灵捣乱卡' };
-    const [card] = hand.splice(idx, 1);
+    const card = hand[idx];
 
     if (card.kind === 'GHOST_FORCE_COLOR') {
       const nextColor =
         input.chosenColor ??
         COLORS.filter((c) => c !== this.activeColor)[Math.floor(this.rng() * 3)];
+      hand.splice(idx, 1);
       this.activeColor = nextColor;
       this.ghostBanner = `👻 场外幽灵发动【强制变色】，瞬间把场上颜色篡改为「${COLOR_ZH[nextColor]}」！`;
       return { ok: true, log: this.ghostBanner };
     }
 
     if (card.kind === 'GHOST_ADD_BOMB') {
+      if (this.bombStack <= 0) {
+        return {
+          ok: false,
+          error: '当前场上没有激活中的定时炸弹，幽灵不能凭空叠加 +1 炸弹！请等选手打出 +2/+4 后再火上浇油。',
+        };
+      }
+      hand.splice(idx, 1);
       this.bombStack += 1;
       this.ghostBanner = `👻 场外幽灵发动【火上浇油】，偷偷往炸弹里多塞了 +1 张罚牌（当前 +${this.bombStack}）！`;
       return { ok: true, log: this.ghostBanner };
     }
 
+    hand.splice(idx, 1);
     return { ok: true };
   }
 
@@ -240,10 +307,36 @@ export class UnoBombFinaleSession implements FinaleSession {
     if (activePlayer && (activePlayer.isBot || !activePlayer.isConnected)) {
       const playable = active.hand.find((c) => this.canPlayCard(c));
       if (playable) {
+        const preferredColor =
+          active.hand.find((c) => c.uid !== playable.uid && c.color !== 'wild')?.color;
+        const chosenColor: UnoBombColor =
+          preferredColor && preferredColor !== 'wild'
+            ? preferredColor
+            : COLORS[Math.floor(this.rng() * 4)];
         const res = this.handleAction(active.playerId, {
           action: 'UNO_PLAY',
           cardUid: playable.uid,
-          chosenColor: COLORS[Math.floor(this.rng() * 4)],
+          chosenColor,
+        });
+        if (res.log) logs.push(res.log);
+      } else if (
+        active.defuseCharges > 0 &&
+        this.bombStack > 0 &&
+        (active.hand.length + this.bombStack >= 9 || this.bombStack >= 4)
+      ) {
+        const res = this.handleAction(active.playerId, { action: 'UNO_GOLD_DEFUSE' });
+        if (res.log) logs.push(res.log);
+      } else if (
+        active.defuseCharges > 0 &&
+        this.bombStack === 0 &&
+        active.hand.some((c) => c.color !== 'wild' && c.color !== this.activeColor)
+      ) {
+        const targetCard = active.hand.find(
+          (c) => c.color !== 'wild' && c.color !== this.activeColor,
+        );
+        const res = this.handleAction(active.playerId, {
+          action: 'UNO_GOLD_DEFUSE',
+          chosenColor: targetCard && targetCard.color !== 'wild' ? targetCard.color : undefined,
         });
         if (res.log) logs.push(res.log);
       } else {
@@ -253,14 +346,16 @@ export class UnoBombFinaleSession implements FinaleSession {
       return { changed: true, logs };
     }
 
-    // Occasional bot ghost trolling
+    // Occasional bot ghost trolling (respecting bombStack > 0 guard for GHOST_ADD_BOMB)
     for (const gid of this.ghostIds) {
       const gp = playersById.get(gid);
       const hand = this.ghostHands[gid];
       if (gp && (gp.isBot || !gp.isConnected) && hand.length > 0 && this.rng() < 0.2) {
-        const res = this.handleGhostInterfere(gid, { ghostCardUid: hand[0].uid });
-        if (res.log) logs.push(res.log);
-        return { changed: true, logs };
+        const card = hand[0];
+        if (card.kind === 'GHOST_ADD_BOMB' && this.bombStack <= 0) continue;
+        const res = this.handleGhostInterfere(gid, { ghostCardUid: card.uid });
+        if (res.ok && res.log) logs.push(res.log);
+        if (res.ok) return { changed: true, logs };
       }
     }
 
@@ -287,6 +382,10 @@ export class UnoBombFinaleSession implements FinaleSession {
         colorHex: s.colorHex,
         handCount: s.hand.length,
         eliminated: s.eliminated,
+        isSummitLeader: s.isSummitLeader,
+        hasSummitMark: s.hasSummitMark,
+        defuseCharges: s.defuseCharges,
+        goldHandReduction: s.goldHandReduction,
         myHand: !isSpectator && viewerPlayerId === s.playerId ? s.hand : undefined,
       })),
       ghostBanner: this.ghostBanner,

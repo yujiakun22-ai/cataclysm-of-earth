@@ -66,18 +66,25 @@ export function evaluatePokerHand(cards: PokerCard[]): { score: number; label: s
 
 const SHOWDOWN_RAISE_COST = 15;
 const SHOWDOWN_MAX_RAISES = 3;
+const SHOWDOWN_PEEK_COST = 20;
+const SHOWDOWN_MAX_PEEKS = 2;
+const SHOWDOWN_REVEAL_DURATION_MS = 5500;
 
 interface ShowdownSlot {
   playerId: string;
   name: string;
   colorHex: string;
   chips: number;
+  goldBonusChips: number;
   bet: number;
   raisesUsed: number;
+  peeksUsed: number;
+  peekedCardUids: Set<string>;
   hand: PokerCard[];
   swapsLeft: number;
   locked: boolean;
   isSummitLeader: boolean;
+  hasSummitMark: boolean;
 }
 
 export class ShowdownFinaleSession implements FinaleSession {
@@ -127,17 +134,23 @@ export class ShowdownFinaleSession implements FinaleSession {
 
       const ante = 10;
       this.pot += ante;
+      const hasSummitMark = Boolean(f.hasSummitMark);
+      const goldBonusChips = Math.floor(Math.max(0, f.gold) / 3) * 10;
       return {
         playerId: f.id,
         name: f.name,
         colorHex: f.colorHex,
-        chips: 30 + f.gold * 5 + (isLeader ? 15 : 0) + (f.hasSummitMark ? 10 : 0),
+        chips: 30 + goldBonusChips + (isLeader ? 15 : 0) + (hasSummitMark ? 10 : 0),
+        goldBonusChips,
         bet: ante,
         raisesUsed: 0,
+        peeksUsed: 0,
+        peekedCardUids: new Set<string>(),
         hand,
-        swapsLeft: isLeader || f.hasSummitMark ? 2 : 1,
+        swapsLeft: 1 + (isLeader ? 1 : 0) + (hasSummitMark ? 1 : 0),
         locked: false,
         isSummitLeader: isLeader,
+        hasSummitMark,
       };
     });
   }
@@ -180,6 +193,35 @@ export class ShowdownFinaleSession implements FinaleSession {
       };
     }
 
+    if (input.action === 'SHOWDOWN_PEEK') {
+      if (slot.peeksUsed >= SHOWDOWN_MAX_PEEKS) {
+        return { ok: false, error: `本局最多可花筹码偷看对手暗牌 ${SHOWDOWN_MAX_PEEKS} 次` };
+      }
+      if (slot.chips < SHOWDOWN_PEEK_COST) {
+        return { ok: false, error: `筹码不足 ${SHOWDOWN_PEEK_COST} 点，无法偷看对手暗牌` };
+      }
+      const opponents = this.slots.filter((s) => s.playerId !== playerId);
+      const target = input.targetPlayerId
+        ? opponents.find((s) => s.playerId === input.targetPlayerId)
+        : opponents.find((s) => s.hand.some((c) => !c.revealed && !slot.peekedCardUids.has(c.uid))) ??
+          opponents[0];
+      if (!target) {
+        return { ok: false, error: '请选择一名有效的对手作为偷看目标' };
+      }
+      const hiddenCard = target.hand.find((c) => !c.revealed && !slot.peekedCardUids.has(c.uid));
+      if (!hiddenCard) {
+        return { ok: false, error: `${target.name} 已经没有你未看过的暗牌了` };
+      }
+      slot.chips -= SHOWDOWN_PEEK_COST;
+      this.pot += SHOWDOWN_PEEK_COST;
+      slot.peeksUsed += 1;
+      slot.peekedCardUids.add(hiddenCard.uid);
+      return {
+        ok: true,
+        log: `🔍 ${slot.name} 花费 ${SHOWDOWN_PEEK_COST} 筹码发动【鹰眼窥牌】，暗中窥探了 ${target.name} 的 1 张底牌！`,
+      };
+    }
+
     if (input.action === 'SHOWDOWN_LOCK') {
       slot.locked = true;
       if (this.slots.every((s) => s.locked)) {
@@ -198,32 +240,39 @@ export class ShowdownFinaleSession implements FinaleSession {
     const cardIdx = hand.findIndex((c) => c.uid === input.ghostCardUid);
     if (cardIdx < 0) return { ok: false, error: '找不到该幽灵捣乱卡' };
 
-    const target =
-      this.slots.find((s) => s.playerId === input.targetPlayerId) ?? this.slots[0];
+    const card = hand[cardIdx];
+    const target = input.targetPlayerId
+      ? this.slots.find((s) => s.playerId === input.targetPlayerId)
+      : this.slots.find((s) => !s.locked) ?? this.slots[0];
     if (!target) return { ok: false, error: '无有效决赛目标' };
-
-    const [card] = hand.splice(cardIdx, 1);
+    if (target.locked) {
+      return { ok: false, error: `${target.name} 已锁定底牌，幽灵无法篡改或掀开已锁牌选手的底牌！` };
+    }
 
     if (card.kind === 'GHOST_REVEAL') {
       const hidden = target.hand.find((c) => !c.revealed);
-      if (hidden) {
-        hidden.revealed = true;
-        this.ghostBanner = `👻 场外幽灵发动【幽灵掀牌】，当众扒开了 ${target.name} 的暗牌「${hidden.label}」！`;
-        return { ok: true, log: this.ghostBanner };
+      if (!hidden) {
+        return { ok: false, error: `${target.name} 的底牌已全部亮出，请换一名未锁牌目标！` };
       }
-      return { ok: true, log: `👻 幽灵试图掀牌，但 ${target.name} 的牌全亮了！` };
+      hand.splice(cardIdx, 1);
+      hidden.revealed = true;
+      this.ghostBanner = `👻 场外幽灵发动【幽灵掀牌】，当众扒开了 ${target.name} 的暗牌「${hidden.label}」！`;
+      return { ok: true, log: this.ghostBanner };
     }
 
     if (card.kind === 'GHOST_SWAP_CARD') {
-      const fresh = this.deck.pop();
-      if (fresh && target.hand.length > 0) {
-        const idx = Math.floor(this.rng() * target.hand.length);
-        target.hand[idx] = fresh;
-        this.ghostBanner = `👻 场外幽灵发动【偷天换牌】，暗中调包了 ${target.name} 的 1 张底牌！`;
-        return { ok: true, log: this.ghostBanner };
+      if (this.deck.length === 0 || target.hand.length === 0) {
+        return { ok: false, error: '扑克牌堆已空，无法发动【偷天换牌】' };
       }
+      hand.splice(cardIdx, 1);
+      const fresh = this.deck.pop()!;
+      const idx = Math.floor(this.rng() * target.hand.length);
+      target.hand[idx] = fresh;
+      this.ghostBanner = `👻 场外幽灵发动【偷天换牌】，暗中调包了 ${target.name} 的 1 张底牌！`;
+      return { ok: true, log: this.ghostBanner };
     }
 
+    hand.splice(cardIdx, 1);
     return { ok: true };
   }
 
@@ -232,7 +281,7 @@ export class ShowdownFinaleSession implements FinaleSession {
     for (const s of this.slots) {
       for (const c of s.hand) c.revealed = true;
     }
-    this.revealEndMs = now + 5500;
+    this.revealEndMs = now + SHOWDOWN_REVEAL_DURATION_MS;
   }
 
   public tick(now: number, playersById: Map<string, ServerPlayerState>): { changed: boolean; logs: string[] } {
@@ -242,25 +291,32 @@ export class ShowdownFinaleSession implements FinaleSession {
     }
 
     let changed = false;
-    // Bot finalists swap weak card once & lock
+    // Bot finalists swap weak singletons, spend gold-funded chips on extra swaps when hand is weak, then lock
     for (const slot of this.slots) {
       if (slot.locked) continue;
       const p = playersById.get(slot.playerId);
       if (p && (p.isBot || !p.isConnected)) {
         const evalRes = evaluatePokerHand(slot.hand);
-        if (slot.swapsLeft > 0 && evalRes.score < 4_000_000) {
-          const rankCounts = new Map<number, number>();
-          for (const c of slot.hand) rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
-          // Protect pairs/trips: only swap unpaired singleton cards!
-          const singletons = slot.hand.filter((c) => (rankCounts.get(c.rank) ?? 0) === 1);
-          const lowestSingleton = [...singletons].sort((a, b) => a.rank - b.rank)[0];
-          if (lowestSingleton) {
-            const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_SWAP', cardUid: lowestSingleton.uid });
-            if (res.log) logs.push(res.log);
-          } else {
-            const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_LOCK' });
-            if (res.log) logs.push(res.log);
-          }
+        const rankCounts = new Map<number, number>();
+        for (const c of slot.hand) rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
+        // Protect pairs/trips: only swap unpaired singleton cards!
+        const singletons = slot.hand.filter((c) => (rankCounts.get(c.rank) ?? 0) === 1);
+        const lowestSingleton = [...singletons].sort((a, b) => a.rank - b.rank)[0];
+
+        if (slot.swapsLeft > 0 && evalRes.score < 4_000_000 && lowestSingleton) {
+          const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_SWAP', cardUid: lowestSingleton.uid });
+          if (res.log) logs.push(res.log);
+        } else if (
+          slot.swapsLeft === 0 &&
+          lowestSingleton &&
+          this.deck.length > 0 &&
+          slot.chips >= SHOWDOWN_RAISE_COST &&
+          slot.raisesUsed < SHOWDOWN_MAX_RAISES &&
+          ((evalRes.score < 1_000_000 && slot.raisesUsed < 2) ||
+            (evalRes.score < 2_000_000 && slot.raisesUsed === 0 && slot.chips >= SHOWDOWN_RAISE_COST * 2))
+        ) {
+          const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_RAISE' });
+          if (res.log) logs.push(res.log);
         } else {
           const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_LOCK' });
           if (res.log) logs.push(res.log);
@@ -270,19 +326,28 @@ export class ShowdownFinaleSession implements FinaleSession {
       }
     }
 
-    // Bot ghosts occasionally interfere!
+    // Bot ghosts occasionally interfere with unlocked finalists only!
     for (const gid of this.ghostIds) {
       const gp = playersById.get(gid);
       const hand = this.ghostHands[gid];
       if (gp && (gp.isBot || !gp.isConnected) && hand.length > 0 && this.rng() < 0.25) {
-        const target = this.slots[Math.floor(this.rng() * this.slots.length)];
+        const card = hand[0];
+        const unlocked = this.slots.filter((s) => !s.locked);
+        const candidates =
+          card.kind === 'GHOST_REVEAL'
+            ? unlocked.filter((s) => s.hand.some((c) => !c.revealed))
+            : unlocked;
+        if (candidates.length === 0) continue;
+        const target = candidates[Math.floor(this.rng() * candidates.length)];
         const res = this.handleGhostInterfere(gid, {
-          ghostCardUid: hand[0].uid,
+          ghostCardUid: card.uid,
           targetPlayerId: target.playerId,
         });
-        if (res.log) logs.push(res.log);
-        changed = true;
-        break;
+        if (res.ok && res.log) logs.push(res.log);
+        if (res.ok) {
+          changed = true;
+          break;
+        }
       }
     }
 
@@ -298,6 +363,8 @@ export class ShowdownFinaleSession implements FinaleSession {
   public projectView(viewerPlayerId: string | null, isSpectator: boolean): ClientFinaleView {
     const isFinalist = !isSpectator && viewerPlayerId !== null && this.finalistIds.includes(viewerPlayerId);
     const isGhost = !isSpectator && viewerPlayerId !== null && this.ghostIds.includes(viewerPlayerId);
+    const viewerSlot = isFinalist ? this.slots.find((s) => s.playerId === viewerPlayerId) : null;
+    const revealEndsAt = this.stage === 'REVEAL' ? this.revealEndMs : null;
 
     return {
       id: 'showdown',
@@ -305,7 +372,9 @@ export class ShowdownFinaleSession implements FinaleSession {
       subtitle: FINALE_META.showdown.tagline,
       stage: this.stage,
       pot: this.pot,
-      deadlineMs: this.stage === 'REVEAL' ? this.revealEndMs : null,
+      deadlineMs: revealEndsAt,
+      revealEndsAt,
+      revealDurationMs: SHOWDOWN_REVEAL_DURATION_MS,
       finalists: this.slots.map((s) => {
         const showAll = this.stage === 'REVEAL' || (!isSpectator && viewerPlayerId === s.playerId);
         const evalRes = showAll ? evaluatePokerHand(s.hand) : undefined;
@@ -314,16 +383,23 @@ export class ShowdownFinaleSession implements FinaleSession {
           name: s.name,
           colorHex: s.colorHex,
           chips: s.chips,
+          goldBonusChips: s.goldBonusChips,
           bet: s.bet,
           raisesUsed: s.raisesUsed,
           maxRaises: SHOWDOWN_MAX_RAISES,
           raiseCost: SHOWDOWN_RAISE_COST,
+          peeksUsed: s.peeksUsed,
+          maxPeeks: SHOWDOWN_MAX_PEEKS,
+          peekCost: SHOWDOWN_PEEK_COST,
           handCount: s.hand.length,
-          visibleCards: showAll ? s.hand : s.hand.filter((c) => c.revealed),
+          visibleCards: showAll
+            ? s.hand
+            : s.hand.filter((c) => c.revealed || Boolean(viewerSlot?.peekedCardUids.has(c.uid))),
           handRankLabel: evalRes?.label,
           swapsLeft: s.swapsLeft,
           locked: s.locked,
           isSummitLeader: s.isSummitLeader,
+          hasSummitMark: s.hasSummitMark,
         };
       }),
       ghostBanner: this.ghostBanner,
@@ -345,7 +421,9 @@ export class ShowdownFinaleSession implements FinaleSession {
         (a, b) =>
           b.eval.score - a.eval.score ||
           b.slot.bet - a.slot.bet ||
-          b.slot.chips - a.slot.chips,
+          b.slot.chips - a.slot.chips ||
+          Number(b.slot.isSummitLeader) - Number(a.slot.isSummitLeader) ||
+          Number(b.slot.hasSummitMark) - Number(a.slot.hasSummitMark),
       );
     const winner = ranked[0];
     return {

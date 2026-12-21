@@ -24,12 +24,17 @@ const QUALITY_INFO: Record<BottleQuality, { label: string; points: number }> = {
   wasabi_poison: { label: '☠️ 特辣芥末毒酒', points: -50 },
 };
 
+const BACARDI_REVEAL_DURATION_MS = 3500;
+const BACARDI_MAX_GOLD_BONUS_PEEKS = 2;
+const BACARDI_MAX_SEAL_CHARGES = 2;
+
 interface BottleState {
   index: number;
   colorName: string;
   colorHex: string;
   quality: BottleQuality;
   claimedByPlayerId: string | null;
+  sealedByPlayerId: string | null;
 }
 
 interface BacardiSlot {
@@ -37,11 +42,14 @@ interface BacardiSlot {
   name: string;
   colorHex: string;
   peeksLeft: number;
+  goldBonusPeeks: number;
+  sealCharges: number;
   peekedBottles: Record<number, BottleQuality>;
   staleBottles: Record<number, boolean>;
   claimedBottleIndex: number | null;
   bluffNote: string | null;
   isSummitLeader: boolean;
+  hasSummitMark: boolean;
 }
 
 export class BacardiGuessFinaleSession implements FinaleSession {
@@ -82,20 +90,37 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       colorHex: bc.colorHex,
       quality: qualities[idx],
       claimedByPlayerId: null,
+      sealedByPlayerId: null,
     }));
 
     this.slots = finalists.map((f) => {
       const isLeader = f.id === summitLeaderId;
+      const hasSummitMark = Boolean(f.hasSummitMark);
+      const goldBonusPeeks = Math.min(
+        BACARDI_MAX_GOLD_BONUS_PEEKS,
+        Math.floor(Math.max(0, f.gold) / 5),
+      );
+      const peeksLeft = Math.min(
+        this.bottles.length,
+        1 + (isLeader ? 1 : 0) + (hasSummitMark ? 1 : 0) + goldBonusPeeks,
+      );
+      const sealCharges = Math.min(
+        BACARDI_MAX_SEAL_CHARGES,
+        Math.floor(Math.max(0, f.gold) / 5),
+      );
       return {
         playerId: f.id,
         name: f.name,
         colorHex: f.colorHex,
-        peeksLeft: isLeader || f.hasSummitMark ? 2 : 1,
+        peeksLeft,
+        goldBonusPeeks,
+        sealCharges,
         peekedBottles: {},
         staleBottles: {},
         claimedBottleIndex: null,
         bluffNote: null,
         isSummitLeader: isLeader,
+        hasSummitMark,
       };
     });
   }
@@ -153,6 +178,23 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       return { ok: true, log: `🍾 ${slot.name} 抢先锁定了 ${idx + 1} 号瓶【${bottle.colorName}】！` };
     }
 
+    if (input.action === 'BACARDI_SEAL_BOTTLE') {
+      if (this.stage === 'REVEAL') return { ok: false, error: '已开盖揭晓，无法再贴封条' };
+      if (slot.sealCharges <= 0) return { ok: false, error: '没有可用的【防鬼手锁定封条】次数' };
+      const idx = input.bottleIndex ?? input.bottleId;
+      if (idx === undefined || !this.bottles[idx]) return { ok: false, error: '无效的酒瓶编号' };
+      const bottle = this.bottles[idx];
+      if (bottle.sealedByPlayerId !== null) {
+        return { ok: false, error: '该酒瓶已经贴有【防鬼手锁定封条】了' };
+      }
+      bottle.sealedByPlayerId = playerId;
+      slot.sealCharges -= 1;
+      return {
+        ok: true,
+        log: `🛡️ ${slot.name} 消耗 1 张元宝封条，为 ${idx + 1} 号瓶【${bottle.colorName}】贴上【防鬼手锁定封条】！（免疫幽灵调包）`,
+      };
+    }
+
     return { ok: false, error: '冰锐盲猜局不支持该操作' };
   }
 
@@ -192,6 +234,9 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       }
       if (this.bottles[a].claimedByPlayerId !== null || this.bottles[b].claimedByPlayerId !== null) {
         return { ok: false, error: '已被选手锁定的酒瓶无法调包，请改选未锁定酒瓶！' };
+      }
+      if (this.bottles[a].sealedByPlayerId !== null || this.bottles[b].sealedByPlayerId !== null) {
+        return { ok: false, error: '贴有【防鬼手锁定封条】的酒瓶无法调包，请改选未封条酒瓶！' };
       }
       hand.splice(cardIdx, 1);
       const tmpQuality = this.bottles[a].quality;
@@ -237,7 +282,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       }
     }
     this.stage = 'REVEAL';
-    this.revealEndMs = now + 3500;
+    this.revealEndMs = now + BACARDI_REVEAL_DURATION_MS;
   }
 
   public tick(now: number, playersById: Map<string, ServerPlayerState>): { changed: boolean; logs: string[] } {
@@ -248,7 +293,32 @@ export class BacardiGuessFinaleSession implements FinaleSession {
 
     let changed = false;
 
-    if (this.stage === 'PEEK_AND_BLUFF') {
+    // Bot finalists seal a discovered high-value bottle if they have gold seal charges
+    for (const s of this.slots) {
+      const p = playersById.get(s.playerId);
+      if (p && (p.isBot || !p.isConnected) && s.sealCharges > 0) {
+        const sealCandidate = this.bottles.find(
+          (b) =>
+            b.sealedByPlayerId === null &&
+            (b.claimedByPlayerId === null || b.claimedByPlayerId === s.playerId) &&
+            (s.peekedBottles[b.index] === 'blueberry_king' ||
+              (s.peeksLeft === 0 && s.peekedBottles[b.index] === 'peach_gold')),
+        );
+        if (sealCandidate) {
+          const res = this.handleAction(s.playerId, {
+            action: 'BACARDI_SEAL_BOTTLE',
+            bottleIndex: sealCandidate.index,
+          });
+          if (res.ok && res.log) logs.push(res.log);
+          if (res.ok) {
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!changed && this.stage === 'PEEK_AND_BLUFF') {
       for (const s of this.slots) {
         const p = playersById.get(s.playerId);
         if (p && (p.isBot || !p.isConnected) && s.peeksLeft > 0) {
@@ -265,7 +335,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
         logs.push('🍾 全员偷看完毕！现在进入【抢酒锁定阶段】，快抢下你最看好的那瓶百加得冰锐！');
         changed = true;
       }
-    } else if (this.stage === 'CLAIM_BOTTLE') {
+    } else if (!changed && this.stage === 'CLAIM_BOTTLE') {
       for (const s of this.slots) {
         const p = playersById.get(s.playerId);
         if (p && (p.isBot || !p.isConnected) && s.claimedBottleIndex === null) {
@@ -291,16 +361,18 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       }
     }
 
-    // Bot ghost trolling
+    // Bot ghost trolling (never targeting claimed or sealed bottles)
     for (const gid of this.ghostIds) {
       const gp = playersById.get(gid);
       const hand = this.ghostHands[gid];
       if (gp && (gp.isBot || !gp.isConnected) && hand.length > 0 && this.rng() < 0.2) {
         const card = hand[0];
         if (card.kind === 'GHOST_SHUFFLE_TWO') {
-          const unclaimed = this.bottles.filter((b) => b.claimedByPlayerId === null);
-          if (unclaimed.length < 2) continue;
-          const picked = shuffleArray(unclaimed, this.rng);
+          const eligible = this.bottles.filter(
+            (b) => b.claimedByPlayerId === null && b.sealedByPlayerId === null,
+          );
+          if (eligible.length < 2) continue;
+          const picked = shuffleArray(eligible, this.rng);
           const res = this.handleGhostInterfere(gid, {
             ghostCardUid: card.uid,
             bottleIndex: picked[0].index,
@@ -334,16 +406,25 @@ export class BacardiGuessFinaleSession implements FinaleSession {
     const mySlot = isFinalist ? this.slots.find((s) => s.playerId === viewerPlayerId) : null;
     const myGhostPeeks = isGhost && viewerPlayerId ? this.ghostPeeked[viewerPlayerId] ?? {} : {};
     const myGhostStale = isGhost && viewerPlayerId ? this.ghostStale[viewerPlayerId] ?? {} : {};
+    const revealEndsAt = this.stage === 'REVEAL' ? this.revealEndMs : null;
 
     return {
       id: 'bacardi_guess',
       title: FINALE_META.bacardi_guess.name,
       subtitle: FINALE_META.bacardi_guess.tagline,
       stage: this.stage,
-      deadlineMs: this.stage === 'REVEAL' ? this.revealEndMs : null,
+      deadlineMs: revealEndsAt,
+      revealEndsAt,
+      revealDurationMs: BACARDI_REVEAL_DURATION_MS,
       peeksLeftForMe: mySlot?.peeksLeft ?? 0,
+      sealChargesForMe: mySlot?.sealCharges ?? 0,
+      goldBonusPeeksForMe: mySlot?.goldBonusPeeks ?? 0,
+      sealedBottleIds: this.bottles
+        .filter((b) => b.sealedByPlayerId !== null)
+        .map((b) => b.index),
       bottles: this.bottles.map((b) => {
         const claimer = this.slots.find((s) => s.playerId === b.claimedByPlayerId);
+        const sealer = this.slots.find((s) => s.playerId === b.sealedByPlayerId);
         const peekedQuality =
           this.stage === 'REVEAL'
             ? b.quality
@@ -358,6 +439,9 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           colorHex: b.colorHex,
           claimedByPlayerId: b.claimedByPlayerId,
           claimedByName: claimer?.name ?? null,
+          isSealed: b.sealedByPlayerId !== null,
+          sealedByPlayerId: b.sealedByPlayerId,
+          sealedByName: sealer?.name ?? null,
           knownQuality: peekedQuality,
           knownLabel: peekedQuality ? QUALITY_INFO[peekedQuality].label : undefined,
           knownPoints: peekedQuality ? QUALITY_INFO[peekedQuality].points : undefined,
@@ -373,6 +457,10 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           hasFinishedPeek: s.peeksLeft <= 0,
           claimedBottleIndex: s.claimedBottleIndex,
           bluffNote: s.bluffNote,
+          isSummitLeader: s.isSummitLeader,
+          hasSummitMark: s.hasSummitMark,
+          sealCharges: s.sealCharges,
+          goldBonusPeeks: s.goldBonusPeeks,
           score: this.stage === 'REVEAL' && b ? QUALITY_INFO[b.quality].points : undefined,
         };
       }),
@@ -396,7 +484,12 @@ export class BacardiGuessFinaleSession implements FinaleSession {
         const quality = b?.quality ?? 'lime_normal';
         return { slot: s, quality, points: QUALITY_INFO[quality].points };
       })
-      .sort((a, b) => b.points - a.points || Number(b.slot.isSummitLeader) - Number(a.slot.isSummitLeader));
+      .sort(
+        (a, b) =>
+          b.points - a.points ||
+          Number(b.slot.isSummitLeader) - Number(a.slot.isSummitLeader) ||
+          Number(b.slot.hasSummitMark) - Number(a.slot.hasSummitMark),
+      );
     const winner = ranked[0];
     return {
       done: true,
