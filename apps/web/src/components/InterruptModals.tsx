@@ -25,6 +25,7 @@ import {
   ROLE_DEFINITIONS,
   SUMMIT_TILE_INDEX,
   type ClientGameView,
+  type MatchAwardEntry,
   type PlayerPublicView,
   type RoleId,
   type SoloLessonId,
@@ -72,27 +73,62 @@ type StandingStatusTag = 'champion' | 'finalist' | 'alive' | 'ghost' | 'eliminat
 
 interface ComputedStanding {
   rank: number;
-  player: PlayerPublicView;
+  playerId: string;
+  name: string;
+  colorHex: string;
+  avatarUrl?: string;
+  isAlive: boolean;
+  position: number;
+  hp: number;
+  maxHp: number;
+  gold: number;
+  hasPact: boolean;
+  hasSummitMark: boolean;
   statusTag: StandingStatusTag;
   isGhostInMatch: boolean;
   roleId: RoleId | null;
-  questCompleted: boolean;
-}
-
-interface DisplayMatchAward {
-  id: string;
-  icon: string;
-  title: string;
-  playerId: string;
-  playerName: string;
-  statLabel: string;
-  roast: string;
+  secretQuestTitle: string;
+  secretQuestDesc: string;
+  secretQuestCompleted: boolean;
 }
 
 function buildGameOverStandings(view: ClientGameView): ComputedStanding[] {
+  const playersById = new Map(view.players.map((p) => [p.id, p]));
+  const ghostSet = new Set(view.finale?.ghostIds ?? []);
+
+  // Prefer authoritative server-projected gameOverStandings when available
+  if (view.gameOverStandings && view.gameOverStandings.length > 0) {
+    return view.gameOverStandings.map((entry) => {
+      const pub = playersById.get(entry.playerId);
+      const isGhostInMatch =
+        entry.statusTag === 'ghost' ||
+        (entry.statusTag === 'eliminated' && Boolean(pub?.isGhost || ghostSet.has(entry.playerId)));
+      return {
+        rank: entry.rank,
+        playerId: entry.playerId,
+        name: entry.name,
+        colorHex: pub?.colorHex ?? '#f59e0b',
+        avatarUrl: pub?.avatarUrl,
+        isAlive: entry.isAlive,
+        position: entry.position,
+        hp: entry.hp,
+        maxHp: entry.maxHp,
+        gold: entry.gold,
+        hasPact: Boolean(pub?.hasPact),
+        hasSummitMark: entry.hasSummitMark,
+        statusTag: entry.statusTag,
+        isGhostInMatch,
+        roleId: entry.roleId,
+        secretQuestTitle: entry.secretQuestTitle,
+        secretQuestDesc: entry.secretQuestDesc,
+        secretQuestCompleted: entry.secretQuestCompleted,
+      };
+    });
+  }
+
+  // Safe client fallback when gameOverStandings is omitted
   const winnerSet = new Set(view.winnerIds);
   const finalistSet = new Set(view.finale?.finalistIds ?? []);
-  const ghostSet = new Set(view.finale?.ghostIds ?? []);
 
   const tierOf = (p: PlayerPublicView): number => {
     if (winnerSet.has(p.id)) return 0;
@@ -124,16 +160,29 @@ function buildGameOverStandings(view: ClientGameView): ComputedStanding[] {
             ? 'ghost'
             : 'alive';
     const roleId = p.revealedRoleId ?? (p.id === view.me?.playerId ? view.me.roleId : null);
-    const questCompleted =
+    const roleDef = roleId ? ROLE_DEFINITIONS[roleId] : null;
+    const secretQuestCompleted =
       (p.id === view.me?.playerId && Boolean(view.me?.questCompleted)) ||
       view.debrief.some((d) => d.category === 'quest' && d.text.includes(p.name));
     return {
       rank: idx + 1,
-      player: p,
+      playerId: p.id,
+      name: p.name,
+      colorHex: p.colorHex,
+      avatarUrl: p.avatarUrl,
+      isAlive: p.isAlive,
+      position: p.position,
+      hp: p.hp ?? 0,
+      maxHp: p.maxHp ?? 5,
+      gold: p.gold,
+      hasPact: p.hasPact,
+      hasSummitMark: p.hasSummitMark,
       statusTag,
       isGhostInMatch,
       roleId,
-      questCompleted,
+      secretQuestTitle: roleDef ? `${roleDef.name}·秘密任务` : '秘密任务',
+      secretQuestDesc: roleId ? formatRoleQuestDesc(roleId, view.config.goalTileIndex) : '未知任务',
+      secretQuestCompleted,
     };
   });
 }
@@ -142,11 +191,11 @@ function buildFallbackMatchAwards(
   view: ClientGameView,
   standings: ComputedStanding[],
   goalSteps: number,
-): DisplayMatchAward[] {
-  const awards: DisplayMatchAward[] = [];
+): MatchAwardEntry[] {
+  const awards: MatchAwardEntry[] = [];
   const usedIds = new Set<string>();
 
-  const pushAward = (award: DisplayMatchAward) => {
+  const pushAward = (award: MatchAwardEntry) => {
     if (awards.length >= 4 || usedIds.has(award.id)) return;
     usedIds.add(award.id);
     awards.push(award);
@@ -223,13 +272,13 @@ function buildFallbackMatchAwards(
   }
 
   // 5. Pact Daredevil fallback
-  const pactHolder = standings.find((s) => s.player.hasPact)?.player;
+  const pactHolder = standings.find((s) => s.hasPact);
   if (pactHolder) {
     pushAward({
       id: 'pact_daredevil',
       icon: '⛩️',
       title: '神鬼契约狂徒',
-      playerId: pactHolder.id,
+      playerId: pactHolder.playerId,
       playerName: pactHolder.name,
       statLabel: '滴血签约祭坛',
       roast: '放弃直登特权也要握紧神鬼暗牌，主打一个刺激！',
@@ -356,10 +405,17 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           </div>
 
           <h2 id="defend-choice-title" className="mt-4 text-xl font-black text-amber-100">
-            {intr.attackerName} 使用【{intr.sourceLabel}】攻击了 {intr.defenderName}！
+            {intr.proxyPlayerName
+              ? `${intr.attackerName} 借【${intr.proxyPlayerName}】之刀发动【${intr.sourceLabel}】袭击了 ${intr.defenderName}！`
+              : `${intr.attackerName} 使用【${intr.sourceLabel}】攻击了 ${intr.defenderName}！`}
           </h2>
           <p className="mt-1.5 text-xs text-stone-300">
-            {intr.truthGoldReward > 0 ? (
+            {intr.willDealRealDamage ? (
+              <>
+                展博铁律：你的手牌不足 2 张且 4 层真实情报已全部曝光，本次无法免伤——将直接承受{' '}
+                <strong className="text-rose-300">{intr.damage} 点真实血量伤害</strong>！
+              </>
+            ) : intr.truthGoldReward > 0 ? (
               <>
                 展博铁律：遭攻击必须在<strong>弃光全部手牌</strong>或<strong>说出真心话（+{intr.truthGoldReward} 元宝，强制暴露 1 条新层级真实情报）</strong>之间二选一！
               </>
@@ -369,6 +425,27 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               </>
             )}
           </p>
+
+          {intr.proxyPlayerName && (
+            <div className="mt-3 rounded-xl border border-cyan-400/50 bg-cyan-950/45 px-3 py-2 text-xs text-cyan-100">
+              🗡️ <strong>借刀杀人挑拨效果：</strong>若 {intr.defenderName} 选择【弃光全部手牌】，工具人{' '}
+              <strong className="text-amber-200">{intr.proxyPlayerName}</strong> 将白赚{' '}
+              <strong className="text-emerald-300">+1 元宝并摸 1 张牌</strong>！
+            </div>
+          )}
+
+          {intr.willDealRealDamage && (
+            <div
+              role="alert"
+              className="mt-3 flex items-start gap-2 rounded-xl border-2 border-red-400/80 bg-red-950/65 px-3 py-2.5 text-xs font-bold text-red-100 shadow-[0_0_18px_rgba(239,68,68,0.3)]"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" aria-hidden="true" />
+              <span>
+                🩸 <strong>破防实伤警报：</strong>当前手牌少于 2 张且 4 层真实情报均已耗尽！选择【说出真心话】或【瞒天过海】将直接扣除{' '}
+                <strong className="text-yellow-200">{intr.damage} 点真实血量</strong>！
+              </span>
+            </div>
+          )}
 
           {intr.partyTruthQuestion && (
             <div className="mt-3 rounded-xl border border-pink-400/40 bg-pink-950/40 px-3 py-2 text-xs text-pink-200">
@@ -381,9 +458,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               <span className="flex items-center gap-1.5">
                 <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
                 <strong>萌新锦囊：</strong>
-                {intr.truthGoldReward > 0
-                  ? `前期手牌比秘密值钱，优先选右边【说出真心话】免伤还能白拿 +${intr.truthGoldReward} 元宝！`
-                  : '当前情报已满层或身份已公开，选右边【说出真心话】仍可无损保牌免伤（但不再额外获得元宝）！'}
+                {intr.willDealRealDamage
+                  ? `你的手牌不足 2 张且 4 层情报已全公开，本击将造成 ${intr.damage} 点实伤，请留意血量与护盾！`
+                  : intr.truthGoldReward > 0
+                    ? `前期手牌比秘密值钱，优先选右边【说出真心话】免伤还能白拿 +${intr.truthGoldReward} 元宝！`
+                    : '当前情报已满层或身份已公开，选右边【说出真心话】仍可无损保牌免伤（但不再额外获得元宝）！'}
               </span>
               <button
                 type="button"
@@ -404,35 +483,57 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                   disabled={!intr.canDiscardAll}
                   aria-label="弃光全部手牌以免疫本次攻击"
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'DISCARD_ALL' })}
-                  className="flex flex-col items-start rounded-2xl border border-stone-500/50 bg-stone-900/90 p-4 text-left transition hover:border-amber-400 disabled:opacity-40"
+                  className="flex min-h-[44px] flex-col items-start rounded-2xl border border-stone-500/50 bg-stone-900/90 p-4 text-left transition hover:border-amber-400 disabled:opacity-40"
                 >
                   <span className="text-sm font-black text-amber-200">🃏 弃光全部手牌</span>
                   <span className="mt-1 text-xs text-stone-400">
                     {intr.canDiscardAll
-                      ? `丢弃当前全部 ${me?.hand.length ?? 0} 张手牌，死守所有身份秘密！`
-                      : '手牌少于 2 张时无法弃牌免伤，必须说真心话！'}
+                      ? `丢弃当前全部 ${me?.hand.length ?? 0} 张手牌，死守所有身份秘密！${
+                          intr.proxyPlayerName
+                            ? `（工具人 ${intr.proxyPlayerName} 将获 +1 元宝 +1 牌）`
+                            : ''
+                        }`
+                      : '手牌少于 2 张时无法弃牌免伤，必须选择右侧！'}
                   </span>
                 </button>
 
                 <button
                   type="button"
                   aria-label={
-                    intr.truthGoldReward > 0
-                      ? `说出真心话免疫伤害并获得 ${intr.truthGoldReward} 元宝`
-                      : '说出真心话免疫伤害（无额外元宝）'
+                    intr.willDealRealDamage
+                      ? `说出真心话并承受 ${intr.damage} 点真实血量伤害`
+                      : intr.truthGoldReward > 0
+                        ? `说出真心话免疫伤害并获得 ${intr.truthGoldReward} 元宝`
+                        : '说出真心话免疫伤害（无额外元宝）'
                   }
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'TRUTH' })}
-                  className="flex flex-col items-start rounded-2xl border border-amber-400/70 bg-gradient-to-br from-amber-500/25 to-orange-600/25 p-4 text-left transition hover:brightness-115"
+                  className={`flex min-h-[44px] flex-col items-start rounded-2xl border p-4 text-left transition hover:brightness-115 ${
+                    intr.willDealRealDamage
+                      ? 'border-red-400/85 bg-gradient-to-br from-red-600/35 to-rose-800/30'
+                      : 'border-amber-400/70 bg-gradient-to-br from-amber-500/25 to-orange-600/25'
+                  }`}
                 >
-                  <span className="text-sm font-black text-amber-200">
-                    {intr.truthGoldReward > 0
-                      ? `💬 说出真心话（+${intr.truthGoldReward} 元宝）`
-                      : '💬 说出真心话（仅免伤 · 无额外元宝）'}
+                  <span
+                    className={`text-sm font-black ${
+                      intr.willDealRealDamage ? 'text-red-200' : 'text-amber-200'
+                    }`}
+                  >
+                    {intr.willDealRealDamage
+                      ? `🩸 说出真心话（承受 -${intr.damage} 真实血量）`
+                      : intr.truthGoldReward > 0
+                        ? `💬 说出真心话（+${intr.truthGoldReward} 元宝）`
+                        : '💬 说出真心话（仅免伤 · 无额外元宝）'}
                   </span>
-                  <span className="mt-1 text-xs text-amber-100/80">
-                    {intr.truthGoldReward > 0
-                      ? `免疫伤害并获 +${intr.truthGoldReward} 金元宝，系统会向全场公开你的下一层真实秘密情报！`
-                      : '免疫本次伤害并保住手牌；因你的真实情报已满层或身份已公开，本次不再额外奖励元宝。'}
+                  <span
+                    className={`mt-1 text-xs ${
+                      intr.willDealRealDamage ? 'text-red-100/85' : 'text-amber-100/80'
+                    }`}
+                  >
+                    {intr.willDealRealDamage
+                      ? `手牌不足 2 张且 4 层真实情报已全部曝光，本次真心话无法免伤，将直接承受 ${intr.damage} 点实伤！`
+                      : intr.truthGoldReward > 0
+                        ? `免疫伤害并获 +${intr.truthGoldReward} 金元宝，系统会向全场公开你的下一层真实秘密情报！`
+                        : '免疫本次伤害并保住手牌；因你的真实情报已满层或身份已公开，本次不再额外奖励元宝。'}
                   </span>
                 </button>
               </div>
@@ -442,22 +543,32 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 <button
                   type="button"
                   aria-label={
-                    intr.truthGoldReward > 0
-                      ? `发动瞒天过海伪造假真心话并获得 ${intr.truthGoldReward} 元宝`
-                      : '发动瞒天过海伪造假真心话（无额外元宝）'
+                    intr.willDealRealDamage
+                      ? `发动瞒天过海伪造假真心话（仍将承受 ${intr.damage} 点真实伤害）`
+                      : intr.truthGoldReward > 0
+                        ? `发动瞒天过海伪造假真心话并获得 ${intr.truthGoldReward} 元宝`
+                        : '发动瞒天过海伪造假真心话（无额外元宝）'
                   }
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' })}
-                  className="flex w-full items-center justify-between rounded-2xl border-2 border-yellow-400 bg-gradient-to-r from-yellow-500/30 via-amber-500/25 to-orange-500/30 p-3.5 text-left transition hover:brightness-115"
+                  className={`flex min-h-[44px] w-full items-center justify-between rounded-2xl border-2 p-3.5 text-left transition hover:brightness-115 ${
+                    intr.willDealRealDamage
+                      ? 'border-rose-400 bg-gradient-to-r from-rose-600/35 via-red-600/25 to-amber-600/25'
+                      : 'border-yellow-400 bg-gradient-to-r from-yellow-500/30 via-amber-500/25 to-orange-500/30'
+                  }`}
                 >
                   <div>
                     <div className="flex items-center gap-1.5 text-sm font-black text-yellow-200">
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />{' '}
-                      {intr.truthGoldReward > 0
-                        ? `🎭 发动【瞒天过海】：伪造假真心话（+${intr.truthGoldReward} 元宝）`
-                        : '🎭 发动【瞒天过海】：伪造假真心话（仅免伤 · 无额外元宝）'}
+                      <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />{' '}
+                      {intr.willDealRealDamage
+                        ? `🎭 发动【瞒天过海】：伪造假真心话（仍承受 -${intr.damage} 实伤）`
+                        : intr.truthGoldReward > 0
+                          ? `🎭 发动【瞒天过海】：伪造假真心话（+${intr.truthGoldReward} 元宝）`
+                          : '🎭 发动【瞒天过海】：伪造假真心话（仅免伤 · 无额外元宝）'}
                     </div>
                     <div className="mt-0.5 text-xs text-yellow-100/85">
-                      消耗手牌中的【瞒天过海】，向全场播报一条天衣无缝的虚假情报误导推理！
+                      {intr.willDealRealDamage
+                        ? `消耗手牌中的【瞒天过海】播报虚假情报；因手牌不足且 4 层情报耗尽，本次仍将承受 ${intr.damage} 点实伤！`
+                        : '消耗手牌中的【瞒天过海】，向全场播报一条天衣无缝的虚假情报误导推理！'}
                     </div>
                   </div>
                 </button>
@@ -922,12 +1033,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
     const nextLesson: SoloLessonId | null = lesson === 1 ? 2 : lesson === 2 ? 3 : null;
     const goalSteps = Math.max(1, (view.config.goalTileIndex ?? SUMMIT_TILE_INDEX) + 1);
     const standings = buildGameOverStandings(view);
-    const awards = buildFallbackMatchAwards(view, standings, goalSteps);
+    const awards =
+      view.matchAwards && view.matchAwards.length > 0
+        ? view.matchAwards
+        : buildFallbackMatchAwards(view, standings, goalSteps);
 
     const didMeWin = Boolean(me && view.winnerIds.includes(me.playerId));
     const isTutorialDefeat = Boolean(lesson && me && !didMeWin);
     const isRegularDefeat = Boolean(!lesson && me && !didMeWin);
-    const myStanding = me ? standings.find((s) => s.player.id === me.playerId) ?? null : null;
+    const myStanding = me ? standings.find((s) => s.playerId === me.playerId) ?? null : null;
 
     const borderStyle = didMeWin || !me
       ? 'border-amber-400 shadow-[0_0_70px_rgba(251,191,36,0.3)]'
@@ -1014,13 +1128,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {standings.map((entry) => {
-                  const p = entry.player;
                   const role = entry.roleId ? ROLE_DEFINITIONS[entry.roleId] : null;
                   const isChampion = entry.statusTag === 'champion';
                   const isFinalist = entry.statusTag === 'finalist';
-                  const isDead = !p.isAlive;
-                  const pStyle = styleMap.get(p.id);
-                  const isSelf = p.id === me?.playerId;
+                  const isDead = !entry.isAlive || entry.statusTag === 'eliminated';
+                  const pStyle = styleMap.get(entry.playerId);
+                  const isSelf = entry.playerId === me?.playerId;
 
                   const rankBadgeClass =
                     entry.rank === 1
@@ -1033,7 +1146,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
                   return (
                     <div
-                      key={p.id}
+                      key={entry.playerId}
                       className={`flex min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition ${
                         isChampion
                           ? 'border-amber-400 bg-amber-500/20 shadow-[0_0_20px_rgba(251,191,36,0.2)]'
@@ -1053,20 +1166,20 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                         {pStyle && (
                           <span
                             className={`avatar relative h-9 w-9 shrink-0 ${isDead ? 'grayscale' : ''}`}
-                            style={{ backgroundColor: p.colorHex }}
+                            style={{ backgroundColor: entry.colorHex }}
                             aria-hidden="true"
                           >
                             <PawnPortraitSvg
                               styleId={pStyle.id}
-                              colorHex={p.colorHex}
-                              avatarUrl={p.avatarUrl}
+                              colorHex={entry.colorHex}
+                              avatarUrl={entry.avatarUrl}
                               className="h-[88%] w-[88%]"
                             />
                           </span>
                         )}
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1 text-xs font-bold text-amber-50 sm:text-sm">
-                            <span className="truncate">{p.name}</span>
+                            <span className="truncate">{entry.name}</span>
                             {isSelf && (
                               <span className="rounded bg-cyan-500/25 px-1 py-0.5 text-[9px] font-black text-cyan-200">
                                 你
@@ -1094,7 +1207,10 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                                 <Ghost className="h-2.5 w-2.5" aria-hidden="true" /> 幽灵
                               </span>
                             )}
-                            {p.hasPact && (
+                            {entry.hasSummitMark && (
+                              <span className="text-[10px] font-bold text-emerald-300">🏅印记</span>
+                            )}
+                            {entry.hasPact && (
                               <span className="text-[10px] font-bold text-purple-300">⛩️契约</span>
                             )}
                           </div>
@@ -1109,15 +1225,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
                       <div className="shrink-0 text-right text-[11px] text-stone-300">
                         <div className="font-mono font-bold text-amber-200">
-                          第 {p.position + 1}/{goalSteps} 格
+                          第 {entry.position + 1}/{goalSteps} 格
                         </div>
                         <div className="mt-0.5 flex items-center justify-end gap-1.5">
-                          {isDead || (p.hp ?? 0) <= 0 ? (
+                          {isDead || entry.hp <= 0 ? (
                             <span className="font-bold text-rose-300">💀 阵亡</span>
                           ) : (
-                            <span>❤️ {p.hp ?? 0}</span>
+                            <span>❤️ {entry.hp}/{entry.maxHp}</span>
                           )}
-                          <span>· 💰 {p.gold}</span>
+                          <span>· 💰 {entry.gold}</span>
                         </div>
                       </div>
                     </div>
@@ -1165,22 +1281,18 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 🕵️ 本局黑幕大揭秘（全员职业任务 / 撒谎 / 暗拍）
               </h3>
 
-              {/* Every player's exact role + secret quest text & status */}
+              {/* Every player's exact role + secret quest title, description & status */}
               <div className="mt-2 space-y-1.5">
                 {standings.map((entry) => {
-                  const p = entry.player;
                   const role = entry.roleId ? ROLE_DEFINITIONS[entry.roleId] : null;
-                  const questText = entry.roleId
-                    ? formatRoleQuestDesc(entry.roleId, view.config.goalTileIndex)
-                    : '未知任务';
                   return (
                     <div
-                      key={`quest_${p.id}`}
+                      key={`quest_${entry.playerId}`}
                       className="flex flex-wrap items-start justify-between gap-1.5 rounded-lg bg-black/35 px-2.5 py-2 text-[11px]"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <strong className="text-amber-100">{p.name}</strong>
+                          <strong className="text-amber-100">{entry.name}</strong>
                           <span
                             className="rounded px-1.5 py-0.5 text-[10px] font-black text-white"
                             style={{ backgroundColor: role?.badgeColor ?? '#78716c' }}
@@ -1189,17 +1301,18 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                           </span>
                         </div>
                         <div className="mt-0.5 text-stone-300">
-                          🎯 秘密任务：{questText}
+                          🎯 <strong className="text-purple-200">{entry.secretQuestTitle}：</strong>
+                          {entry.secretQuestDesc}
                         </div>
                       </div>
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${
-                          entry.questCompleted
+                          entry.secretQuestCompleted
                             ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50'
                             : 'bg-stone-800 text-stone-400'
                         }`}
                       >
-                        {entry.questCompleted ? (
+                        {entry.secretQuestCompleted ? (
                           <>
                             <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> 已达成
                           </>

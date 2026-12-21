@@ -169,7 +169,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
 
               <div className="rounded-2xl border border-teal-300/25 bg-teal-950/40 p-4">
                 <h3 className="font-black text-teal-200">身份指认 · 点对手头像查看情报</h3>
-                <p className="mt-1">所有职业开局 5 血、4 张起手牌（不再区分种族）。正式局采用<strong>萌新友好渐进节奏</strong>：前 2 轮固定白天热身，第 3 轮开启首个黑桃黑夜，第 4 轮起每 3 轮开启 1 次轮间密室；热身期后基础黑夜概率下调至 <strong>34%</strong>，且强制<strong>黑夜后必接白天</strong>（杜绝连续双黑夜拖沓）。</p>
+                <p className="mt-1">7 大职业开局均为 5 血、4 张起手牌。正式局采用<strong>萌新友好渐进节奏</strong>：前 2 轮固定白天热身，第 3 轮开启首个黑桃黑夜，第 4 轮起每 3 轮开启 1 次轮间密室；热身期后基础黑夜概率下调至 <strong>34%</strong>，且强制<strong>黑夜后必接白天</strong>（杜绝连续双黑夜拖沓）。</p>
                 <p className="mt-1">每个白天自己的回合可花 2 元宝点对手头像指认身份（系统会根据公开真心话自动标灰已排除项）。猜对后仅你确认并获 1 枚碎片，两枚合成【登顶印记 + 护盾 + 精选牌】；<strong>已持有登顶印记后再指认正确，立即转为 +3 元宝 + 摸 1 牌</strong>！猜错则公开你下一层真实情报。</p>
                 <p className="mt-1">印记与【登顶先手】在终局<strong>完全叠加</strong>（不再互相覆盖），结余元宝也能在三款终局小游戏中兑现筹码、拆弹/减牌与偷看/防鬼封条！</p>
               </div>
@@ -203,7 +203,8 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
                   <span>🛡️ 护盾（抵消1次伤害/大冒险减半）</span>
                   <span>🍾 微醺（下次掷骰点数-3）</span>
                   <span>🎲 异种骰（下次只能走0/1/2）</span>
-                  <span>🧱 迷宫高墙（步行/潜行撞墙停步）</span>
+                  <span>🧱 迷宫高墙（迷宫槽加固2耐久+过路费-1元宝）</span>
+                  <span>⚠️ 绝壁裂隙（60%退2格/扣1血 · 40%进2格+2元宝）</span>
                   <span>🕳️ 暗黑裂隙（他人踩中-1血停步，魔王免疫）</span>
                   <span>⛩️ 神鬼契约（锁1血+盾免死 & 2暗牌）</span>
                   <span>🏔️ 第{goalSteps}格（{isShortMap ? '本局终点开启决赛' : '凛冬雪巅开启决赛'}）</span>
@@ -273,18 +274,29 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
             <div className="space-y-3">
               <div className="rounded-2xl border border-rose-500/35 bg-rose-950/30 p-3.5">
                 <div className="flex items-center gap-1.5 text-sm font-black text-rose-300">
-                  <ShieldAlert className="h-4 w-4" aria-hidden="true" /> 1. 受击防御二选一（+ 真心话防通胀 & 瞒天过海）
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" /> 1. 受击防御二选一（+ 破防实伤 & 借刀杀人）
                 </div>
                 <p className="mt-1">
-                  被扑克/UNO炸弹/暴击攻击时只能二选一：<strong>① 弃光全部手牌</strong>（需 ≥2 张牌）保秘密；或 <strong>② 说出真心话</strong>免疫伤害，逐层公开你的职业系别、底牌、排除职业等真实情报——<strong>仅当揭露了全新层级且身份尚未公开时才获得 +2 元宝</strong>，满层或身份已曝光时仍可免伤但不再刷元宝！若持有<strong>【瞒天过海】</strong>，可发动第 3 隐藏项伪造假真心话（元宝奖励口径与真心话完全一致，不留破绽）。
+                  被扑克/UNO炸弹/暴击/借刀攻击时只能二选一：<strong>① 弃光全部手牌</strong>（需 ≥2 张牌）保秘密；或 <strong>② 说出真心话</strong>逐层公开你的职业系别、底牌、排除职业等真实情报——<strong>仅当揭露了全新层级且身份尚未公开时才获得 +2 元宝</strong>。若持有<strong>【瞒天过海】</strong>，可发动第 3 隐藏项伪造假真心话（元宝口径一致）。
+                </p>
+                <p className="mt-1.5 text-[11px] text-rose-100/90">
+                  🩸 <strong>破防实伤规则：</strong>当防御方<strong>手牌少于 2 张且 4 层真实情报已全部曝光</strong>时，选真心话或瞒天过海无法再免伤，将直接承受 <strong>1 点真实血量伤害</strong>！
+                </p>
+                <p className="mt-1 text-[11px] text-cyan-200/95">
+                  🗡️ <strong>【借刀杀人】挑拨离间：</strong>出牌时可指定（或自动选中）1 名存活对手作为「工具人 A」袭击目标 B——若目标 B 选择<strong>弃光全部手牌</strong>，工具人 A 将立刻白赚 <strong>+1 元宝并摸 1 张牌</strong>！
                 </p>
               </div>
 
               <div className="rounded-2xl border border-red-500/40 bg-red-950/35 p-3.5">
-                <div className="text-sm font-black text-red-300">🚨 2. “不准说为什么”红警报灯 & 可选地皮/商店</div>
+                <div className="text-sm font-black text-red-300">🚨 2. 红警报灯 & 棋盘四大特色地形</div>
                 <p className="mt-1">
-                  聊天室发出<strong>「为什么 / 为啥 / 凭什么 / why」</strong>，或在对手打出【灵魂拷问】QTE 时手滑点错，立刻拉响红警报并灌下百加得冰锐（扣 1 血 + 下轮微醺），同时场上的<strong>魔王自动回血摸牌</strong>！另外，踩中【关隘收租】或【营地补给铺】时改为<strong>可选买/跳过弹窗</strong>，不再强扣元宝，且已阵亡房东不再收租。
+                  聊天室发出<strong>「为什么 / 为啥 / 凭什么 / why」</strong>，或在【灵魂拷问】QTE 点错，立刻拉响红警报并灌冰锐（扣 1 血 + 下轮微醺），场上<strong>魔王自动回血摸牌</strong>！
                 </p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] text-stone-200/95">
+                  <li><strong>咽喉迷宫位（9 处）</strong>：踩中空迷宫槽免费获 <strong>1 张迷宫路障牌</strong>（手牌 ≥6 改为 +1 元宝）；在迷宫槽立墙会升级为 <strong>2 点耐久加固高墙</strong>，撞击 2 次才坍塌且每次额外收 <strong>-1 元宝</strong>过路费！</li>
+                  <li><strong>绝壁裂隙带（高风险博弈）</strong>：<strong>60% 险情</strong>（30% 落石退 2 格 / 30% 失足扣 1 血）vs <strong>40% 奇遇</strong>（借风势冲刺 <strong>+2 格并获 +2 元宝</strong>）！</li>
+                  <li><strong>关隘收租 / 营地补给铺</strong>：踩中弹出<strong>可选买/跳过</strong>提示，不再强扣元宝；阵亡房东停止收租。</li>
+                </ul>
               </div>
 
               <div className="rounded-2xl border border-amber-500/35 bg-amber-950/30 p-3.5">
@@ -355,6 +367,13 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
                     💰 <strong>元宝与叠加：</strong>先手 +1 偷看、印记 +1 偷看，每 5 元宝再 +1 额外偷看（上限 +2）并获 1 张【防鬼手锁定封条】（上限 2 张，贴封后免疫幽灵调包）。
                   </p>
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-purple-400/35 bg-purple-950/30 p-3.5 text-[11px] text-purple-100/90">
+                <div className="text-xs font-black text-purple-200">🏅 终局大揭秘与趣味派对颁奖台</div>
+                <p className="mt-1">
+                  比赛结束后，终局结算会按真实名次（冠军 ➔ 决赛圈 ➔ 存活 ➔ 阵亡）揭晓全员隐藏身份与秘密任务达成情况，并依据本局真实统计数据颁发 <strong>3–6 项「本局趣味颁奖台」派对称号</strong>（如人形元宝库、红警报常客、天雷误伤王、真心话话痨、暗夜收割机、迷宫建筑师、冲锋卷王等）！
+                </p>
               </div>
 
               <div className="flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/30 px-3.5 py-2.5 text-[11px] text-cyan-200">
