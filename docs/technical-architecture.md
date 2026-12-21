@@ -48,8 +48,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **工程管理** | **npm workspaces Monorepo** (`apps/web`, `apps/server`, `packages/shared`) | 前后端共用同一套卡牌/职业/地图数据与 Zod 协议 Schema，缓存隔离于 `./.npm-cache` |
 | **前端 UI 框架** | **React 19 + Vite 6 + TypeScript + Tailwind CSS v4 + Zustand** | `React.lazy` 拆分牌桌视图与 `three` 独立 chunk，大厅首屏仅 `~380 kB (gzip ~115 kB)`；CSS 3D 扇形手牌与 2.5D 物理厚按键零额外动效库开销 |
-| **3D / 2.5D 棋盘引擎** | **Three.js (`WebGLRenderer` + `OrbitControls` + `CSS2DRenderer`) + 纯 SVG `LiteBoard25D` 兜底** | 168 颗乐高凸粒单次 `InstancedMesh` 批渲染、`CSS2DRenderer` 保证中文格号与铭牌零模糊；WebGL 不可用或省电需求时一键无缝切换纯 SVG 2.5D 视图 |
-| **音效与氛围** | **原生 Web Audio API 零依赖合成引擎** (`soundEngine.ts`) | 实时合成掷骰、暴击、受击、红警报、昼夜切换与胜利音效，零外部音频资源加载延迟 |
+| **3D / 2.5D 棋盘引擎** | **Three.js (`WebGLRenderer` + `PMREMGenerator` IBL + `InstancedMesh` + `OrbitControls` + `CSS2DRenderer`) + 纯 SVG `LiteBoard25D`** | 59 块石阶/石座/栏柱/桥栏与 8×8 `2048×2048` 格面图集全量 `InstancedMesh` 批渲染，动态棋子/高墙/聚合胶囊按键增量 Diff 复用；程序化 IBL 提亮白天，`ResizeObserver` 零黑闪，切后台/弹窗暂停 rAF，支持 `webglcontextlost`/`restored` 恢复；移动端默认 2.5D 且 WebGL 异常仅会话级降级 |
+| **音效与氛围** | **原生 Web Audio API 零依赖合成引擎** (`soundEngine.ts`) | 首次用户手势后懒初始化 `AudioContext`，静音持久化至 `localStorage`，主控 `GainNode` + `DynamicsCompressorNode` 限幅防爆音（16 路并发上限） |
 | **后端运行时** | **Node.js 22 + Fastify + Socket.IO** | 点对点下发经 `ViewProjector` 裁剪的隐私快照、内置单 IP 连接上限与事件频率限制 |
 | **状态校验与序列化** | **Zod** | 严格校验客户端发来的每一个出牌/指认/幽灵恶作剧/贿赂/夜间技能 Action |
 | **状态与运维日志** | **权威内存房态 + `AVATAR_DIR` 持久化头像存储 + `journalctl` / `MATCH_LOG_DIR/<ROOM>.jsonl` 审计** | 零外部数据库依赖即可轻量部署；玩家上传头像经魔数校验落盘去重并按昵称持久绑定，单局审计滚动保留最近 50 局 |
@@ -100,11 +100,11 @@ case-yjk/
 
 1. **服务端唯一真相（`FullGameState`）**：仅存活于服务端内存/Redis，包含全员真实职业、牌堆顺序、暗拍出价与黑夜队列。
 2. **专属视图投影（`projectStateForViewer(fullState, viewerId)`）**：每次状态变更后，服务端为房间内每位连接（玩家 / 幽灵 / 观战者）单独生成裁剪后的 `ClientGameView` 并单播推送：
-   - **公共视野**：棋盘、迷宫墙/暗黑裂隙（`darkRiftOwnerId` 严禁暴露给非放置者，仅对放置该裂隙的魔王本人或 `GAME_OVER` 时下发）/幽灵鬼火格、本局公开职业配置表（`roleComposition`，如 8 人局 `杀手 ×2`，不含归属）、他人的**健康档位与财富档位**（对局中严禁向他人下发精确 `hp`/`maxHp` 与精确 `gold`）、手牌张数、已公开的真心话情报（严格剥离 `isFake` 标记）、弃牌堆、昼夜与可选软超时倒计时（`phaseDeadlineMs` / `phaseTimeoutSec`）与警报状态。
-   - **个人私有视野（`me: PlayerPrivateView`）**：仅包含**自己**的真实职业、精确血量与个人生命变动轨迹（`recentHpEvents` / `deathSummary`）、秘密任务进度、手牌明文与溢出计数（`maxHandSize` / `excessHandCount`）、夜间冷却状态（`elderThunderCooldown` / `rangerNightSkillCooldown`）、密室独立提交标记（`hasSubmittedBribe` / `hasSubmittedPact`，绝不泄露给他人防暴露暗拍出价者）、大冒险本回合使用标记（`daredThisTurn`）、鬼火减益（`dicePenalty` / `isChatMuted`）、隐藏攻击底牌、自己已查验/指认到的他方身份，以及梭哈 `SHOWDOWN_PEEK` 偷看到的单张对手暗牌。
-   - **结算复盘视野**：仅在 `phase === 'GAME_OVER'` 时公开全员真实身份、精确血量/元宝以及 `debrief` 黑幕复盘清单（【瞒天过海】假话、暗拍成交记录与秘密任务完成记录）。
+   - **公共视野**：棋盘、迷宫墙（含强化耐久 `TileDynamicState.mazeWallDurability`，`maze_slot` 为 `2`、普通格为 `1`）/暗黑裂隙（`darkRiftOwnerId` 严禁暴露给非放置者，仅对放置该裂隙的魔王本人或 `GAME_OVER` 时下发）/幽灵鬼火格、本局公开职业配置表（`roleComposition`，如 8 人局 `杀手 ×2`，不含归属）、他人的**健康档位与财富档位**（对局中严禁向他人下发精确 `hp`/`maxHp` 与精确 `gold`）、手牌张数、已公开的真心话情报（严格剥离 `isFake` 标记）、中断态防御提示（`DefendInterruptView` 中的 `proxyPlayerId`/`proxyPlayerName` 与 `willDealRealDamage` 破防预警）、弃牌堆、昼夜与可选软超时倒计时（`phaseDeadlineMs` / `phaseTimeoutSec`）与警报状态。
+   - **个人私有视野（`me: PlayerPrivateView`）**：仅包含**自己**的真实职业（已彻底移除废弃的 4 种族 `raceId`/`RaceId`/`RACE_DEFINITIONS`/`usedDemonMazeImmunity` 死代码）、精确血量与个人生命变动轨迹（`recentHpEvents` / `deathSummary`）、秘密任务进度、手牌明文与溢出计数（`maxHandSize` / `excessHandCount`）、夜间冷却状态（`elderThunderCooldown` / `rangerNightSkillCooldown`）、密室独立提交标记（`hasSubmittedBribe` / `hasSubmittedPact`，绝不泄露给他人防暴露暗拍出价者）、大冒险本回合使用标记（`daredThisTurn`）、鬼火减益（`dicePenalty` / `isChatMuted`）、隐藏攻击底牌、自己已查验/指认到的他方身份，以及梭哈 `SHOWDOWN_PEEK` 偷看到的单张对手暗牌。
+   - **结算复盘视野（仅 `GAME_OVER`）**：仅在 `phase === 'GAME_OVER'` 时公开全员真实身份、精确血量/元宝、`debrief` 黑幕复盘清单（【瞒天过海】假话、暗拍成交记录与动态缩放后的秘密任务完成记录）、按名次排序的 `gameOverStandings?: GameOverStandingEntry[]`（Champion ➔ Finalist ➔ Alive Ghost ➔ Eliminated，含 `statusTag` 与全员秘密任务详情）以及由服务端 9 项真实遥测计数（`totalGoldEarned`, `whyTrapsTriggered`, `thunderMisjudgeCount`, `truthDefensesCount`, `cardsPlayedCount`, `damageDealt`, `mazeWallsPlaced`, `eliminatedRound`, `reachedFinale`）动态评选出的 3–6 个 `matchAwards?: MatchAwardEntry[]` 趣味派对称号；对局未结束前以上字段严格为 `undefined` 绝不下发。
    - **黑夜隐私隔离**：黑夜阶段所有操作以加密意图提交至服务端，结算完毕后仅广播**脱敏黎明战报**（例如：“昨夜风声鹤唳，某位玩家血量 -2；有人悄悄潜行了 2 格”）。
-   - **防作弊与零破绽加固**：`WHY_QTE` 选项 ID 使用服务端随机不透明令牌（`qte_<hex>`，绝不下发 `trapOptionId`）；暗拍贿赂延迟至密室结算瞬间统一扣款且 `hasSubmittedBribe` 仅本人可见，防止中途暴露财富档位或谁在出价；【瞒天过海】发动后立即补摸 1 张维持 `handCount` 不变、生成完整 1–4 层假情报与假明牌，并与真真心话严格共享 `computeTruthGoldReward`（满层/公开后同为 `+0 元宝`）。
+   - **防作弊与零破绽加固**：`WHY_QTE` 选项 ID 使用服务端随机不透明令牌（`qte_<hex>`，绝不下发 `trapOptionId`）；暗拍贿赂延迟至密室结算瞬间统一扣款且 `hasSubmittedBribe` 仅本人可见，防止中途暴露财富档位或谁在出价；【瞒天过海】发动后立即补摸 1 张维持 `handCount` 不变、生成完整 1–4 层假情报与假明牌，并与真真心话严格共享 `computeTruthGoldReward`（满层/公开后同为 `+0 元宝`）及破防实伤判定（在变更手牌/情报前检查 `hand.length < 2 && hasExhaustedAllTruthTiers(truthDisclosures)`，两者破防扣血与日志文案 100% 一致）。
 
 ---
 
@@ -117,7 +117,7 @@ case-yjk/
 ```typescript
 type GamePhase =
   | 'LOBBY'                  // 大厅选配置、加机器人、准备
-  | 'SETUP_DEAL'             // 秘密发职业/种族/手牌，3秒展示身份
+  | 'SETUP_DEAL'             // 秘密发职业/手牌，展示身份
   | 'DAY_NIGHT_FLIP'         // AI展博翻判定牌（含防连黑/连白保底）
   | 'NIGHT_ACTION'           // 黑夜：不限时并行提交各自职业暗箱行动（全员提交后结算）
   | 'NIGHT_RESOLVE'          // 按固定优先级结算夜间行动并播报黎明战报
@@ -136,9 +136,9 @@ type GamePhase =
 | C → S | `room:create` / `room:join` | 创建/通过 6 位房间码加入，支持携带 `reconnectToken` 恢复会话与 `avatarUrl` 自定义头像 |
 | C → S | `room:avatar` | 玩家在大厅或局内实时上传/更换/重置自定义头像（服务端自动同步广播给全房） |
 | C → S | `room:config` | 房主配置：人数上限、可选回合上限（默认不限）、可选软超时 `turnTimeoutSec` (`0 \| 45 \| 60`，默认 `0` 不限时)、是否启用隐藏昆仑奴、是否开启【真人真心话整活词库】、沙盒开关、AI 速度与终局偏好 |
-| C → S | `game:action` | 统一 Zod 强校验动作入口：`DAY_ROLL_D20` / `DAY_DRAW_AND_PASS` / `PLAY_CARD` / `ACCUSE_ROLE` / `END_DAY_TURN` / `TILE_CHOICE` (`buy` \| `skip`) / `DISCARD_HAND_CARD` / `NIGHT_SKILL` / `DEFEND_CHOICE` (`DISCARD_ALL` \| `TRUTH` \| `FAKE_TRUTH`) / `WHY_QTE_ANSWER` / `TRIGGER_GOLD_DARE` / `BRIBE_BID` / `OPEN_PACT_ALTAR` / `SIGN_PACT_PICK` / `SKIP_WINDOW` / `PLAY_HIDDEN_ATTACK` / `KUNLUN_CASH_POWER` / `GHOST_PLACE_PRANK` / `FINALE_ACTION`（含 `SHOWDOWN_PEEK` / `UNO_GOLD_DEFUSE` / `BACARDI_SEAL_BOTTLE`）/ `GHOST_INTERFERE` / `SANDBOX_CMD` / `SANDBOX_JUMP_TILE` / `SANDBOX_SWITCH_ROLE` |
+| C → S | `game:action` | 统一 Zod 强校验动作入口：`DAY_ROLL_D20` / `DAY_DRAW_AND_PASS` / `PLAY_CARD`（【借刀杀人】支持可选 `proxyPlayerId` 指定第三方工具人） / `ACCUSE_ROLE` / `END_DAY_TURN` / `TILE_CHOICE` (`buy` \| `skip`) / `DISCARD_HAND_CARD` / `NIGHT_SKILL` / `DEFEND_CHOICE` (`DISCARD_ALL` \| `TRUTH` \| `FAKE_TRUTH`) / `WHY_QTE_ANSWER` / `TRIGGER_GOLD_DARE` / `BRIBE_BID` / `OPEN_PACT_ALTAR` / `SIGN_PACT_PICK` / `SKIP_WINDOW` / `PLAY_HIDDEN_ATTACK` / `KUNLUN_CASH_POWER` / `GHOST_PLACE_PRANK` / `FINALE_ACTION`（含 `SHOWDOWN_PEEK` / `UNO_GOLD_DEFUSE` / `BACARDI_SEAL_BOTTLE`）/ `GHOST_INTERFERE` / `SANDBOX_CMD` / `SANDBOX_JUMP_TILE` / `SANDBOX_SWITCH_ROLE` |
 | C → S | `chat:send` | 发送文字/快捷表情；服务端实时过 `TabooDetector`（昆仑奴与被幽灵鬼火封口 1 轮者禁发文字；命中“为什么”立刻向引擎注入红警报处罚！） |
-| S → C | `state:snapshot` | 经 `ViewProjector` 按连接独立裁剪后的全量 `ClientGameView`（含 `roleComposition`、`dayFirstPlayerId`、`phaseDeadlineMs`、`phaseTimeoutSec`、`pendingTileChoice`、`finaleGhostWindowUntilMs` 等） |
+| S → C | `state:snapshot` | 经 `ViewProjector` 按连接独立裁剪后的全量 `ClientGameView`（含 `roleComposition`、`dayFirstPlayerId`、`phaseDeadlineMs`、`phaseTimeoutSec`、`pendingTileChoice`、`finaleGhostWindowUntilMs`、`tiles[i].mazeWallDurability`、中断 `proxyPlayerId`/`proxyPlayerName`/`willDealRealDamage`，以及 `GAME_OVER` 专属 `gameOverStandings` / `matchAwards`） |
 | S → C | `state:events` | 增量动画事件流（如 `DICE_ROLLED`, `ALARM_FLASH`, `MAZE_DROPPED`, `ZHANBO_SPEAK`），前端按序播放动画避免画面瞬移 |
 
 ---
@@ -189,12 +189,14 @@ export interface FinaleSession {
   - 依据自身职业任务计算动作收益（例如：血量 ≤2 且落后者高权重签署神鬼契约；妖侠高权重掷骰修步；盗贼积极囤元宝放 4 元宝大冒险）。
   - 模拟人类思考延迟（1.2–2.8 秒），避免瞬间出牌压迫真人。
 
-### 6.4 真 3D 凛冬铁峰创界山、四季气候与全端交互要点（Three.js + SVG + Touch）
-- **60 格五重海拔攀登坐标与零穿模净空**：`themes.ts` 中的 `tileWorldPose(index)` 将 60 格按 5 大海拔带（每带 12 格）沿等弧长收窄的 360° 盘山石阶（约 2.8 圈、总拔高至 `SUMMIT_DAIS_Y = 14.85`，主雪峰延伸至 `19.6`）分布于五大生态山体之上，并收紧核心岩柱半径（`spireCoreRadius(y)` 留足 `0.74 * scale` 净空）与内向约束崖壁噪声，同时在 `spireSceneBuilder.ts` 中对冷杉、箭楼、冰柱与远景岩峰施加 `isNearAnyTile` 净空守卫，确保全部 60 格零穿模遮挡；`tilePoint(index)` 将 60 格精准映射至 16:9 写实画卷（`1600×900`）的山体路径上。
-- **程序化史诗山脉与四季动态气候引擎**：`climateSystem.ts` 驱动随游戏时间（45s 周期）与回合自动演进（且支持手动锁定预览）的**春/夏/秋/冬四象气候**；`spireTextures.ts` 与 `spireSceneBuilder.ts` 零外部模型依赖地生成 256×256 锻铁石板贴图、冰冠第 60 格印记、斜雨、雷暴远闪、飘落红叶、雪花粒子、吹雪旗云与寒冬穹顶 Shader，冷杉林色调/云雾/光照随季节与昼夜实时插值切换，支持 MSAA `EffectComposer + UnrealBloomPass + OutputPass` 与完整 `dispose()` 回收。
-- **低仰角攀登运镜与实时 HUD 指标组件**：`ThreeLegoBoard.tsx` 采用随攀登者海拔动态抬升的低仰角攀登机位（棋子放大至 ~1.5×，支持左键 360° 旋转、右键/Shift 平移、滚轮朝光标聚焦缩放与视角快捷切换），右侧叠加 `海拔 1–60格` 标尺；`playerIndicators.tsx` 统一提供**实时格数排名引擎（`rankPlayersByProgress`）**、**防作弊脱敏兼容的 5 颗矢量爱心（`HealthHearts`，支持对手 `受伤` 半心）**与**金元宝图标（`GoldIngotIcon`）**，驱动顶部元宝胶囊、左侧实时重排攀登榜、卡牌目标托盘与黑夜选人弹窗。
-- **全端拖拽瞄准与移动端视口锚定**：`CardDragOverlay.tsx`、`HandCard.tsx` 与 `GameView.tsx` 基于 Pointer Events + 非被动 `touchmove` 锁滚与 `touch-action: none` 实现桌面与移动端零冲突拖拽出牌（手牌溢出时横向滑动与上滑/长按起牌自动分流，并具备 420ms 防移动端延迟合成点击误触保护）；在 `< 1024px` 移动端通过 `.mobile-target-tray-shell` 将 2 列名次目标托盘与全局释卡区以 `position: fixed` 动态锚定在手牌区正上方可见视口内；`cardActionFx3D.ts` 与 `CardActionShowcase.tsx` 同步播放约 5.2 秒的 3D/2.5D 卡牌专属特效与顶栏播报横幅。
-- **史诗写实画卷 2.5D 模式与零 WebGL 兜底**：`BoardArt.tsx` + `LiteBoard25D.tsx` 基于全幅 16:9 暗黑写实厚涂山脉底图（`winter_iron_peak_25d.jpg`）铺设 60 格透视菱形锻铁石阶，同步渲染四季动态气象（斜雨/闪电/落叶/暴雪与吹雪旗云）、篝火/火盆微光、红警报爆闪、实时 D20 点数、高辨识度人仔棋子与动态卡牌飞线特效，支持右上角一键切换或无 WebGL 环境自动降级。
+### 6.4 真 3D 凛冬铁峰创界山、性能优化、移动端一屏化与音频工程（Phase 3）
+- **程序化 `PMREMGenerator` IBL 提亮与 `InstancedMesh` 批渲染**：`spireSceneBuilder.ts` 构造无外部 HDR 依赖的高山晴空/日光/冰川程序化环境光贴图（`createAlpineEnvironmentMap`，白天 `envMapIntensity = 1.0` / `toneMappingExposure = 1.32` / `hemiLight = 1.42` / `sunLight = 3.35–3.80`，黑夜平滑降至 `0.24` / `0.95` / `0.34` / `0.55`），并从首帧初始 `seasonSpec` 与 `timeOfDay` 起绘；将 59 块石阶、59 块底座/牛腿、30 根栏柱、58 根桥栏合并为 `THREE.InstancedMesh`，60 格格面纹理打包为 1 张 8×8 `2048×2048` 棋盘图集 Mesh（`spireTextures.ts`），同时保持精确 `instanceId` 射线拾取与 `spire.setGoalTileIndex(goalIdx)` 短图越界格压暗。
+- **增量棋子 Diff、零黑闪 Resize、rAF 暂停与 WebGL 上下文恢复**：`ThreeLegoBoard.tsx` 将动态层拆解为按 `playerId`/格号索引的增量 Diff 记录（`pawnRecords`、`tileEntityMap`、`reachableRingMap`、`clusterRecords`），避免每次快照重造 3D 几何体与 CSS2D DOM 并确保材质/贴图安全 `dispose()`；`ResizeObserver` 仅在宽高或 DPR 真实变化时调用 `setSize` 并立即同步渲染一帧消除黑闪；在 `document.hidden || paused || contextLost` 时暂停 60fps `requestAnimationFrame` 循环（`IsometricBoardProps.paused` 由 `GameView.tsx` 在黑夜/密室/终局/结算/图鉴全屏弹窗期间透传）；监听 `webglcontextlost`（`preventDefault()`）与 `webglcontextrestored` 自动重建 PMREM IBL 恢复渲染。
+- **拥挤同格名牌、会话级 2.5D 降级与移动端 `100dvh` 一屏布局**：
+  - `ThreeLegoBoard.tsx` 与 `LiteBoard25D.tsx` 均始终渲染真实玩家昵称（3–4 字截断，绝不显示模型名）：同格 2–3 人径向扇形错位展开，4+ 人自动聚合为可悬停/点击展开的 `第 X 格 · N 人 ▾` 胶囊（支持在选目标时直接点选对手），并保留本人与当前行动者清晰可见。
+  - `IsometricBoard.tsx` 在移动端/粗指针（`innerWidth < 768` 或 `(pointer: coarse)`）且无显式偏好时默认开启零 WebGL 开销的 **2.5D 史诗画卷**（保留一键切 `3D`）；WebGL 初始化异常时的自动降级仅作用于当前会话并弹出可关闭的「重试 3D」提示，绝不写入 `localStorage` 锁死用户选择；`<sm` 端 3D 相机工具栏收拢至右下角悬浮 `视角` 胶囊，触控提示文案自动移除键鼠措辞。
+  - `GameView.tsx`、`TablePanels.tsx`、`index.css` 与 4 大弹窗共同实现 **`390×844` 零横向溢出**：手机端 `<lg` 为 `44px` 单行顶栏 + `44px` 横滑迷你榜 + 全弹性棋盘 + `MobileFeedDrawer` 浮动抽屉 + 吸底操作坞（折叠 `h-8` 身份/技能/教练条 + 单横滑手牌带 + `2×2` `≥44px` 触控按钮）；桌面端 `>=lg` 固定 `.game-table > footer` `2px` 顶边框与高度、`58px` 顶栏及 `18% / 63% / 19%` 布局，杜绝回合切换导致的画布抖动。
+- **Web Audio 合成引擎工程化（`soundEngine.ts`）**：静音偏好持久化至 `localStorage`；`AudioContext` 严格延迟至首次用户交互手势后懒创建；所有合成声部统一汇入主 `GainNode` ➔ `DynamicsCompressorNode` ➔ `destination`，实施 16 并发声道上限，消除连击/多事件叠加爆音。
 
 ### 6.5 双模通信与 GitHub Pages 零后端 P2P 架构
 - **单一真源跨端引擎（`packages/shared/src/runtime/`）**：主状态机 `CataclysmGameEngine`、3 款终局小游戏插件及 `projectRoomForViewer` 视野裁剪器完全剥离 Node 专属依赖（随机数统一改用 `globalThis.crypto.getRandomValues`，日志通过可选 `EngineLogger` 接口注入），由 `apps/server` 与浏览器端共享同一份规则实现，彻底消除双份维护漂移。
@@ -211,5 +213,5 @@ export interface FinaleSession {
 | :---: | :--- | :--- |
 | **M1：核心引擎与极简联机原型** | 搭建 pnpm Monorepo、Shared 规则层、Socket.IO 房间与断线重连、基础 42 格跑图 + D20 + 昼夜轮转 + 防御二选一 | 浏览器开 6 个标签页（或 1 真人 + 5 AI）可完整跑通发牌 → 昼夜 → 跑图 → 受击二选一全流程，无状态不同步 |
 | **M2：完整 7 职业、缝合机制与 AI 展博** | 上线全部 7 职业技能与秘密任务、96 张混装牌库、迷宫卡、5 元宝大冒险、红警报“为什么”检测 + 灵魂拷问、暗拍贿赂、神鬼契约 12 隐藏技能 | 完整 6–8 人局逻辑闭环，视野裁剪经 DevTools 抓包验证零泄密 |
-| **M3：2.5D 客厅沙盘视觉与创界山终局** | PixiJS 2.5D 乐高创界山棋盘与桌边摆件特效落地；实现 3 款跨界决胜小游戏 + 场外幽灵捣乱系统 + 音效与展博中二台词 | 桌面端 16:9 与移动端自适应体验流畅，端到端体验还原剧版“客厅杂货铺 + 飞跃创界山”精髓 |
-| **M4：平衡调优、整活模式与部署上线** | 接入【真人真心话/大冒险整活词库开关】、观战模式、结算战绩与趣味称号；Docker Compose 一键部署脚本与 6–8 人压力/并发测试 | 6–8 人连开多局无卡顿、无死锁，单局时长稳定落在 30–45 分钟 |
+| **M3：真 3D/2.5D 创界山视觉与终局小游戏** | Three.js 真 3D 凛冬铁峰与 2.5D 史诗画卷双模棋盘落地；实现 3 款跨界决胜小游戏 + 场外幽灵捣乱系统 + Web Audio 音效与展博台词 | 桌面与移动体验流畅，端到端还原剧版“客厅杂货铺 + 飞跃创界山”精髓 |
+| **M4 / P0–P2：全面平衡、3D 性能优化与全端打磨** | 完成 P0 防作弊/规则热修、P1 昼夜/经济/三终局联动与桌面布局、P2 死代码清理/迷宫槽位/绝壁/破防实伤/借刀杀人/搞笑颁奖台、3D IBL + `InstancedMesh` + 增量 Diff、移动端 `390×844` `100dvh` 零溢出与阿里云/GitHub Pages 双模部署 | 70+ 项单测与联机测试全绿，6–8 人连开无死锁无内存泄漏，移动端一屏流畅游玩 |
