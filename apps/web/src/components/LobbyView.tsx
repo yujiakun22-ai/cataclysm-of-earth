@@ -1,7 +1,48 @@
-import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Bot, Camera, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, Upload, UserPlus, Users, Wrench } from 'lucide-react';
-import type { SoloLessonId } from '@cataclysm/shared';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, Bot, Camera, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, Server, ShieldAlert, Sparkles, Timer, Trash2, Upload, UserPlus, Users, Wrench } from 'lucide-react';
+import {
+  ROLE_DEFINITIONS,
+  ROLE_IDS,
+  type RoleCompositionEntry,
+  type RoleId,
+  type SoloLessonId,
+  type TurnTimeoutSec,
+} from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
+
+const BASE_6_ROLES: RoleId[] = [
+  'immortal_elder',
+  'mage',
+  'assassin',
+  'demon_ranger',
+  'thief',
+  'demon_lord',
+];
+
+function computePreviewRoleComposition(
+  playerCount: number,
+  enableKunlunSlave: boolean,
+): RoleCompositionEntry[] {
+  const count = Math.max(4, Math.min(8, playerCount));
+  let pool: RoleId[];
+  if (count === 4) {
+    pool = ['immortal_elder', 'assassin', 'demon_ranger', 'demon_lord'];
+  } else if (count === 5) {
+    pool = ['immortal_elder', 'mage', 'assassin', 'demon_ranger', 'demon_lord'];
+  } else if (count === 6) {
+    pool = enableKunlunSlave
+      ? ['immortal_elder', 'mage', 'assassin', 'demon_ranger', 'demon_lord', 'kunlun_slave']
+      : [...BASE_6_ROLES];
+  } else if (count === 7) {
+    pool = [...BASE_6_ROLES, 'kunlun_slave'];
+  } else {
+    pool = [...BASE_6_ROLES, 'kunlun_slave', 'assassin'];
+  }
+  return ROLE_IDS.map((roleId) => ({
+    roleId,
+    count: pool.filter((r) => r === roleId).length,
+  })).filter((entry) => entry.count > 0);
+}
 
 const LESSONS_KEY = 'cataclysm_lessons_done_v1';
 
@@ -110,6 +151,17 @@ export function LobbyView() {
     : !completedLessons.includes(2)
       ? 2
       : 3;
+
+  const lobbyPreviewCount = view
+    ? view.players.length >= 4
+      ? view.players.length
+      : view.config.maxPlayers
+    : 6;
+  const lobbyRoleComposition = useMemo<RoleCompositionEntry[]>(() => {
+    if (!view) return [];
+    if (view.roleComposition.length > 0) return view.roleComposition;
+    return computePreviewRoleComposition(lobbyPreviewCount, view.config.enableKunlunSlave);
+  }, [view, lobbyPreviewCount]);
 
   // Entry Screen (No Room Yet)
   if (!view) {
@@ -644,63 +696,126 @@ export function LobbyView() {
               </div>
             </div>
 
-            {/* Finale Minigame Selector cleanly tucked below Player Roster */}
-            <div className="rounded-2xl border border-amber-500/20 bg-black/30 px-3.5 py-2.5">
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-amber-200">🏔️ 创界山终局跨界小游戏</label>
-                <span className="text-[10px] text-stone-400">登顶或达轮次上限时触发决赛</span>
+            {/* Finale Minigame Selector + Exact Role Pool Preview cleanly tucked below Player Roster */}
+            <div className="space-y-2 rounded-2xl border border-amber-500/20 bg-black/30 px-3.5 py-2.5">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-amber-200">🏔️ 创界山终局跨界小游戏</label>
+                  <span className="text-[10px] text-stone-400">登顶或达轮次上限时触发决赛</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {(
+                    [
+                      ['random', '🎲 随机惊喜'],
+                      ['showdown', '🃏 极速梭哈'],
+                      ['uno_bomb', '💣 UNO炸弹'],
+                      ['bacardi_guess', '🍾 冰锐盲猜'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      disabled={!isHost}
+                      onClick={() => updateConfig({ preferredFinale: id })}
+                      className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                        view.config.preferredFinale === id
+                          ? 'bg-amber-500 text-stone-950 shadow'
+                          : 'bg-stone-800/90 text-stone-300 hover:bg-stone-700'
+                      } disabled:opacity-60`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {(
-                  [
-                    ['random', '🎲 随机惊喜'],
-                    ['showdown', '🃏 极速梭哈'],
-                    ['uno_bomb', '💣 UNO炸弹'],
-                    ['bacardi_guess', '🍾 冰锐盲猜'],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    disabled={!isHost}
-                    onClick={() => updateConfig({ preferredFinale: id })}
-                    className={`rounded-lg py-1.5 text-xs font-bold transition ${
-                      view.config.preferredFinale === id
-                        ? 'bg-amber-500 text-stone-950 shadow'
-                        : 'bg-stone-800/90 text-stone-300 hover:bg-stone-700'
-                    } disabled:opacity-60`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+
+              {lobbyRoleComposition.length > 0 && (
+                <div className="border-t border-white/10 pt-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                    <span className="shrink-0 font-bold text-amber-200/90">
+                      🎭 本局职业池（{lobbyPreviewCount}人）：
+                    </span>
+                    {lobbyRoleComposition.map((entry) => {
+                      const def = ROLE_DEFINITIONS[entry.roleId];
+                      return (
+                        <span
+                          key={entry.roleId}
+                          className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-[1px] font-bold ${
+                            entry.count > 1
+                              ? 'border-rose-300/75 bg-rose-500/25 text-rose-100 ring-1 ring-rose-400/40'
+                              : 'border-white/15 bg-black/35 text-slate-200'
+                          }`}
+                        >
+                          <span
+                            className="inline-block h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: def.badgeColor }}
+                          />
+                          <span>{def.name}</span>
+                          {entry.count > 1 && (
+                            <span className="font-mono text-[10px] font-black text-amber-200">
+                              ×{entry.count}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
           {/* Right: Compact Room Rules Config with 2x2 Checkbox Grid */}
           <div className="flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-black/30 p-3.5 lg:col-span-5">
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-amber-200">房间规则设定</h3>
                 {!isHost && <span className="text-[10px] text-stone-400">仅房主可调整</span>}
               </div>
 
-              <div>
-                <label className="text-[11px] font-semibold text-stone-300">人数上限</label>
-                <div className="mt-1 grid grid-cols-4 gap-1.5">
-                  {[4, 6, 7, 8].map((n) => (
-                    <button
-                      key={n}
-                      disabled={!isHost}
-                      onClick={() => updateConfig({ maxPlayers: n })}
-                      className={`rounded-lg py-1.5 text-xs font-bold transition ${
-                        view.config.maxPlayers === n
-                          ? 'bg-amber-500 text-stone-950'
-                          : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
-                      } disabled:opacity-60`}
-                    >
-                      {n}人
-                    </button>
-                  ))}
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="text-[11px] font-semibold text-stone-300">人数上限</label>
+                  <div className="mt-1 grid grid-cols-4 gap-1">
+                    {[4, 6, 7, 8].map((n) => (
+                      <button
+                        key={n}
+                        disabled={!isHost}
+                        onClick={() => updateConfig({ maxPlayers: n })}
+                        className={`rounded-lg py-1.5 text-xs font-bold transition ${
+                          view.config.maxPlayers === n
+                            ? 'bg-amber-500 text-stone-950'
+                            : 'bg-stone-800 text-stone-300 hover:bg-stone-700'
+                        } disabled:opacity-60`}
+                      >
+                        {n}人
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-300"
+                    title="多人联机防挂机软超时：超时后自动帮挂机玩家托管跳过/行动"
+                  >
+                    <Timer className="h-3 w-3 text-sky-300" /> 回合软超时
+                  </label>
+                  <div className="mt-1 grid grid-cols-3 gap-1">
+                    {([0, 45, 60] as readonly TurnTimeoutSec[]).map((sec) => (
+                      <button
+                        key={sec}
+                        disabled={!isHost}
+                        onClick={() => updateConfig({ turnTimeoutSec: sec })}
+                        className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                          view.config.turnTimeoutSec === sec
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'bg-[#17212e] text-slate-300 hover:bg-[#223042]'
+                        } disabled:opacity-60`}
+                      >
+                        {sec === 0 ? '不限时' : `${sec}秒`}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

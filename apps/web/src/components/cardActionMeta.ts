@@ -106,7 +106,7 @@ export function getTargetPreviewHint(
 ): TargetPreviewHint {
   if (source.type === 'dare') {
     if (target.hasShield) {
-      return { text: '🛡️ 有护盾（将抵消本大冒险）', tone: 'warn' };
+      return { text: '🛡️ 有护盾（将破盾并减半大冒险效果）', tone: 'warn' };
     }
     const map: Record<DareContractId, string> = {
       heavy_burden: `退至第 ${Math.max(1, target.position - 1)} 格 · 改掷异种骰`,
