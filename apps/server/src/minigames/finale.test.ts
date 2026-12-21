@@ -510,11 +510,16 @@ function makeMockPlayer(
     hasVisitedAltar: false,
     markFragments: 0,
     accusedThisTurn: false,
+    daredThisTurn: false,
     nightArmorReady: false,
+    elderThunderCooldown: 0,
+    rangerNightSkillCooldown: 0,
     questProgress: 0,
     questCompleted: false,
     isTipsy: false,
     isCursedDice: false,
+    dicePenalty: 0,
+    chatMutedUntilRound: 0,
     isRooted: false,
     isSilencedCards: false,
     hasShield: false,
@@ -527,6 +532,8 @@ function makeMockPlayer(
     roleExposedPublicly: false,
     colorHex: '#f59e0b',
     nightSubmission: null,
+    hasSubmittedBribe: false,
+    hasSubmittedPact: false,
     hasSkippedWindow: false,
     dayHasActedPrimary: false,
     cardsPlayedThisTurn: 0,
@@ -965,5 +972,63 @@ describe('Finale Minigames Phase 2 (P1) — Advantage Stacking, Gold Conversion 
     bac.tick(Date.now(), bacPlayers);
     expect(kingBottle.sealedByPlayerId).toBe(botBac.id);
     expect(bacInternal.slots[0].sealCharges).toBe(0);
+  });
+
+  it('routes Phase 2 FINALE_ACTION commands (SHOWDOWN_PEEK, UNO_GOLD_DEFUSE, BACARDI_SEAL_BOTTLE) through GameRoomEngine.handleAction', () => {
+    // 1. SHOWDOWN_PEEK via GameRoomEngine
+    const sdEngine = new GameRoomEngine('E2ESD1', '房主', 's_e1', createSeededRng(801));
+    const sdHost = sdEngine.state.players[0].id;
+    sdEngine.updateConfig(sdHost, { maxPlayers: 4, preferredFinale: 'showdown' });
+    sdEngine.fillBots(sdHost);
+    sdEngine.startGame(sdHost);
+    sdEngine.state.players[0].gold = 9;
+    sdEngine.triggerChuangjieFinale(sdHost, '端到端梭哈窥牌');
+    const [sf0, sf1] = sdEngine.state.finale!.finalistIds;
+    expect(
+      sdEngine.handleAction(sf0, {
+        type: 'FINALE_ACTION',
+        action: 'SHOWDOWN_PEEK',
+        targetPlayerId: sf1,
+      }).ok,
+    ).toBe(true);
+
+    // 2. UNO_GOLD_DEFUSE via GameRoomEngine
+    const unoEngine = new GameRoomEngine('E2EUN1', '房主', 's_e2', createSeededRng(802));
+    const unoHost = unoEngine.state.players[0].id;
+    unoEngine.updateConfig(unoHost, { maxPlayers: 4, preferredFinale: 'uno_bomb' });
+    unoEngine.fillBots(unoHost);
+    unoEngine.startGame(unoHost);
+    unoEngine.state.players[0].gold = 5;
+    unoEngine.triggerChuangjieFinale(unoHost, '端到端UNO拆弹');
+    const unoView = projectRoomForViewer(unoEngine.state, unoHost, false);
+    const altColor =
+      unoView.finale?.id === 'uno_bomb' && unoView.finale.activeColor === 'red' ? 'blue' : 'red';
+    expect(
+      unoEngine.handleAction(unoHost, {
+        type: 'FINALE_ACTION',
+        action: 'UNO_GOLD_DEFUSE',
+        chosenColor: altColor,
+      }).ok,
+    ).toBe(true);
+
+    // 3. BACARDI_SEAL_BOTTLE (using bottleId alias) via GameRoomEngine
+    const bacEngine = new GameRoomEngine('E2EBC1', '房主', 's_e3', createSeededRng(803));
+    const bacHost = bacEngine.state.players[0].id;
+    bacEngine.updateConfig(bacHost, { maxPlayers: 4, preferredFinale: 'bacardi_guess' });
+    bacEngine.fillBots(bacHost);
+    bacEngine.startGame(bacHost);
+    bacEngine.state.players[0].gold = 5;
+    bacEngine.triggerChuangjieFinale(bacHost, '端到端冰锐封条');
+    expect(
+      bacEngine.handleAction(bacHost, {
+        type: 'FINALE_ACTION',
+        action: 'BACARDI_SEAL_BOTTLE',
+        bottleId: 1,
+      }).ok,
+    ).toBe(true);
+    const bacView = projectRoomForViewer(bacEngine.state, bacHost, false);
+    if (bacView.finale?.id === 'bacardi_guess') {
+      expect(bacView.finale.sealedBottleIds).toEqual([1]);
+    }
   });
 });
