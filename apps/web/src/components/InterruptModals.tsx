@@ -1,19 +1,34 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
+  CheckCircle2,
   Clock,
   Coins,
   Eye,
+  Flag,
+  Ghost,
+  GraduationCap,
   Lightbulb,
   Moon,
   Play,
   Shield,
+  Skull,
   Sparkles,
   Store,
+  Swords,
   Trophy,
   Zap,
 } from 'lucide-react';
-import { ROLE_DEFINITIONS, type ClientGameView, type SoloLessonId } from '@cataclysm/shared';
+import {
+  formatRoleQuestDesc,
+  ROLE_DEFINITIONS,
+  SUMMIT_TILE_INDEX,
+  type ClientGameView,
+  type PlayerPublicView,
+  type RoleId,
+  type SoloLessonId,
+} from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
 import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
@@ -51,6 +66,194 @@ function recordLessonCompleted(lesson: SoloLessonId): void {
   } catch {
     // ignore storage errors
   }
+}
+
+type StandingStatusTag = 'champion' | 'finalist' | 'alive' | 'ghost' | 'eliminated';
+
+interface ComputedStanding {
+  rank: number;
+  player: PlayerPublicView;
+  statusTag: StandingStatusTag;
+  isGhostInMatch: boolean;
+  roleId: RoleId | null;
+  questCompleted: boolean;
+}
+
+interface DisplayMatchAward {
+  id: string;
+  icon: string;
+  title: string;
+  playerId: string;
+  playerName: string;
+  statLabel: string;
+  roast: string;
+}
+
+function buildGameOverStandings(view: ClientGameView): ComputedStanding[] {
+  const winnerSet = new Set(view.winnerIds);
+  const finalistSet = new Set(view.finale?.finalistIds ?? []);
+  const ghostSet = new Set(view.finale?.ghostIds ?? []);
+
+  const tierOf = (p: PlayerPublicView): number => {
+    if (winnerSet.has(p.id)) return 0;
+    if (finalistSet.has(p.id)) return 1;
+    if (p.isAlive) return 2;
+    return 3;
+  };
+
+  const sorted = [...view.players].sort((a, b) => {
+    const tierDiff = tierOf(a) - tierOf(b);
+    if (tierDiff !== 0) return tierDiff;
+    if (a.isAlive !== b.isAlive) return a.isAlive ? -1 : 1;
+    if (b.position !== a.position) return b.position - a.position;
+    if ((b.hp ?? 0) !== (a.hp ?? 0)) return (b.hp ?? 0) - (a.hp ?? 0);
+    return b.gold - a.gold;
+  });
+
+  return sorted.map((p, idx) => {
+    const isChampion = winnerSet.has(p.id);
+    const isFinalist = finalistSet.has(p.id);
+    const isGhostInMatch = !isChampion && !isFinalist && (p.isGhost || ghostSet.has(p.id));
+    const statusTag: StandingStatusTag = isChampion
+      ? 'champion'
+      : isFinalist
+        ? 'finalist'
+        : !p.isAlive
+          ? 'eliminated'
+          : isGhostInMatch
+            ? 'ghost'
+            : 'alive';
+    const roleId = p.revealedRoleId ?? (p.id === view.me?.playerId ? view.me.roleId : null);
+    const questCompleted =
+      (p.id === view.me?.playerId && Boolean(view.me?.questCompleted)) ||
+      view.debrief.some((d) => d.category === 'quest' && d.text.includes(p.name));
+    return {
+      rank: idx + 1,
+      player: p,
+      statusTag,
+      isGhostInMatch,
+      roleId,
+      questCompleted,
+    };
+  });
+}
+
+function buildFallbackMatchAwards(
+  view: ClientGameView,
+  standings: ComputedStanding[],
+  goalSteps: number,
+): DisplayMatchAward[] {
+  const awards: DisplayMatchAward[] = [];
+  const usedIds = new Set<string>();
+
+  const pushAward = (award: DisplayMatchAward) => {
+    if (awards.length >= 4 || usedIds.has(award.id)) return;
+    usedIds.add(award.id);
+    awards.push(award);
+  };
+
+  // 1. Human Gold Vault
+  const richest = [...view.players].sort((a, b) => b.gold - a.gold || b.position - a.position)[0];
+  if (richest && richest.gold >= 3) {
+    pushAward({
+      id: 'gold_vault',
+      icon: '💰',
+      title: '人形元宝库',
+      playerId: richest.id,
+      playerName: richest.name,
+      statLabel: `结余 ${richest.gold} 元宝`,
+      roast: '别人拼命爬山，TA 顺手在创界山开了家钱庄！',
+    });
+  }
+
+  // 2. Red Alarm Frequent Flyer (from match alarm logs)
+  const alarmCounts = new Map<string, number>();
+  for (const entry of view.logs) {
+    if (entry.tone !== 'alarm') continue;
+    for (const p of view.players) {
+      if (entry.text.includes(p.name) && (entry.text.includes('为什么') || entry.text.includes('红警报'))) {
+        alarmCounts.set(p.id, (alarmCounts.get(p.id) ?? 0) + 1);
+      }
+    }
+  }
+  const topAlarm = [...alarmCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (topAlarm && topAlarm[1] >= 1) {
+    const p = view.players.find((x) => x.id === topAlarm[0]);
+    if (p) {
+      pushAward({
+        id: 'alarm_king',
+        icon: '🚨',
+        title: '红警报常客',
+        playerId: p.id,
+        playerName: p.name,
+        statLabel: `拉响警报 ${topAlarm[1]} 次`,
+        roast: '百加得冰锐 VIP 终身会员，警报灯专为你而亮！',
+      });
+    }
+  }
+
+  // 3. Truth Chatterbox
+  const mostTruth = [...view.players].sort(
+    (a, b) => b.truthDisclosures.length - a.truthDisclosures.length,
+  )[0];
+  if (mostTruth && mostTruth.truthDisclosures.length >= 2) {
+    pushAward({
+      id: 'truth_talker',
+      icon: '🗣️',
+      title: '真心话话痨',
+      playerId: mostTruth.id,
+      playerName: mostTruth.name,
+      statLabel: `公开 ${mostTruth.truthDisclosures.length} 层情报`,
+      roast: '挨打就掏心窝子，底牌早就全桌公开透明！',
+    });
+  }
+
+  // 4. Climbing Speedrunner
+  const topClimber = [...view.players].sort((a, b) => b.position - a.position)[0];
+  if (topClimber && topClimber.position >= 2) {
+    pushAward({
+      id: 'climb_rush',
+      icon: '🏃',
+      title: '创界山冲锋卷王',
+      playerId: topClimber.id,
+      playerName: topClimber.name,
+      statLabel: `抵达第 ${topClimber.position + 1}/${goalSteps} 格`,
+      roast: '脚步永不停歇，凭腿力卷死全桌的登山永动机！',
+    });
+  }
+
+  // 5. Pact Daredevil fallback
+  const pactHolder = standings.find((s) => s.player.hasPact)?.player;
+  if (pactHolder) {
+    pushAward({
+      id: 'pact_daredevil',
+      icon: '⛩️',
+      title: '神鬼契约狂徒',
+      playerId: pactHolder.id,
+      playerName: pactHolder.name,
+      statLabel: '滴血签约祭坛',
+      roast: '放弃直登特权也要握紧神鬼暗牌，主打一个刺激！',
+    });
+  }
+
+  // 6. Iron Survivor fallback
+  const hasEliminated = view.players.some((p) => !p.isAlive);
+  const ironSurvivor = view.players
+    .filter((p) => p.isAlive)
+    .sort((a, b) => (b.hp ?? 0) - (a.hp ?? 0))[0];
+  if (hasEliminated && ironSurvivor) {
+    pushAward({
+      id: 'iron_survivor',
+      icon: '🛡️',
+      title: '铁血幸存者',
+      playerId: ironSurvivor.id,
+      playerName: ironSurvivor.name,
+      statLabel: `终局剩余 ${ironSurvivor.hp ?? 0} 血`,
+      roast: '全桌血雨腥风，唯独 TA 稳如老狗站到最后！',
+    });
+  }
+
+  return awards;
 }
 
 interface InterruptModalsProps {
@@ -102,15 +305,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
     return (
       <div
-        className={`fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4 backdrop-blur-sm ${
-          showcaseActive ? 'bg-black/52 pt-40 sm:pt-36' : 'bg-black/75'
+        className={`fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden p-2 backdrop-blur-sm sm:p-4 ${
+          showcaseActive ? 'bg-black/52 pt-28 sm:pt-36' : 'bg-black/75'
         }`}
       >
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="defend-choice-title"
-          className="wood-panel w-full max-w-xl rounded-3xl border-2 border-rose-500/60 p-6 shadow-2xl"
+          className="wood-panel max-h-[90dvh] w-full max-w-[calc(100vw-16px)] overflow-y-auto overflow-x-hidden break-words rounded-2xl border-2 border-rose-500/60 p-4 shadow-2xl sm:max-w-xl sm:rounded-3xl sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-3 py-1 text-xs font-bold text-rose-300">
@@ -299,15 +502,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
     return (
       <div
-        className={`fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4 backdrop-blur-sm ${
-          showcaseActive ? 'bg-black/55 pt-40 sm:pt-36' : 'bg-black/80'
+        className={`fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden p-2 backdrop-blur-sm sm:p-4 ${
+          showcaseActive ? 'bg-black/55 pt-28 sm:pt-36' : 'bg-black/80'
         }`}
       >
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="why-qte-title"
-          className="wood-panel w-full max-w-lg rounded-3xl border-2 border-red-500 p-6 shadow-[0_0_50px_rgba(239,68,68,0.45)]"
+          className="wood-panel max-h-[90dvh] w-full max-w-[calc(100vw-16px)] overflow-y-auto overflow-x-hidden break-words rounded-2xl border-2 border-red-500 p-4 shadow-[0_0_50px_rgba(239,68,68,0.45)] sm:max-w-lg sm:rounded-3xl sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/30 px-3 py-1 text-xs font-black text-red-200">
@@ -354,7 +557,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                   key={opt.id}
                   type="button"
                   onClick={() => sendAction({ type: 'WHY_QTE_ANSWER', optionId: opt.id })}
-                  className="w-full rounded-xl border border-amber-400/35 bg-stone-900/90 px-4 py-3 text-left text-sm font-bold text-amber-50 transition hover:border-amber-300 hover:bg-amber-500/20"
+                  className="min-h-[44px] w-full rounded-xl border border-amber-400/35 bg-stone-900/90 px-4 py-3 text-left text-sm font-bold text-amber-50 transition hover:border-amber-300 hover:bg-amber-500/20"
                 >
                   {opt.text}
                 </button>
@@ -396,12 +599,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
     const isShop = choice.tileType === 'shop';
 
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden bg-black/75 p-2 backdrop-blur-sm sm:p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="tile-choice-title"
-          className="wood-panel w-full max-w-lg rounded-3xl border-2 border-amber-400/70 p-6 shadow-2xl"
+          className="wood-panel max-h-[90dvh] w-full max-w-[calc(100vw-16px)] overflow-y-auto overflow-x-hidden break-words rounded-2xl border-2 border-amber-400/70 p-4 shadow-2xl sm:max-w-lg sm:rounded-3xl sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-200">
@@ -477,12 +680,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
       : targetList[0]?.id || '';
 
     return (
-      <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-40 flex items-center justify-center overflow-x-hidden bg-slate-950/80 p-2 backdrop-blur-sm sm:p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="night-action-title"
-          className="w-full max-w-lg rounded-3xl border border-indigo-400/50 bg-slate-950/95 p-6 shadow-[0_0_60px_rgba(79,70,229,0.35)]"
+          className="max-h-[90dvh] w-full max-w-[calc(100vw-16px)] overflow-y-auto overflow-x-hidden break-words rounded-2xl border border-indigo-400/50 bg-slate-950/95 p-4 shadow-[0_0_60px_rgba(79,70,229,0.35)] sm:max-w-lg sm:rounded-3xl sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/25 px-3 py-1 text-xs font-bold text-indigo-200">
@@ -571,7 +774,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           {needsTarget && targetList.length > 0 && (
             <div className="mt-4">
               <div className="mb-2 text-xs font-semibold text-indigo-200">选择技能目标：</div>
-              <div className="grid grid-cols-2 gap-2" role="group" aria-label="选择夜间技能目标">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="选择夜间技能目标">
                 {targetList.map((p) => {
                   const entry = rankedNight.byId.get(p.id);
                   return (
@@ -580,7 +783,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                       type="button"
                       aria-pressed={selected === p.id}
                       onClick={() => setNightTargetId(p.id)}
-                      className={`flex flex-col gap-1.5 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                      className={`flex min-h-[44px] min-w-0 flex-col gap-1.5 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
                         selected === p.id
                           ? 'border-indigo-400 bg-indigo-500/30 text-white'
                           : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
@@ -625,7 +828,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                   targetPlayerId: needsTarget ? selected : undefined,
                 })
               }
-              className="flex-1 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 px-3 py-3 text-xs font-black text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+              className="min-h-[44px] flex-1 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 px-3 py-3 text-xs font-black text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {rangerSkillOnCooldown
                 ? `【${role.nightSkillName}】(冷却 ${me.rangerNightSkillCooldown} 夜)`
@@ -650,9 +853,9 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                   })
                 }
                 title="高风险剧版铁律（1 个黑夜冷却）：劈中杀手/魔王造成 3 点破盾重创并公开曝光其真身；劈中中立灰道盗贼仅查验不触发误劈惩罚；误劈正道好人将失去全部手牌且微醺！"
-                className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 px-3 py-3 text-xs font-black text-stone-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 px-3 py-3 text-xs font-black text-stone-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 {elderThunderOnCooldown
                   ? `天雷诛杀(冷却 ${me.elderThunderCooldown} 夜)`
                   : '天雷诛杀(3伤破盾)'}
@@ -664,7 +867,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 type="button"
                 aria-label="发动奥术洞察（摸 2 张精选锦囊并获 1 元宝）"
                 onClick={() => sendAction({ type: 'NIGHT_SKILL', skillAction: 'SECONDARY' })}
-                className="flex-1 rounded-xl border border-sky-400/60 bg-sky-500/20 px-3 py-3 text-xs font-black text-sky-200 hover:bg-sky-500/30"
+                className="min-h-[44px] flex-1 rounded-xl border border-sky-400/60 bg-sky-500/20 px-3 py-3 text-xs font-black text-sky-200 hover:bg-sky-500/30"
               >
                 奥术洞察(+2锦囊+1元宝)
               </button>
@@ -686,7 +889,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                     targetPlayerId: selected,
                   })
                 }
-                className="flex-1 rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-3 py-3 text-xs font-black text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                className="min-h-[44px] flex-1 rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-3 py-3 text-xs font-black text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {rangerSkillOnCooldown
                   ? `疾风换位(冷却 ${me.rangerNightSkillCooldown} 夜)`
@@ -698,7 +901,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               type="button"
               aria-label="跳过本轮夜间行动选择蛰伏"
               onClick={() => sendAction({ type: 'NIGHT_SKILL', skillAction: 'SKIP' })}
-              className={`rounded-xl px-4 py-3 text-xs font-semibold transition ${
+              className={`min-h-[44px] rounded-xl px-4 py-3 text-xs font-semibold transition ${
                 rangerSkillOnCooldown
                   ? 'border-2 border-emerald-300 bg-emerald-600/35 font-black text-emerald-100 hover:bg-emerald-600/50'
                   : 'border border-slate-600 text-slate-300 hover:bg-slate-800'
@@ -712,105 +915,338 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
     );
   }
 
-  // 4. Game Over Full Role Reveal Modal + Post-Game Black-Box Debrief + Solo Lesson Progression
+  // 4. Game Over Full Role Reveal Modal + Ranked Standings + Funny Awards + Black-Box Debrief
   if (view.phase === 'GAME_OVER') {
     const isHost = Boolean(myPublic?.isHost);
     const lesson = view.config.tutorialLesson;
     const nextLesson: SoloLessonId | null = lesson === 1 ? 2 : lesson === 2 ? 3 : null;
+    const goalSteps = Math.max(1, (view.config.goalTileIndex ?? SUMMIT_TILE_INDEX) + 1);
+    const standings = buildGameOverStandings(view);
+    const awards = buildFallbackMatchAwards(view, standings, goalSteps);
+
+    const didMeWin = Boolean(me && view.winnerIds.includes(me.playerId));
+    const isTutorialDefeat = Boolean(lesson && me && !didMeWin);
+    const isRegularDefeat = Boolean(!lesson && me && !didMeWin);
+    const myStanding = me ? standings.find((s) => s.player.id === me.playerId) ?? null : null;
+
+    const borderStyle = didMeWin || !me
+      ? 'border-amber-400 shadow-[0_0_70px_rgba(251,191,36,0.3)]'
+      : isTutorialDefeat
+        ? 'border-cyan-400/75 shadow-[0_0_60px_rgba(34,211,238,0.22)]'
+        : 'border-slate-400/65 shadow-[0_0_55px_rgba(148,163,184,0.22)]';
+
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden bg-black/80 p-2 backdrop-blur-sm sm:p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="game-over-title"
-          className="wood-panel max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border-2 border-amber-400 p-6 shadow-[0_0_70px_rgba(251,191,36,0.3)]"
+          className={`wood-panel flex max-h-[90dvh] w-full max-w-[calc(100vw-16px)] flex-col overflow-hidden overflow-x-hidden rounded-2xl border-2 sm:max-w-3xl sm:rounded-3xl ${borderStyle}`}
         >
-          <div className="text-center">
-            <Trophy className="mx-auto h-12 w-12 text-amber-400" aria-hidden="true" />
-            <h2 id="game-over-title" className="mt-2 text-2xl font-black text-amber-200">
-              飞跃创界山 · 终局大揭秘！
-            </h2>
-            <p className="mt-2 text-sm font-semibold text-amber-100">{view.winReason}</p>
-            {lesson && (
-              <div className="mt-2.5 inline-flex items-center gap-2 rounded-full border border-emerald-400/50 bg-emerald-950/60 px-4 py-1 text-xs font-black text-emerald-200">
-                🎓 恭喜通关《展博速成第 {lesson} 课》！{lesson === 3 ? '🏆 你已毕业，随时拉 8 位好友开黑！' : ''}
-              </div>
-            )}
-          </div>
+          {/* Scrollable Main Content */}
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden break-words p-4 sm:p-6">
+            {/* Victory Celebration vs Tutorial Defeat Completion vs Regular Defeat Header */}
+            <div
+              className={`rounded-2xl border p-4 text-center ${
+                didMeWin || !me
+                  ? 'border-amber-400/45 bg-gradient-to-b from-amber-500/20 via-yellow-500/10 to-black/30'
+                  : isTutorialDefeat
+                    ? 'border-cyan-400/40 bg-gradient-to-b from-cyan-500/15 via-indigo-500/10 to-black/30'
+                    : 'border-slate-500/40 bg-gradient-to-b from-slate-600/20 via-slate-800/15 to-black/30'
+              }`}
+            >
+              {didMeWin || !me ? (
+                <Trophy className="mx-auto h-11 w-11 text-amber-400 sm:h-12 sm:w-12" aria-hidden="true" />
+              ) : isTutorialDefeat ? (
+                <GraduationCap className="mx-auto h-11 w-11 text-cyan-300 sm:h-12 sm:w-12" aria-hidden="true" />
+              ) : (
+                <Flag className="mx-auto h-11 w-11 text-slate-300 sm:h-12 sm:w-12" aria-hidden="true" />
+              )}
 
-          <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
-            {view.players.map((p) => {
-              const role = p.revealedRoleId ? ROLE_DEFINITIONS[p.revealedRoleId] : null;
-              const isWinner = view.winnerIds.includes(p.id);
-              const pStyle = styleMap.get(p.id);
-              return (
-                <div
-                  key={p.id}
-                  className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
-                    isWinner
-                      ? 'border-amber-400 bg-amber-500/20'
-                      : 'border-amber-500/20 bg-black/35'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    {pStyle && (
-                      <span
-                        className="avatar relative h-9 w-9 shrink-0"
-                        style={{ backgroundColor: p.colorHex }}
-                        aria-hidden="true"
-                      >
-                        <PawnPortraitSvg
-                          styleId={pStyle.id}
-                          colorHex={p.colorHex}
-                          avatarUrl={p.avatarUrl}
-                          className="h-[88%] w-[88%]"
-                        />
-                      </span>
-                    )}
-                    <div>
-                      <div className="flex items-center gap-1.5 text-sm font-bold text-amber-50">
-                        {isWinner && <span>👑</span>}
-                        <span>{p.name}</span>
-                        {p.hasPact && <span className="text-[10px] text-purple-300">⛩️契约者</span>}
-                      </div>
-                      <div className="text-xs text-stone-300">
-                        真实身份：
-                        <span className="font-bold" style={{ color: role?.badgeColor ?? '#fcd34d' }}>
-                          {role?.name ?? '未知'}
+              <h2
+                id="game-over-title"
+                className={`mt-2 text-xl font-black sm:text-2xl ${
+                  didMeWin || !me
+                    ? 'text-amber-200'
+                    : isTutorialDefeat
+                      ? 'text-cyan-100'
+                      : 'text-slate-100'
+                }`}
+              >
+                {didMeWin
+                  ? '🏆 荣耀登顶 · 飞跃创界山冠军！'
+                  : isTutorialDefeat
+                    ? `📘 《展博速成第 ${lesson} 课》实战打卡完成`
+                    : isRegularDefeat
+                      ? `⛰️ 终局揭秘 · 本局获得第 ${myStanding?.rank ?? '-'} 名`
+                      : '🏆 飞跃创界山 · 终局大揭秘！'}
+              </h2>
+
+              <p className="mt-1.5 text-xs font-semibold text-amber-100/95 sm:text-sm">
+                {view.winReason}
+              </p>
+
+              {lesson && didMeWin && (
+                <div className="mt-2.5 inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-emerald-400/50 bg-emerald-950/60 px-3.5 py-1 text-xs font-black text-emerald-200">
+                  🎓 恭喜通关《展博速成第 {lesson} 课》！
+                  {lesson === 3 ? '🏆 你已毕业，随时拉 8 位好友开黑！' : ''}
+                </div>
+              )}
+
+              {isTutorialDefeat && (
+                <div className="mt-2.5 inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-cyan-400/45 bg-cyan-950/55 px-3.5 py-1.5 text-xs font-bold text-cyan-100">
+                  💡 虽遗憾落败，但已掌握本课机制！
+                  {nextLesson
+                    ? `可直接挑战第 ${nextLesson} 课，或重开本课一雪前耻。`
+                    : '你已完整体验全部核心玩法，随时拉好友开黑或再来一局！'}
+                </div>
+              )}
+            </div>
+
+            {/* Ranked Match Standings (Champion -> Finalists -> Alive -> Eliminated) */}
+            <div className="mt-4">
+              <div className="mb-2 flex items-center justify-between text-xs font-black text-amber-200">
+                <span>🏅 本局最终排名（按实绩名次排序）</span>
+                <span className="text-[11px] font-semibold text-stone-400">
+                  共 {standings.length} 人 · 目标第 {goalSteps} 格
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {standings.map((entry) => {
+                  const p = entry.player;
+                  const role = entry.roleId ? ROLE_DEFINITIONS[entry.roleId] : null;
+                  const isChampion = entry.statusTag === 'champion';
+                  const isFinalist = entry.statusTag === 'finalist';
+                  const isDead = !p.isAlive;
+                  const pStyle = styleMap.get(p.id);
+                  const isSelf = p.id === me?.playerId;
+
+                  const rankBadgeClass =
+                    entry.rank === 1
+                      ? 'bg-gradient-to-b from-yellow-300 to-amber-500 text-stone-950'
+                      : entry.rank === 2
+                        ? 'bg-slate-300 text-stone-950'
+                        : entry.rank === 3
+                          ? 'bg-amber-700 text-amber-100'
+                          : 'bg-stone-800 text-stone-300';
+
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition ${
+                        isChampion
+                          ? 'border-amber-400 bg-amber-500/20 shadow-[0_0_20px_rgba(251,191,36,0.2)]'
+                          : isDead
+                            ? 'border-rose-500/25 bg-black/45 opacity-85'
+                            : isSelf
+                              ? 'border-cyan-400/45 bg-cyan-950/25'
+                              : 'border-amber-500/20 bg-black/35'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-black shadow ${rankBadgeClass}`}
+                        >
+                          #{entry.rank}
                         </span>
+                        {pStyle && (
+                          <span
+                            className={`avatar relative h-9 w-9 shrink-0 ${isDead ? 'grayscale' : ''}`}
+                            style={{ backgroundColor: p.colorHex }}
+                            aria-hidden="true"
+                          >
+                            <PawnPortraitSvg
+                              styleId={pStyle.id}
+                              colorHex={p.colorHex}
+                              avatarUrl={p.avatarUrl}
+                              className="h-[88%] w-[88%]"
+                            />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1 text-xs font-bold text-amber-50 sm:text-sm">
+                            <span className="truncate">{p.name}</span>
+                            {isSelf && (
+                              <span className="rounded bg-cyan-500/25 px-1 py-0.5 text-[9px] font-black text-cyan-200">
+                                你
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-black">
+                            {isChampion && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400/25 px-1.5 py-0.5 text-amber-200 ring-1 ring-amber-300/60">
+                                <Trophy className="h-2.5 w-2.5" aria-hidden="true" /> 冠军
+                              </span>
+                            )}
+                            {isFinalist && !isChampion && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-cyan-200 ring-1 ring-cyan-400/50">
+                                <Swords className="h-2.5 w-2.5" aria-hidden="true" /> 决赛圈
+                              </span>
+                            )}
+                            {isDead && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-600/30 px-1.5 py-0.5 text-rose-200 ring-1 ring-rose-400/50">
+                                <Skull className="h-2.5 w-2.5" aria-hidden="true" /> 阵亡
+                              </span>
+                            )}
+                            {entry.isGhostInMatch && (
+                              <span className="inline-flex items-center gap-0.5 rounded-full bg-purple-500/25 px-1.5 py-0.5 text-purple-200 ring-1 ring-purple-400/50">
+                                <Ghost className="h-2.5 w-2.5" aria-hidden="true" /> 幽灵
+                              </span>
+                            )}
+                            {p.hasPact && (
+                              <span className="text-[10px] font-bold text-purple-300">⛩️契约</span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-stone-300">
+                            身份：
+                            <span className="font-bold" style={{ color: role?.badgeColor ?? '#fcd34d' }}>
+                              {role?.name ?? '未知'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right text-[11px] text-stone-300">
+                        <div className="font-mono font-bold text-amber-200">
+                          第 {p.position + 1}/{goalSteps} 格
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-end gap-1.5">
+                          {isDead || (p.hp ?? 0) <= 0 ? (
+                            <span className="font-bold text-rose-300">💀 阵亡</span>
+                          ) : (
+                            <span>❤️ {p.hp ?? 0}</span>
+                          )}
+                          <span>· 💰 {p.gold}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="text-right text-xs text-stone-300">
-                    <div>第 {p.position + 1} 格</div>
-                    <div>❤️ {p.hp} · 💰 {p.gold}</div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Post-Game Black-Box Debrief (Bluffs, Secret Bribes, Completed Quests) */}
-          {view.debrief.length > 0 && (
-            <div className="mt-4 rounded-2xl border border-purple-400/35 bg-purple-950/35 p-3.5 text-left">
-              <h3 className="text-xs font-black text-purple-200">🕵️ 本局黑幕大揭秘（撒谎 / 暗拍 / 秘密任务）</h3>
-              <div className="mt-2 max-h-36 space-y-1.5 overflow-y-auto text-[11px] leading-relaxed text-stone-200">
-                {view.debrief.map((item) => (
-                  <p key={item.id} className="rounded-lg bg-black/30 px-2.5 py-1.5">
-                    {item.text}
-                  </p>
-                ))}
+                  );
+                })}
               </div>
             </div>
-          )}
 
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {/* Funny Party Awards Podium */}
+            {awards.length > 0 && (
+              <div className="mt-4 rounded-2xl border border-amber-400/35 bg-gradient-to-br from-amber-950/35 via-black/35 to-purple-950/30 p-3.5 text-left">
+                <h3 className="flex items-center gap-1.5 text-xs font-black text-amber-200">
+                  <Award className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                  🏅 本局趣味颁奖台
+                </h3>
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {awards.map((award) => (
+                    <div
+                      key={award.id}
+                      className="min-w-0 rounded-xl border border-amber-400/25 bg-black/40 p-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-xs font-black text-amber-100">
+                          {award.icon} {award.title}
+                        </span>
+                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                          {award.statLabel}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] font-bold text-cyan-200">
+                        得主：{award.playerName}
+                      </div>
+                      <p className="mt-0.5 text-[10px] leading-relaxed text-stone-300">
+                        {award.roast}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Post-Game Black-Box Debrief: Full Role + Secret Quest Reveal & Bluffs/Bribes */}
+            <div className="mt-4 rounded-2xl border border-purple-400/35 bg-purple-950/35 p-3.5 text-left">
+              <h3 className="text-xs font-black text-purple-200">
+                🕵️ 本局黑幕大揭秘（全员职业任务 / 撒谎 / 暗拍）
+              </h3>
+
+              {/* Every player's exact role + secret quest text & status */}
+              <div className="mt-2 space-y-1.5">
+                {standings.map((entry) => {
+                  const p = entry.player;
+                  const role = entry.roleId ? ROLE_DEFINITIONS[entry.roleId] : null;
+                  const questText = entry.roleId
+                    ? formatRoleQuestDesc(entry.roleId, view.config.goalTileIndex)
+                    : '未知任务';
+                  return (
+                    <div
+                      key={`quest_${p.id}`}
+                      className="flex flex-wrap items-start justify-between gap-1.5 rounded-lg bg-black/35 px-2.5 py-2 text-[11px]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-amber-100">{p.name}</strong>
+                          <span
+                            className="rounded px-1.5 py-0.5 text-[10px] font-black text-white"
+                            style={{ backgroundColor: role?.badgeColor ?? '#78716c' }}
+                          >
+                            {role?.name ?? '未知'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-stone-300">
+                          🎯 秘密任务：{questText}
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${
+                          entry.questCompleted
+                            ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50'
+                            : 'bg-stone-800 text-stone-400'
+                        }`}
+                      >
+                        {entry.questCompleted ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> 已达成
+                          </>
+                        ) : (
+                          '未完成'
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {view.debrief.length > 0 && (
+                <div className="mt-2.5 border-t border-purple-400/20 pt-2.5">
+                  <div className="mb-1.5 text-[10px] font-bold text-purple-300">
+                    📜 暗线大事件回放（撒谎 / 暗拍 / 秘密达成）
+                  </div>
+                  <div className="max-h-36 space-y-1.5 overflow-y-auto text-[11px] leading-relaxed text-stone-200">
+                    {view.debrief.map((item) => (
+                      <p key={item.id} className="rounded-lg bg-black/30 px-2.5 py-1.5">
+                        {item.text}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Sticky Bottom Action Footer */}
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2.5 border-t border-amber-500/20 bg-black/35 px-4 py-3 sm:px-6">
+            {isTutorialDefeat && lesson && myPublic && (
+              <button
+                type="button"
+                aria-label={`重新挑战展博速成第 ${lesson} 课`}
+                onClick={() => void startSoloPractice(myPublic.name, lesson)}
+                className="btn-tactile btn-tactile-cyan min-h-[44px] flex-1 rounded-xl px-4 py-2.5 text-xs font-black sm:flex-none sm:px-5 sm:text-sm"
+              >
+                🔄 重开第 {lesson} 课复仇
+              </button>
+            )}
             {nextLesson && myPublic && (
               <button
                 type="button"
                 aria-label={`直接进入展博速成第 ${nextLesson} 课`}
                 onClick={() => void startSoloPractice(myPublic.name, nextLesson)}
-                className="btn-tactile btn-tactile-emerald rounded-xl px-6 py-3 text-sm font-black"
+                className="btn-tactile btn-tactile-emerald min-h-[44px] flex-1 rounded-xl px-4 py-2.5 text-xs font-black sm:flex-none sm:px-6 sm:text-sm"
               >
                 ▶ 直接进入第 {nextLesson} 课！
               </button>
@@ -820,13 +1256,13 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 type="button"
                 aria-label="返回房间大厅并准备下一局"
                 onClick={restartToLobby}
-                className="btn-tactile btn-tactile-amber rounded-xl px-6 py-3 text-sm font-black"
+                className="btn-tactile btn-tactile-amber min-h-[44px] flex-1 rounded-xl px-4 py-2.5 text-xs font-black sm:flex-none sm:px-6 sm:text-sm"
               >
                 返回大厅，再来一局！
               </button>
             ) : (
-              <div className="flex items-center gap-2 text-xs text-amber-200/80">
-                <Eye className="h-4 w-4" aria-hidden="true" /> 等待房主开启下一局……
+              <div className="flex min-h-[44px] items-center gap-2 text-xs text-amber-200/80">
+                <Eye className="h-4 w-4 shrink-0" aria-hidden="true" /> 等待房主开启下一局……
               </div>
             )}
           </div>

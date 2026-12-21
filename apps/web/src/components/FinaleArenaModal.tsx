@@ -351,23 +351,24 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/85 p-3 backdrop-blur-md sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden bg-black/85 p-2 backdrop-blur-md sm:p-6">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="finale-arena-title"
-        className="wood-panel my-auto w-full max-w-4xl rounded-3xl border-2 border-amber-400 p-5 shadow-[0_0_80px_rgba(251,191,36,0.35)] sm:p-6"
+        className="wood-panel flex max-h-[90dvh] w-full max-w-[calc(100vw-16px)] flex-col overflow-hidden overflow-x-hidden rounded-2xl border-2 border-amber-400 shadow-[0_0_80px_rgba(251,191,36,0.35)] sm:max-w-4xl sm:rounded-3xl"
       >
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 pb-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-0.5 text-xs font-black text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> 🏔️ 飞跃创界山 · 终局跨界大乱斗
+        {/* Sticky Header */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 px-3.5 py-3 sm:px-6 sm:pb-3 sm:pt-5">
+          <div className="min-w-0">
+            <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-black text-amber-300 sm:px-3 sm:text-xs">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">🏔️ 飞跃创界山 · 终局跨界大乱斗</span>
             </div>
-            <h2 id="finale-arena-title" className="mt-1 text-2xl font-black text-amber-100">
+            <h2 id="finale-arena-title" className="mt-1 text-lg font-black text-amber-100 sm:text-2xl">
               {finale.title}
             </h2>
-            <p className="text-xs text-stone-300">{finale.subtitle}</p>
+            <p className="text-[11px] text-stone-300 sm:text-xs">{finale.subtitle}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -376,23 +377,26 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                 type="button"
                 aria-label="恢复 AI 自动行动"
                 onClick={() => sendAction({ type: 'SET_BOT_SPEED', speed: 'normal' })}
-                className="inline-flex items-center gap-1 rounded-xl bg-amber-300 px-3 py-1.5 text-xs font-black text-stone-950 shadow hover:bg-amber-200"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-amber-300 px-3 py-1.5 text-xs font-black text-stone-950 shadow hover:bg-amber-200 sm:min-h-0"
               >
                 <Play className="h-3 w-3 fill-current" aria-hidden="true" /> 恢复 AI 行动
               </button>
             )}
             {finale.isFinalist && (
-              <span className="rounded-xl bg-emerald-500/25 px-3 py-1.5 text-xs font-black text-emerald-300 ring-1 ring-emerald-400/50">
+              <span className="rounded-xl bg-emerald-500/25 px-2.5 py-1 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-400/50 sm:px-3 sm:py-1.5 sm:text-xs">
                 ⚔️ 你是决赛圈选手
               </span>
             )}
             {finale.isGhost && (
-              <span className="rounded-xl bg-purple-500/30 px-3 py-1.5 text-xs font-black text-purple-200 ring-1 ring-purple-400/50">
+              <span className="rounded-xl bg-purple-500/30 px-2.5 py-1 text-[11px] font-black text-purple-200 ring-1 ring-purple-400/50 sm:px-3 sm:py-1.5 sm:text-xs">
                 👻 你是场外捣乱幽灵
               </span>
             )}
           </div>
         </div>
+
+        {/* Scrollable Body */}
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden break-words px-3.5 pb-4 pt-2 sm:px-6 sm:pb-6 sm:pt-2">
 
         {/* Subtle Human-Ghost Reaction Grace Window Banner */}
         {showGhostGraceBanner && (
@@ -582,8 +586,8 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                 return (
                   <div
                     key={f.playerId}
-                    className={`relative rounded-2xl border-2 transition ${
-                      isThreeFinalists ? 'p-3.5' : 'p-4'
+                    className={`relative min-w-0 rounded-2xl border-2 transition ${
+                      isThreeFinalists ? 'p-3.5' : 'p-3.5 sm:p-4'
                     } ${
                       isRevealWinner
                         ? 'scale-[1.01] border-yellow-300 bg-gradient-to-b from-amber-500/30 via-yellow-500/15 to-amber-950/50 shadow-[0_0_32px_rgba(250,204,21,0.45)] ring-2 ring-yellow-300/80'
@@ -767,7 +771,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                           <span className="text-[11px] text-stone-300">
                             点扑克暗换（剩 {f.swapsLeft} 次）
                           </span>
-                          <div className="ml-auto flex flex-wrap gap-1.5">
+                          <div className="flex w-full flex-wrap gap-1.5 sm:ml-auto sm:w-auto">
                             <button
                               type="button"
                               disabled={!canRaise}
@@ -776,9 +780,9 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                                 sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_RAISE' })
                               }
                               title={`投入 ${f.raiseCost} 筹码进入底池，立刻额外获得 +1 次暗换底牌机会，且同牌型平手时下注更高者胜（已用 ${f.raisesUsed}/${f.maxRaises} 次）`}
-                              className="btn-tactile btn-tactile-amber flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
+                              className="btn-tactile btn-tactile-amber flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:flex-none"
                             >
-                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               {f.raisesUsed >= f.maxRaises
                                 ? '加注已满'
                                 : f.chips < f.raiseCost
@@ -803,9 +807,9 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                                 }
                               }}
                               title={`花费 ${f.peekCost} 筹码暗中偷看任意对手 1 张暗牌（仅你可见，已用 ${f.peeksUsed}/${f.maxPeeks} 次）`}
-                              className="btn-tactile btn-tactile-cyan flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
+                              className="btn-tactile btn-tactile-cyan flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:flex-none"
                             >
-                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               {f.peeksUsed >= f.maxPeeks
                                 ? `窥牌已满(${f.peeksUsed}/${f.maxPeeks})`
                                 : peekableOpponents.length === 0
@@ -822,9 +826,9 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                                 setShowShowdownPeekPicker(false);
                                 sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_LOCK' });
                               }}
-                              className="btn-tactile btn-tactile-emerald flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black"
+                              className="btn-tactile btn-tactile-emerald flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black sm:min-h-0 sm:flex-none"
                             >
-                              <Lock className="h-3.5 w-3.5" aria-hidden="true" /> 锁定摊牌
+                              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> 锁定摊牌
                             </button>
                           </div>
                         </div>
@@ -1056,7 +1060,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                     {unoMySlot && unoMySlot.defuseCharges > 0 && (
                       <button
                         type="button"
@@ -1075,13 +1079,13 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                             setPendingDefuseColorPicker((v) => !v);
                           }
                         }}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                        className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:flex-none ${
                           canGoldDefuse && mustDraw
                             ? 'border-cyan-200 bg-cyan-500 text-stone-950 shadow-[0_0_20px_rgba(34,211,238,0.65)] hover:bg-cyan-400'
                             : 'border-cyan-400/70 bg-cyan-600/30 text-cyan-100 hover:bg-cyan-500/45'
                         }`}
                       >
-                        <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                        <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         {finale.bombStack > 0
                           ? `元宝拆弹(+${finale.bombStack}→+${Math.floor(finale.bombStack / 2)} · 剩${unoMySlot.defuseCharges})`
                           : `元宝改色(剩${unoMySlot.defuseCharges}次)`}
@@ -1101,7 +1105,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                         setPendingDefuseColorPicker(false);
                         sendAction({ type: 'FINALE_ACTION', action: 'UNO_DRAW' });
                       }}
-                      className={`rounded-xl px-3.5 py-1.5 text-xs font-black text-white transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      className={`min-h-[44px] flex-1 rounded-xl px-3.5 py-1.5 text-xs font-black text-white transition disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0 sm:flex-none ${
                         mustDraw
                           ? 'animate-pulse bg-rose-500 ring-2 ring-yellow-200 shadow-[0_0_24px_rgba(244,63,94,0.85)] hover:bg-rose-400'
                           : 'bg-rose-600 hover:bg-rose-500'
@@ -1562,13 +1566,13 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
 
             {/* Bluff controls + Finalist notes */}
             {finale.isFinalist && finale.stage !== 'REVEAL' && (
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <input
                   aria-label="输入吹牛放话内容"
                   value={bluffInput}
                   onChange={(e) => setBluffInput(e.target.value)}
                   maxLength={40}
-                  className="flex-1 rounded-xl border border-amber-500/30 bg-black/45 px-3 py-2 text-xs text-amber-50"
+                  className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-amber-500/30 bg-black/45 px-3 py-2 text-xs text-amber-50 sm:min-h-0"
                 />
                 <button
                   type="button"
@@ -1580,7 +1584,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       bluffText: bluffInput,
                     })
                   }
-                  className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-stone-950 hover:bg-amber-400"
+                  className="min-h-[44px] shrink-0 rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-stone-950 hover:bg-amber-400 sm:min-h-0"
                 >
                   放话忽悠全场
                 </button>
@@ -1637,7 +1641,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       value={effectiveShowdownGhostTarget?.playerId ?? ''}
                       disabled={showdownUnlocked.length === 0}
                       onChange={(e) => setGhostTargetId(e.target.value)}
-                      className="rounded-lg border border-purple-400/40 bg-black/50 px-2.5 py-1 text-xs disabled:opacity-50"
+                      className="min-h-[44px] max-w-full min-w-0 rounded-lg border border-purple-400/40 bg-black/50 px-2.5 py-1 text-xs disabled:opacity-50 sm:min-h-0"
                     >
                       {finale.finalists.map((f) => (
                         <option key={f.playerId} value={f.playerId} disabled={f.locked}>
@@ -1687,7 +1691,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       id="ghost-bottle-a"
                       value={ghostBottleA}
                       onChange={(e) => setGhostBottleA(Number(e.target.value))}
-                      className="rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs"
+                      className="min-h-[44px] max-w-full min-w-0 rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs sm:min-h-0"
                     >
                       {finale.bottles.map((b) => {
                         const blocked = Boolean(b.claimedByPlayerId || b.isSealed);
@@ -1705,7 +1709,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       id="ghost-bottle-b"
                       value={ghostBottleB}
                       onChange={(e) => setGhostBottleB(Number(e.target.value))}
-                      className="rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs"
+                      className="min-h-[44px] max-w-full min-w-0 rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs sm:min-h-0"
                     >
                       {finale.bottles.map((b) => {
                         const blocked = Boolean(b.claimedByPlayerId || b.isSealed);
@@ -1784,10 +1788,10 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                             secondBottleIndex: ghostBottleB,
                           })
                         }
-                        className="flex flex-col items-start rounded-xl border border-fuchsia-400/60 bg-fuchsia-900/40 p-3 text-left transition hover:bg-fuchsia-800/55 disabled:cursor-not-allowed disabled:border-stone-700 disabled:bg-stone-900/50 disabled:opacity-50"
+                        className="flex min-h-[44px] flex-col items-start rounded-xl border border-fuchsia-400/60 bg-fuchsia-900/40 p-3 text-left transition hover:bg-fuchsia-800/55 disabled:cursor-not-allowed disabled:border-stone-700 disabled:bg-stone-900/50 disabled:opacity-50"
                       >
                         <span className="flex items-center gap-1 text-xs font-black text-fuchsia-100">
-                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> {gc.name}
+                          <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> {gc.name}
                         </span>
                         <span className="mt-1 text-[11px] text-purple-200/85">{gc.description}</span>
                         {disabledReason && (
@@ -1804,6 +1808,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
           </div>
           );
         })()}
+        </div>
       </div>
     </div>
   );

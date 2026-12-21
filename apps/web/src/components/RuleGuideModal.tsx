@@ -81,7 +81,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-[70] flex items-center justify-center overflow-x-hidden bg-black/80 p-2 backdrop-blur-sm sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -90,24 +90,24 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
         role="dialog"
         aria-modal="true"
         aria-labelledby="rule-guide-title"
-        className="wood-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border-2 border-amber-400/60 shadow-2xl"
+        className="wood-panel flex max-h-[90dvh] w-full max-w-[calc(100vw-16px)] flex-col overflow-hidden overflow-x-hidden rounded-2xl border-2 border-amber-400/60 shadow-2xl sm:max-w-3xl sm:rounded-3xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-amber-500/20 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <BookOpen className="h-5 w-5 text-amber-400" aria-hidden="true" />
-            <div>
-              <h2 id="rule-guide-title" className="text-lg font-black text-amber-100">
-                📖 陆展博玩法图鉴 · 新手速查手册
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/20 px-3.5 py-3 sm:px-5 sm:py-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+            <BookOpen className="h-5 w-5 shrink-0 text-amber-400" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 id="rule-guide-title" className="truncate text-base font-black text-amber-100 sm:text-lg">
+                📖 陆展博玩法图鉴 · 速查手册
               </h2>
-              <p className="text-[11px] text-stone-400">随时打开查看，不会中断当前对局（按 Esc 键可关闭）</p>
+              <p className="text-[11px] text-stone-400">随时打开查看，不会中断当前对局</p>
             </div>
           </div>
           <button
             type="button"
             aria-label="关闭玩法图鉴"
             onClick={onClose}
-            className="rounded-xl border border-stone-600 p-1.5 text-stone-300 hover:bg-stone-800 hover:text-white"
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-stone-600 text-stone-300 hover:bg-stone-800 hover:text-white sm:min-h-0 sm:min-w-0 sm:p-1.5"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -117,7 +117,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
         <div
           role="tablist"
           aria-label="玩法图鉴分类"
-          className="flex flex-wrap border-b border-amber-500/20 bg-black/30 px-3 pt-2"
+          className="grid shrink-0 grid-cols-2 gap-1 border-b border-amber-500/20 bg-black/30 p-2 sm:flex sm:flex-wrap sm:gap-0 sm:px-3 sm:pb-0 sm:pt-2"
         >
           {(
             [
@@ -133,10 +133,10 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
               role="tab"
               aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`rounded-t-xl px-4 py-2 text-xs font-black transition ${
+              className={`min-h-[44px] min-w-0 rounded-xl px-2.5 py-2 text-xs font-black transition sm:min-h-0 sm:rounded-b-none sm:rounded-t-xl sm:px-4 ${
                 tab === id
-                  ? 'border-b-2 border-amber-400 bg-amber-500/15 text-amber-200'
-                  : 'text-stone-400 hover:text-stone-200'
+                  ? 'border border-amber-400/70 bg-amber-500/20 text-amber-200 sm:border-x-0 sm:border-b-2 sm:border-t-0 sm:border-amber-400 sm:bg-amber-500/15'
+                  : 'border border-transparent text-stone-400 hover:text-stone-200'
               }`}
             >
               {label}
@@ -147,7 +147,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
         {/* Content */}
         <div
           role="tabpanel"
-          className="flex-1 space-y-4 overflow-y-auto p-5 text-xs leading-relaxed text-stone-200"
+          className="min-h-0 min-w-0 flex-1 space-y-3.5 overflow-y-auto overflow-x-hidden break-words p-3.5 text-xs leading-relaxed text-stone-200 sm:space-y-4 sm:p-5"
         >
           {tab === 'quick' && (
             <>
@@ -197,7 +197,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
 
               <div className="rounded-2xl border border-stone-700 bg-black/30 p-3.5">
                 <div className="font-black text-amber-200">🧩 棋盘常见图标与状态速查</div>
-                <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
+                <div className="mt-2 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-3 sm:gap-2">
                   <span>❤️ 血量（归0变场外幽灵）</span>
                   <span>💰 金元宝（5个大冒险/终局兑现）</span>
                   <span>🛡️ 护盾（抵消1次伤害/大冒险减半）</span>
@@ -366,12 +366,12 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end border-t border-amber-500/20 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end border-t border-amber-500/20 px-3.5 py-2.5 sm:px-5 sm:py-3">
           <button
             type="button"
             aria-label="关闭玩法图鉴并返回牌桌"
             onClick={onClose}
-            className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2 text-xs font-black text-stone-950 hover:brightness-110"
+            className="min-h-[44px] w-full rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2 text-xs font-black text-stone-950 hover:brightness-110 sm:min-h-0 sm:w-auto"
           >
             懂了，回到牌桌！
           </button>

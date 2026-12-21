@@ -117,14 +117,14 @@ export function BribePactModal({ view }: BribePactModalProps) {
 
   if (!me || !myPublic || !myPublic.isAlive) {
     return (
-      <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div className="fixed inset-0 z-40 flex items-center justify-center overflow-x-hidden bg-black/75 p-2 backdrop-blur-sm sm:p-4">
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="bribe-pact-spectator-title"
-          className="wood-panel w-full max-w-md rounded-3xl p-6 text-center"
+          className="wood-panel max-h-[90dvh] w-full max-w-[calc(100vw-16px)] overflow-y-auto overflow-x-hidden rounded-2xl p-4 text-center sm:max-w-md sm:rounded-3xl sm:p-6"
         >
-          <h2 id="bribe-pact-spectator-title" className="text-lg font-black text-amber-200">
+          <h2 id="bribe-pact-spectator-title" className="text-base font-black text-amber-200 sm:text-lg">
             ⛩️ 暗拍贿赂 & 神鬼契约窗口 · 不限时
           </h2>
           <p className="mt-2 text-xs text-stone-300">存活玩家正在背地里贿赂 AI 展博或签订神鬼契约，全员就绪后自动进入下轮……</p>
@@ -153,23 +153,25 @@ export function BribePactModal({ view }: BribePactModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-40 flex items-center justify-center overflow-x-hidden bg-black/80 p-2 backdrop-blur-sm sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="bribe-pact-modal-title"
-        className="wood-panel my-auto w-full max-w-3xl rounded-3xl border-2 border-amber-400/50 p-5 sm:p-6"
+        className="wood-panel flex max-h-[90dvh] w-full max-w-[calc(100vw-16px)] flex-col overflow-hidden overflow-x-hidden rounded-2xl border-2 border-amber-400/50 sm:max-w-3xl sm:rounded-3xl"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 pb-3">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-0.5 text-xs font-black text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> 轮间密室 · 暗拍与契约可同时操作（点完成推进）
+        {/* Sticky Header */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 px-3.5 py-3 sm:px-6 sm:pb-3 sm:pt-5">
+          <div className="min-w-0">
+            <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-black text-amber-300 sm:px-3 sm:text-xs">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">轮间密室 · 暗拍与契约可同时操作</span>
             </span>
-            <h2 id="bribe-pact-modal-title" className="mt-1 text-xl font-black text-amber-100">
+            <h2 id="bribe-pact-modal-title" className="mt-1 text-base font-black text-amber-100 sm:text-xl">
               暗拍贿赂 AI 展博 & 神鬼契约祭坛
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
             <span className="rounded-xl bg-black/45 px-3 py-1.5 text-xs font-bold text-amber-300">
               💰 当前元宝：{myGold}
             </span>
@@ -184,13 +186,13 @@ export function BribePactModal({ view }: BribePactModalProps) {
               }
               onClick={() => sendAction({ type: 'SKIP_WINDOW' })}
               disabled={windowLocked}
-              className={`flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-black transition disabled:opacity-45 ${
+              className={`flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-3.5 py-2 text-xs font-black transition disabled:opacity-45 sm:min-h-0 sm:py-1.5 ${
                 !windowLocked && hasCompletedAnySection
                   ? 'btn-tactile btn-tactile-emerald ring-2 ring-emerald-300/70'
                   : 'border border-stone-500 bg-stone-800 text-stone-100 hover:bg-stone-700'
               }`}
             >
-              <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+              <FastForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {windowLocked
                 ? '已就绪，等待他人…'
                 : hasCompletedAnySection
@@ -200,6 +202,8 @@ export function BribePactModal({ view }: BribePactModalProps) {
           </div>
         </div>
 
+        {/* Scrollable Body */}
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden break-words px-3.5 pb-4 pt-1 sm:px-6 sm:pb-6 sm:pt-1">
         {renderStatusRow()}
 
         {/* Private Dual-Section Progress Strip */}
@@ -258,9 +262,9 @@ export function BribePactModal({ view }: BribePactModalProps) {
           </div>
         )}
 
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="mt-4 grid gap-3.5 md:grid-cols-2 md:gap-4">
           {/* LEFT: Secret Bribe Auction */}
-          <div className="rounded-2xl border border-amber-500/25 bg-black/35 p-4">
+          <div className="min-w-0 rounded-2xl border border-amber-500/25 bg-black/35 p-3.5 sm:p-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-sm font-black text-amber-200">
                 <Coins className="h-4 w-4 text-amber-400" aria-hidden="true" /> 秘密贿赂 AI 展博上帝
@@ -364,7 +368,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                   <div
                     role="group"
                     aria-label="暗拍出价档位（1 到 5 元宝）"
-                    className="mt-2 grid grid-cols-5 gap-1.5"
+                    className="mt-2 grid grid-cols-5 gap-1 sm:gap-1.5"
                   >
                     {BID_OPTIONS.map((amt) => {
                       const cost = getEffectiveBidCost(amt, isThief);
@@ -378,7 +382,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                           aria-pressed={selected}
                           aria-label={`出价 ${amt} 元宝${isThief && cost < amt ? `（盗贼实付 ${cost} 元宝）` : ''}${disabled ? '，当前不可选' : ''}`}
                           onClick={() => setBidAmount(amt)}
-                          className={`flex min-h-[54px] flex-col items-center justify-center rounded-xl border-2 px-1 py-2 text-center transition ${
+                          className={`flex min-h-[54px] min-w-0 flex-col items-center justify-center rounded-xl border-2 px-0.5 py-2 text-center transition sm:px-1 ${
                             selected
                               ? 'border-yellow-200 bg-gradient-to-b from-amber-400/40 to-amber-600/35 text-yellow-50 shadow-[0_0_16px_rgba(251,191,36,0.4)]'
                               : disabled
@@ -387,7 +391,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                           }`}
                         >
                           <span className="text-base font-black leading-none">{amt}</span>
-                          <span className="mt-1 text-[10px] font-bold leading-none opacity-85">
+                          <span className="mt-1 text-[9px] font-bold leading-none opacity-85 sm:text-[10px]">
                             {isThief && cost < amt ? `付${cost}元宝` : '元宝'}
                           </span>
                         </button>
@@ -415,7 +419,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                         demand === 'CONTROL_MAZE' ? effectiveMazeTargetId || undefined : undefined,
                     })
                   }
-                  className="btn-tactile btn-tactile-amber w-full rounded-xl py-2.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
+                  className="btn-tactile btn-tactile-amber min-h-[44px] w-full rounded-xl py-2.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {windowLocked
                     ? '已就绪，无法修改出价'
@@ -428,7 +432,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
           </div>
 
           {/* RIGHT: Demon-God Pact Altar */}
-          <div className="rounded-2xl border border-purple-500/35 bg-gradient-to-b from-purple-950/45 to-black/50 p-4">
+          <div className="min-w-0 rounded-2xl border border-purple-500/35 bg-gradient-to-b from-purple-950/45 to-black/50 p-3.5 sm:p-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-sm font-black text-purple-200">
                 <Flame className="h-4 w-4 text-purple-400" aria-hidden="true" /> 神鬼契约祭坛（12 隐藏攻击）
@@ -504,7 +508,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                   disabled={windowLocked || pickedPacts.length !== 2}
                   aria-label="确认签下神鬼契约并领取所选 2 张隐藏攻击"
                   onClick={() => sendAction({ type: 'SIGN_PACT_PICK', chosenAttacks: pickedPacts })}
-                  className="btn-tactile btn-tactile-rose mt-2 w-full rounded-xl py-2.5 text-xs font-black disabled:opacity-40"
+                  className="btn-tactile btn-tactile-rose mt-2 min-h-[44px] w-full rounded-xl py-2.5 text-xs font-black disabled:opacity-40"
                 >
                   🩸 滴血签下神鬼契约！
                 </button>
@@ -516,7 +520,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
                   disabled={windowLocked || !me.canSignPact}
                   aria-label="开启神鬼祭坛并抽取 4 选 2 隐藏攻击"
                   onClick={() => sendAction({ type: 'OPEN_PACT_ALTAR' })}
-                  className="w-full rounded-xl border border-purple-400/60 bg-purple-600/30 py-3 text-xs font-black text-purple-100 transition hover:bg-purple-600/45 disabled:opacity-40"
+                  className="min-h-[44px] w-full rounded-xl border border-purple-400/60 bg-purple-600/30 py-3 text-xs font-black text-purple-100 transition hover:bg-purple-600/45 disabled:opacity-40"
                 >
                   {windowLocked
                     ? '已就绪，无法再开启祭坛'
@@ -527,6 +531,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
               </div>
             )}
           </div>
+        </div>
         </div>
       </div>
     </div>
