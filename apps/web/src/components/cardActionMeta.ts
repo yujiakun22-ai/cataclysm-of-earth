@@ -103,6 +103,7 @@ export function getTargetPreviewHint(
     | { type: 'dare'; id: DareContractId },
   target: PlayerPublicView,
   goalSteps = 60,
+  options?: { proxyPlayerName?: string | null; isSelectedProxy?: boolean },
 ): TargetPreviewHint {
   if (source.type === 'dare') {
     if (target.hasShield) {
@@ -150,8 +151,23 @@ export function getTargetPreviewHint(
       };
     }
     if (card.kind === 'stratagem_borrow_knife') {
+      if (options?.isSelectedProxy) {
+        return {
+          text: '🗡️ 已选为借刀方（点 TA 将改为自动换刀）',
+          tone: 'warn',
+        };
+      }
+      if (options?.proxyPlayerName) {
+        return {
+          text:
+            target.handCount < 2
+              ? `借 ${options.proxyPlayerName} 之刃 · 手牌<2必真心话`
+              : `借 ${options.proxyPlayerName} 之刃 · 弃牌工具人+1币+1牌`,
+          tone: 'danger',
+        };
+      }
       return {
-        text: target.handCount < 2 ? '借刀强袭 · 必说真心话' : '借领跑者之刃逼迫防御',
+        text: target.handCount < 2 ? '借刀强袭 · 必说真心话' : '借领跑者之刃逼迫防御 · 弃牌工具人+1币+1牌',
         tone: 'danger',
       };
     }

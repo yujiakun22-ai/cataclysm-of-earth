@@ -106,6 +106,7 @@ export function GameView({ view }: GameViewProps) {
     setSelectedDareId,
     showCoach,
     toggleCoach,
+    showGuideModal,
   } = useGameStore();
 
   const [showRoleCard, setShowRoleCard] = useState(true);
@@ -141,6 +142,8 @@ export function GameView({ view }: GameViewProps) {
   const dragStateRef = useRef<ActiveCardDrag | null>(null);
   const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
   const hoveredTargetIdRef = useRef<string | null>(null);
+  const [selectedProxyPlayerId, setSelectedProxyPlayerId] = useState<string | null>(null);
+  const selectedProxyPlayerIdRef = useRef<string | null>(null);
   const suppressClickUntilRef = useRef(0);
   const holdTimerRef = useRef<number | null>(null);
   const pendingDragRef = useRef<{
@@ -337,14 +340,30 @@ export function GameView({ view }: GameViewProps) {
     }
   }, [clearHoldTimer, updateHoveredTarget]);
 
+  const updateSelectedProxyPlayerId = useCallback((nextId: string | null) => {
+    selectedProxyPlayerIdRef.current = nextId;
+    setSelectedProxyPlayerId(nextId);
+  }, []);
+
+  const resolveValidProxyId = useCallback((card: CardInstance, targetId: string): string | undefined => {
+    if (card.kind !== 'stratagem_borrow_knife') return undefined;
+    const proxyId = selectedProxyPlayerIdRef.current;
+    if (!proxyId || proxyId === targetId) return undefined;
+    const curView = viewRef.current;
+    const selfId = curView.me?.playerId;
+    const valid = curView.players.some((p) => p.id === proxyId && p.isAlive && p.id !== selfId);
+    return valid ? proxyId : undefined;
+  }, []);
+
   const cancelAllTargeting = useCallback(() => {
     cancelDrag();
     setSelectedCardUid(null);
     setSelectedHiddenAttack(null);
     setSelectingGoldDare(false);
     setSelectedDareId(null);
+    updateSelectedProxyPlayerId(null);
     updateHoveredTarget(null);
-  }, [cancelDrag, setSelectedCardUid, setSelectedHiddenAttack, setSelectingGoldDare, setSelectedDareId, updateHoveredTarget]);
+  }, [cancelDrag, setSelectedCardUid, setSelectedHiddenAttack, setSelectingGoldDare, setSelectedDareId, updateHoveredTarget, updateSelectedProxyPlayerId]);
 
   const resolveDropAtPoint = useCallback(
     (card: CardInstance, clientX: number, clientY: number, originY?: number) => {
@@ -556,11 +575,14 @@ export function GameView({ view }: GameViewProps) {
 
       if (active.card.requiresTarget) {
         if (hit.targetId) {
+          const proxyPlayerId = resolveValidProxyId(active.card, hit.targetId);
           setSelectedCardUid(null);
+          updateSelectedProxyPlayerId(null);
           void sendAction({
             type: 'PLAY_CARD',
             cardUid: active.card.uid,
             targetPlayerId: hit.targetId,
+            ...(proxyPlayerId ? { proxyPlayerId } : {}),
           });
         } else {
           // Dropped on blank space (not over a valid target): keep card selected with target tray open for effortless picking!
@@ -568,6 +590,7 @@ export function GameView({ view }: GameViewProps) {
         }
       } else if (hit.isOverSelfZone) {
         setSelectedCardUid(null);
+        updateSelectedProxyPlayerId(null);
         void sendAction({ type: 'PLAY_CARD', cardUid: active.card.uid });
       }
     };
@@ -627,7 +650,7 @@ export function GameView({ view }: GameViewProps) {
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('blur', onBlur);
     };
-  }, [beginDragFromPending, cancelAllTargeting, cancelDrag, clearHoldTimer, resolveDropAtPoint, sendAction, setSelectedCardUid, updateHoveredTarget]);
+  }, [beginDragFromPending, cancelAllTargeting, cancelDrag, clearHoldTimer, resolveDropAtPoint, resolveValidProxyId, sendAction, setSelectedCardUid, updateHoveredTarget, updateSelectedProxyPlayerId]);
 
   // Keep mobile viewport target tray anchored neatly above the hand dock on scroll/resize
   useEffect(() => {
@@ -674,10 +697,27 @@ export function GameView({ view }: GameViewProps) {
       setInspectedPower(null);
       setShowRolePoolPopover(false);
       setMobileDrawerTab('none');
+      updateSelectedProxyPlayerId(null);
       setDiscardMode(false);
       setDiscardUids([]);
     }
-  }, [view.phase, view.roomCode]);
+  }, [view.phase, view.roomCode, updateSelectedProxyPlayerId]);
+
+  useEffect(() => {
+    if (activeCard?.kind !== 'stratagem_borrow_knife') {
+      if (selectedProxyPlayerIdRef.current !== null) {
+        updateSelectedProxyPlayerId(null);
+      }
+      return;
+    }
+    const proxyId = selectedProxyPlayerIdRef.current;
+    if (
+      proxyId &&
+      !view.players.some((p) => p.id === proxyId && p.isAlive && p.id !== me?.playerId)
+    ) {
+      updateSelectedProxyPlayerId(null);
+    }
+  }, [activeCard?.kind, me?.playerId, view.players, updateSelectedProxyPlayerId]);
 
   useEffect(() => {
     if (!hasExcessHand) {
@@ -757,7 +797,14 @@ export function GameView({ view }: GameViewProps) {
       return;
     }
     if (selectedCard) {
-      sendAction({ type: 'PLAY_CARD', cardUid: selectedCard.uid, targetPlayerId: target.id });
+      const proxyPlayerId = resolveValidProxyId(selectedCard, target.id);
+      updateSelectedProxyPlayerId(null);
+      sendAction({
+        type: 'PLAY_CARD',
+        cardUid: selectedCard.uid,
+        targetPlayerId: target.id,
+        ...(proxyPlayerId ? { proxyPlayerId } : {}),
+      });
     }
   };
 
@@ -904,6 +951,12 @@ export function GameView({ view }: GameViewProps) {
       (isMyDayTurn && me?.roleId === 'kunlun_slave' && (me?.kunlunEnergy ?? 0) >= 3) ||
       (myPublic && !myPublic.isAlive && me?.canPlaceGhostPrank),
   );
+  const isBoardPaused =
+    view.phase === 'NIGHT_ACTION' ||
+    view.phase === 'BRIBE_AND_PACT_WINDOW' ||
+    view.phase === 'FINALE_MINIGAME' ||
+    view.phase === 'GAME_OVER' ||
+    showGuideModal;
 
   return (
     <div
@@ -1404,6 +1457,7 @@ export function GameView({ view }: GameViewProps) {
             isDraggingCard={isDraggingCard}
             hoveredTargetId={hoveredTargetId}
             activeFx={activeFx}
+            paused={isBoardPaused}
             onPickPlayer={handlePlayerCardClick}
           />
 
@@ -1638,10 +1692,12 @@ export function GameView({ view }: GameViewProps) {
               activeCard={activeCard}
               selectedHiddenAttack={selectedHiddenAttack}
               selectedDareId={selectingGoldDare ? selectedDareId : null}
+              selectedProxyPlayerId={selectedProxyPlayerId}
               isDragging={isDraggingCard}
               isOverSelfZone={Boolean(dragState?.isOverSelfZone)}
               hoveredTargetId={hoveredTargetId}
               mobileAnchorTop={mobileAnchorTop}
+              onSelectProxy={updateSelectedProxyPlayerId}
               onHoverTarget={(id) => updateHoveredTarget(id, false)}
               onPickPlayer={handlePlayerCardClick}
               onCancel={cancelAllTargeting}
