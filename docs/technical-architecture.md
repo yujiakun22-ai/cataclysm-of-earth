@@ -100,11 +100,11 @@ case-yjk/
 
 1. **服务端唯一真相（`FullGameState`）**：仅存活于服务端内存/Redis，包含全员真实职业、牌堆顺序、暗拍出价与黑夜队列。
 2. **专属视图投影（`projectStateForViewer(fullState, viewerId)`）**：每次状态变更后，服务端为房间内每位连接（玩家 / 幽灵 / 观战者）单独生成裁剪后的 `ClientGameView` 并单播推送：
-   - **公共视野**：棋盘、迷宫墙/暗黑裂隙/幽灵鬼火格、他人的**健康档位与财富档位**（对局中严禁向他人下发精确 `hp`/`maxHp` 与精确 `gold`）、手牌张数、已公开的真心话情报（严格剥离 `isFake` 标记）、弃牌堆、昼夜与警报状态。
-   - **个人私有视野**：仅包含**自己**的真实职业、精确血量与个人生命变动轨迹（`recentHpEvents` / `deathSummary`）、秘密任务进度、手牌明文、隐藏攻击底牌、自己已查验/指认到的他方身份。
+   - **公共视野**：棋盘、迷宫墙/暗黑裂隙（`darkRiftOwnerId` 严禁暴露给非放置者，仅对放置该裂隙的魔王本人或 `GAME_OVER` 时下发）/幽灵鬼火格、本局公开职业配置表（`roleComposition`，如 8 人局 `杀手 ×2`，不含归属）、他人的**健康档位与财富档位**（对局中严禁向他人下发精确 `hp`/`maxHp` 与精确 `gold`）、手牌张数、已公开的真心话情报（严格剥离 `isFake` 标记）、弃牌堆、昼夜与可选软超时倒计时（`phaseDeadlineMs` / `phaseTimeoutSec`）与警报状态。
+   - **个人私有视野（`me: PlayerPrivateView`）**：仅包含**自己**的真实职业、精确血量与个人生命变动轨迹（`recentHpEvents` / `deathSummary`）、秘密任务进度、手牌明文与溢出计数（`maxHandSize` / `excessHandCount`）、夜间冷却状态（`elderThunderCooldown` / `rangerNightSkillCooldown`）、密室独立提交标记（`hasSubmittedBribe` / `hasSubmittedPact`，绝不泄露给他人防暴露暗拍出价者）、大冒险本回合使用标记（`daredThisTurn`）、鬼火减益（`dicePenalty` / `isChatMuted`）、隐藏攻击底牌、自己已查验/指认到的他方身份，以及梭哈 `SHOWDOWN_PEEK` 偷看到的单张对手暗牌。
    - **结算复盘视野**：仅在 `phase === 'GAME_OVER'` 时公开全员真实身份、精确血量/元宝以及 `debrief` 黑幕复盘清单（【瞒天过海】假话、暗拍成交记录与秘密任务完成记录）。
-   - **黑夜隐私隔离**：黑夜阶段所有操作以加密意图提交至服务端，结算完毕后仅广播**脱敏黎明战报**（例如：“昨夜风声鹤唳，某位玩家血量 -2；有人悄悄前进了 3 格”）。
-   - **防作弊与零破绽加固**：`WHY_QTE` 选项 ID 使用服务端随机不透明令牌（`qte_<hex>`，绝不下发 `trapOptionId`）；暗拍贿赂延迟至密室结算瞬间统一扣款，防止中途暴露财富档位变动；【瞒天过海】发动后立即补摸 1 张维持 `handCount` 不变并生成完整 1–4 层假情报与假明牌。
+   - **黑夜隐私隔离**：黑夜阶段所有操作以加密意图提交至服务端，结算完毕后仅广播**脱敏黎明战报**（例如：“昨夜风声鹤唳，某位玩家血量 -2；有人悄悄潜行了 2 格”）。
+   - **防作弊与零破绽加固**：`WHY_QTE` 选项 ID 使用服务端随机不透明令牌（`qte_<hex>`，绝不下发 `trapOptionId`）；暗拍贿赂延迟至密室结算瞬间统一扣款且 `hasSubmittedBribe` 仅本人可见，防止中途暴露财富档位或谁在出价；【瞒天过海】发动后立即补摸 1 张维持 `handCount` 不变、生成完整 1–4 层假情报与假明牌，并与真真心话严格共享 `computeTruthGoldReward`（满层/公开后同为 `+0 元宝`）。
 
 ---
 
@@ -135,10 +135,10 @@ type GamePhase =
 | :---: | :--- | :--- |
 | C → S | `room:create` / `room:join` | 创建/通过 6 位房间码加入，支持携带 `reconnectToken` 恢复会话与 `avatarUrl` 自定义头像 |
 | C → S | `room:avatar` | 玩家在大厅或局内实时上传/更换/重置自定义头像（服务端自动同步广播给全房） |
-| C → S | `room:config` | 房主配置：人数上限、可选回合上限（默认不限）、是否启用隐藏昆仑奴、是否开启【真人真心话整活词库】、添加/移除 AI 机器人 |
-| C → S | `game:action` | 统一强校验动作入口：`ROLL_D20` / `PLAY_CARD` / `NIGHT_SKILL` / `DEFEND_CHOICE` (`DISCARD_ALL` \| `TRUTH`) / `TRIGGER_DARE` / `BRIBE_BID` / `SIGN_PACT` / `QTE_ANSWER` / `GHOST_INTERFERE` |
-| C → S | `chat:send` | 发送文字/快捷表情；服务端实时过 `TabooDetector`（昆仑奴禁发文字；命中“为什么”立刻向引擎注入 `ALARM_TRIGGERED` 事件！） |
-| S → C | `state:snapshot` | 经 `ViewProjector` 裁剪后的全量状态（建连/重连时发送） |
+| C → S | `room:config` | 房主配置：人数上限、可选回合上限（默认不限）、可选软超时 `turnTimeoutSec` (`0 \| 45 \| 60`，默认 `0` 不限时)、是否启用隐藏昆仑奴、是否开启【真人真心话整活词库】、沙盒开关、AI 速度与终局偏好 |
+| C → S | `game:action` | 统一 Zod 强校验动作入口：`DAY_ROLL_D20` / `DAY_DRAW_AND_PASS` / `PLAY_CARD` / `ACCUSE_ROLE` / `END_DAY_TURN` / `TILE_CHOICE` (`buy` \| `skip`) / `DISCARD_HAND_CARD` / `NIGHT_SKILL` / `DEFEND_CHOICE` (`DISCARD_ALL` \| `TRUTH` \| `FAKE_TRUTH`) / `WHY_QTE_ANSWER` / `TRIGGER_GOLD_DARE` / `BRIBE_BID` / `OPEN_PACT_ALTAR` / `SIGN_PACT_PICK` / `SKIP_WINDOW` / `PLAY_HIDDEN_ATTACK` / `KUNLUN_CASH_POWER` / `GHOST_PLACE_PRANK` / `FINALE_ACTION`（含 `SHOWDOWN_PEEK` / `UNO_GOLD_DEFUSE` / `BACARDI_SEAL_BOTTLE`）/ `GHOST_INTERFERE` / `SANDBOX_CMD` / `SANDBOX_JUMP_TILE` / `SANDBOX_SWITCH_ROLE` |
+| C → S | `chat:send` | 发送文字/快捷表情；服务端实时过 `TabooDetector`（昆仑奴与被幽灵鬼火封口 1 轮者禁发文字；命中“为什么”立刻向引擎注入红警报处罚！） |
+| S → C | `state:snapshot` | 经 `ViewProjector` 按连接独立裁剪后的全量 `ClientGameView`（含 `roleComposition`、`dayFirstPlayerId`、`phaseDeadlineMs`、`phaseTimeoutSec`、`pendingTileChoice`、`finaleGhostWindowUntilMs` 等） |
 | S → C | `state:events` | 增量动画事件流（如 `DICE_ROLLED`, `ALARM_FLASH`, `MAZE_DROPPED`, `ZHANBO_SPEAK`），前端按序播放动画避免画面瞬移 |
 
 ---
@@ -151,19 +151,36 @@ type GamePhase =
 - 原房主断线时，引擎自动将 `isHost` 移交至下一位在线真人玩家，杜绝大厅或结算页卡死；断线玩家的行动轮次由服务端温和托管兜底，回归后立即无缝接管。
 
 ### 6.2 跨界终局小游戏插件接口（Pluggable Minigame）
-为保证 3 款跨界决胜小游戏解耦且未来可扩展（如后续新增“电驴麻将”或“竖扑克平衡”），定义统一子状态机接口：
+为保证 3 款跨界决胜小游戏解耦且完整支持「登顶先手 + 登顶印记叠加、结余元宝策略兑换、1 张/幽灵搅局平衡与真人幽灵 ≥8 秒窗口」，统一在 `packages/shared/src/runtime/minigames/` 中实现 `FinaleSession` 插件协议：
 
 ```typescript
-export interface FinaleMinigamePlugin<TState = unknown> {
+export interface FinaleActionInput {
+  action:
+    | 'SHOWDOWN_SWAP' | 'SHOWDOWN_RAISE' | 'SHOWDOWN_PEEK' | 'SHOWDOWN_LOCK'
+    | 'UNO_PLAY' | 'UNO_DRAW' | 'UNO_GOLD_DEFUSE'
+    | 'BACARDI_PEEK' | 'BACARDI_BLUFF' | 'BACARDI_CLAIM' | 'BACARDI_SEAL_BOTTLE';
+  cardUid?: string;
+  chosenColor?: 'red' | 'blue' | 'green' | 'yellow';
+  bottleIndex?: number;
+  bottleId?: number;
+  targetPlayerId?: string;
+  bluffText?: string;
+}
+
+export interface FinaleSession {
   id: 'showdown' | 'uno_bomb' | 'bacardi_guess';
-  name: string;
-  init(finalists: PlayerState[], ghosts: PlayerState[], rng: SeededRNG): TState;
-  handleAction(state: TState, playerId: string, action: MinigameAction): MinigameStepResult<TState>;
-  handleGhostInterfere(state: TState, ghostId: string, cardId: string, targetId?: string): TState;
-  projectView(state: TState, viewerId: string): ClientMinigameView;
-  isFinished(state: TState): { done: boolean; winnerIds: string[] };
+  finalistIds: string[];
+  ghostIds: string[];
+  ghostHands: Record<string, GhostCardInstance[]>; // 每位终局幽灵精确发 1 张高光搅局卡
+  handleAction(playerId: string, input: FinaleActionInput): FinaleActionResult;
+  handleGhostInterfere(ghostId: string, input: GhostInterfereInput): FinaleActionResult;
+  tick(now: number, playersById: Map<string, ServerPlayerState>): { changed: boolean; logs: string[] };
+  projectView(viewerPlayerId: string | null, isSpectator: boolean): ClientFinaleView;
+  getCompletion(now?: number): { done: boolean; winnerIds: string[]; summary: string } | null;
 }
 ```
+
+- **可选软超时与真人幽灵窗口**：主引擎 `GameRoomEngine.tick(now)` 统一驱动多人房软超时（`turnTimeoutSec: 0 | 45 | 60`，中断响应期间自动挂起并恢复白天回合剩余时间）与终局真人幽灵保护窗口（进入 `FINALE_MINIGAME` 且有真人处于幽灵席时自动将 `fast` 降至 `normal` 并在 `finaleGhostWindowUntilMs` 到期或真人出卡前暂缓 AI 步进）。
 
 ### 6.3 AI 补位机器人与 AI 展博主持
 - **AI 展博上帝（Narrative Host）**：状态驱动的规则播报机，内置 100+ 条贴合《爱情公寓》口吻的事件台词模板（如掷出 1 点、触发为什么警报、有人贿赂、诺澜式逆袭登顶）。
