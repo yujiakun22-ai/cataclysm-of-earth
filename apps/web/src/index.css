@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    max-width: 100vw;
+  }
+
   body {
     font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     background:
@@ -15,7 +21,7 @@
       #0a0f17;
     color: #e6edf5;
     min-height: 100vh;
-    overflow-x: hidden;
+    width: 100%;
   }
 }
 
@@ -292,10 +298,25 @@
   --light: #2b4057;
   --trim: #d8b47c;
   --panel: #151e2a;
+  width: 100%;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   background:
     radial-gradient(ellipse at 50% 30%, rgba(92, 128, 162, 0.18), transparent 62%),
     radial-gradient(circle at 22% 24%, rgba(190, 154, 102, 0.08), transparent 46%),
     linear-gradient(168deg, #121a26, #080c13 84%);
+}
+.game-table > header,
+.game-table > footer {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.game-table > footer {
+  /* Fixed 2px top border prevents vertical resize jitter & 3D canvas flash when .dock-my-turn toggles */
+  border-top-width: 2px;
 }
 .game-table .wood-panel {
   background:
@@ -306,13 +327,19 @@
 .game-table button:not(:disabled) { cursor: pointer; }
 
 .table-layout {
-  display: grid;
-  gap: 12px;
-  padding: 10px 12px;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto max(340px, 66vw) 320px;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  gap: 6px;
+  padding: 6px 8px;
+  overflow: hidden;
 }
-.table-layout > aside { min-height: 0; }
+.table-layout > aside { min-height: 0; min-width: 0; }
+.table-layout > main { min-height: 0; min-width: 0; flex: 1 1 0; }
 .seat {
   min-width: 158px;
   box-shadow: inset 0 1px 0 rgba(208, 228, 248, 0.12), 0 4px 12px rgba(0, 0, 0, 0.44);
@@ -573,11 +600,18 @@
     top: var(--mobile-tray-top, auto);
     bottom: var(--mobile-tray-bottom, 190px);
     z-index: 55;
+    max-width: calc(100vw - 16px);
   }
   .mobile-target-tray-panel {
-    max-height: var(--mobile-tray-max-h, 56dvh);
+    max-height: var(--mobile-tray-max-h, 52dvh);
+    max-width: 100%;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  .game-table footer .tactile-card {
+    width: 96px;
+    height: 128px;
   }
 }
 
@@ -763,7 +797,7 @@
 }
 
 .dock-my-turn {
-  border-top: 2px solid #fde047 !important;
+  border-top-color: #fde047 !important;
   box-shadow:
     0 -6px 28px rgba(250, 204, 21, 0.36),
     inset 0 2px 18px rgba(254, 240, 138, 0.16);
@@ -848,12 +882,14 @@
   }
 }
 @media (min-width: 1024px) {
-  .game-table { height: 100dvh; min-height: 700px; }
+  .game-table { height: 100dvh; max-height: none; min-height: 700px; overflow: visible; }
   .table-layout {
+    display: grid;
     flex: 1 1 0;
     min-height: 376px;
     padding: 8px 12px;
     gap: 10px;
+    overflow: visible;
     grid-template-columns: minmax(228px, 18fr) minmax(0, 63fr) minmax(224px, 19fr);
     grid-template-rows: minmax(0, 1fr);
   }

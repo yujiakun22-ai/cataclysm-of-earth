@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Camera, ChevronDown, ChevronUp, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, Trash2, X, Zap } from 'lucide-react';
+import { BookOpen, Camera, ChevronDown, ChevronUp, Crown, Eye, History, LogOut, Menu, MessageCircle, ScrollText, Send, Trash2, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import {
   ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS, SUMMIT_TILE_INDEX,
   type ClientGameView, type GameLogEntry, type PlayerPublicView, type RoleId,
@@ -281,7 +281,85 @@ export function Roster({
   }, [primaryId]);
 
   return (
-    <aside className={`roster wood-panel flex min-w-0 flex-col rounded-2xl ${isCompact ? 'p-1.5' : 'p-2'}`}>
+    <>
+      {/* Mobile (< lg): Lightweight 44px Horizontal-Scrolling Mini Ranking Strip */}
+      <aside
+        aria-label="移动端攀登排名条"
+        className="wood-panel flex h-[44px] w-full min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto rounded-xl px-1.5 py-1 lg:hidden"
+      >
+        {rankedList.map(({ player: p, rank, isLeader }) => {
+          const mine = me?.playerId === p.id;
+          const operating = turn.operatingSet.has(p.id);
+          const eligible = !!prompt && !mine && p.isAlive;
+          const isLocked = eligible && hoveredTargetId === p.id;
+          const pawnStyle = styleMap.get(p.id)!;
+          const hpShort =
+            typeof p.hp === 'number'
+              ? `❤️${p.hp}`
+              : p.health === '健康'
+                ? '❤️满'
+                : p.health === '受伤'
+                  ? '🩹伤'
+                  : p.health === '重伤'
+                    ? '⚠️重'
+                    : p.health === '濒死'
+                      ? '❗危'
+                      : '💀';
+          return (
+            <button
+              key={`mob_${p.id}`}
+              type="button"
+              data-drop-player-id={eligible ? p.id : undefined}
+              disabled={!!prompt && !eligible}
+              onClick={() => (eligible ? pick(p) : setOpened(p.id))}
+              className={`flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border px-2 text-left transition ${
+                isLocked
+                  ? 'border-amber-300 bg-rose-700/90 ring-2 ring-amber-300'
+                  : eligible
+                    ? 'border-rose-400 bg-rose-950/85 ring-1 ring-rose-300'
+                    : operating && mine
+                      ? 'border-yellow-300 bg-amber-500/35 ring-1 ring-yellow-200'
+                      : operating
+                        ? 'border-amber-300 bg-amber-600/30'
+                        : mine
+                          ? 'border-sky-300/65 bg-sky-950/65'
+                          : 'border-[#b8925e]/30 bg-[#0d141f]/85'
+              } ${!p.isAlive ? 'opacity-55' : ''}`}
+            >
+              <span
+                className={`relative grid h-6 w-6 shrink-0 place-items-center overflow-hidden rounded-full border ${
+                  mine ? 'border-cyan-300' : 'border-white/35'
+                }`}
+                style={{ backgroundColor: p.colorHex }}
+                aria-hidden="true"
+              >
+                <PawnPortraitSvg
+                  styleId={pawnStyle.id}
+                  colorHex={p.colorHex}
+                  avatarUrl={p.avatarUrl}
+                  className="h-[88%] w-[88%]"
+                />
+              </span>
+              <span className="flex flex-col leading-none">
+                <span className="flex items-center gap-0.5 text-[10px] font-black text-stone-100">
+                  <span className={isLeader ? 'text-yellow-300' : 'text-amber-200/85'}>
+                    {p.isAlive && rank !== null ? `${isLeader ? '👑' : ''}#${rank}` : '💀'}
+                  </span>
+                  <span className="max-w-[52px] truncate">{p.name}</span>
+                  {operating && <span className="text-yellow-300">⚡</span>}
+                </span>
+                <span className="mt-0.5 flex items-center gap-1 font-mono text-[9.5px] font-bold text-sky-200">
+                  <span>{p.position + 1}/{goalSteps}格</span>
+                  <span className="text-rose-200">{hpShort}</span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </aside>
+
+      {/* Desktop (>= lg): Full Vertical Climbing Leaderboard (preserved intact) */}
+      <aside className={`roster wood-panel hidden min-w-0 flex-col rounded-2xl lg:flex ${isCompact ? 'p-1.5' : 'p-2'}`}>
       <div className={`hidden shrink-0 items-center justify-between border-b border-[#b8925e]/25 px-1.5 text-xs font-black text-[#e6cca0] lg:flex ${isCompact ? 'pb-1' : 'pb-1.5'}`}>
         <span className="inline-flex items-center gap-1.5">
           <span>攀登榜 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
@@ -308,13 +386,6 @@ export function Roster({
             : '👁️ 点头像查情报 · 2元宝指认身份'}
         </span>
       </div>
-      {prompt && (
-        <div className="mb-1.5 flex h-7 shrink-0 items-center rounded-lg border border-rose-300/60 bg-rose-950/95 px-2 text-xs font-black text-rose-100 shadow-inner lg:hidden">
-          <span className="truncate">
-            🎯 {prompt} · {isDraggingCard ? '拖到对手松手' : '选择对手'}
-          </span>
-        </div>
-      )}
       <div
         className={`flex min-h-0 flex-1 gap-2 overflow-x-auto pb-0.5 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pr-0.5 ${
           isCompact ? 'lg:mt-1 lg:gap-1' : 'lg:mt-1.5 lg:gap-2'
@@ -516,8 +587,9 @@ export function Roster({
         );
       })}
       </div>
+      </aside>
       {detail && <Dossier key={detail.id} view={view} p={detail} close={() => setOpened('')}/>}
-    </aside>
+    </>
   );
 }
 
@@ -646,7 +718,7 @@ export function Feed({ view }: ViewProps) {
   const recentLogs = useMemo(() => view.logs.slice(-20).reverse(), [view.logs]);
 
   return (
-    <aside className="wood-panel feed flex min-w-0 flex-col overflow-hidden rounded-2xl text-xs text-slate-200">
+    <aside className="wood-panel feed hidden min-w-0 flex-col overflow-hidden rounded-2xl text-xs text-slate-200 lg:flex">
       {/* Battle Log Panel: ~62% height (or full height when chat is collapsed in solo/AI games) */}
       <div className={`flex min-h-0 flex-col ${isChatCollapsed ? 'flex-1' : 'basis-[62%]'}`}>
         <div className="feed-heading shrink-0">
@@ -785,7 +857,248 @@ export function Feed({ view }: ViewProps) {
   );
 }
 
-export function TableMenu({ view }: ViewProps) {
+/**
+ * Mobile (< lg) floating corner button + slide-up Battle Log / Chat drawer
+ * so the 320px feed never gets wedged between the board and the hand dock.
+ */
+export function MobileFeedDrawer({ view, hidden = false }: ViewProps & { hidden?: boolean }) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<keyof HistoryData>('logs');
+  const [archiveTab, setArchiveTab] = useState<keyof HistoryData | null>(null);
+  const [text, setText] = useState('');
+  const sendChat = useGameStore((s) => s.sendChat);
+  const chatBoxRef = useRef<HTMLDivElement>(null);
+  const seenLogCountRef = useRef(view.logs.length);
+  const seenChatCountRef = useRef(view.chat.length);
+
+  useEffect(() => {
+    seenLogCountRef.current = view.logs.length;
+    seenChatCountRef.current = view.chat.length;
+    setDrawerOpen(false);
+  }, [view.roomCode]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    if (activeTab === 'logs') {
+      seenLogCountRef.current = view.logs.length;
+    } else {
+      seenChatCountRef.current = view.chat.length;
+      if (chatBoxRef.current) {
+        chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
+      }
+    }
+  }, [drawerOpen, activeTab, view.logs.length, view.chat.length]);
+
+  const unreadLogs = drawerOpen && activeTab === 'logs'
+    ? 0
+    : Math.max(0, view.logs.length - seenLogCountRef.current);
+  const unreadChat = drawerOpen && activeTab === 'chat'
+    ? 0
+    : Math.max(0, view.chat.length - seenChatCountRef.current);
+  const totalUnread = unreadLogs + unreadChat;
+  const recentLogs = useMemo(() => view.logs.slice(-20).reverse(), [view.logs]);
+
+  return (
+    <>
+      {!hidden && (
+        <button
+          type="button"
+          onClick={() => {
+            if (unreadChat > 0 && unreadLogs === 0) setActiveTab('chat');
+            setDrawerOpen(true);
+          }}
+          aria-label="打开战报与聊天抽屉"
+          className="ornate-panel absolute right-2.5 top-12 z-[22] inline-flex items-center gap-1 whitespace-nowrap rounded-full border-[#d8b47c]/65 bg-[#0e1724]/92 px-2.5 py-1.5 text-[11px] font-black text-[#f3dfb8] shadow-xl backdrop-blur-md transition active:scale-95 lg:hidden"
+        >
+          <ScrollText className="h-3.5 w-3.5 text-amber-300" />
+          <span>战报/聊天</span>
+          {totalUnread > 0 && (
+            <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9.5px] font-black text-white shadow-[0_0_8px_rgba(244,63,94,0.85)]">
+              {totalUnread > 9 ? '9+' : totalUnread}
+            </span>
+          )}
+        </button>
+      )}
+
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-[50] flex items-end bg-black/55 lg:hidden"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setDrawerOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="展博战报与客厅聊天"
+            className="wood-panel flex max-h-[76dvh] w-full max-w-full flex-col overflow-hidden rounded-t-3xl border-x-0 border-b-0 text-xs text-slate-200 shadow-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={activeTab === 'logs'}
+                  onClick={() => setActiveTab('logs')}
+                  className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black transition ${
+                    activeTab === 'logs'
+                      ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/60'
+                      : 'bg-white/5 text-slate-300'
+                  }`}
+                >
+                  <ScrollText size={14} /> 展博战报
+                  {unreadLogs > 0 && (
+                    <span className="rounded-full bg-rose-500 px-1.5 text-[9.5px] text-white">
+                      {unreadLogs}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeTab === 'chat'}
+                  onClick={() => setActiveTab('chat')}
+                  className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black transition ${
+                    activeTab === 'chat'
+                      ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/60'
+                      : 'bg-white/5 text-slate-300'
+                  }`}
+                >
+                  <MessageCircle size={14} /> 客厅聊天
+                  {unreadChat > 0 && (
+                    <span className="rounded-full bg-rose-500 px-1.5 text-[9.5px] text-white">
+                      {unreadChat}
+                    </span>
+                  )}
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setArchiveTab(activeTab)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-bold text-amber-200"
+                >
+                  <History size={13} /> 全部
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭战报与聊天"
+                  onClick={() => setDrawerOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {activeTab === 'logs' ? (
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-2.5">
+                {recentLogs.length === 0 ? (
+                  <p className="py-6 text-center text-stone-400">对局即将开始，战报将实时播报…</p>
+                ) : (
+                  recentLogs.map((l) => (
+                    <div
+                      key={l.id}
+                      className={`rounded-r-lg border-l-2 px-2.5 py-1.5 text-xs leading-relaxed wrap-anywhere ${logToneStyle(l.tone)}`}
+                    >
+                      <span className="mr-1.5 inline-block rounded bg-black/35 px-1 py-[0.5px] font-mono text-[10px] font-bold text-amber-300/85">
+                        R{l.round}
+                      </span>
+                      {renderHighlightedLogText(l.text)}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div
+                  ref={chatBoxRef}
+                  className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2.5 leading-relaxed wrap-anywhere"
+                >
+                  {!view.chat.length && (
+                    <p className="py-6 text-center text-stone-400">聊聊谁最可疑？（注意聊天室禁词“为什么”！）</p>
+                  )}
+                  {view.chat.map((c) => (
+                    <p key={c.id} className={c.triggeredAlarm ? 'text-rose-300' : ''}>
+                      <b style={{ color: view.players.find((p) => p.id === c.senderId)?.colorHex }}>
+                        {c.senderName}　
+                      </b>
+                      {c.text}
+                    </p>
+                  ))}
+                </div>
+                {!view.isSpectator && (
+                  <div className="shrink-0 border-t border-white/10 px-3 pb-3 pt-2">
+                    {view.me?.isChatMuted ? (
+                      <div className="rounded-lg border border-purple-400/45 bg-purple-950/60 px-2.5 py-2 text-center text-xs font-bold text-purple-200">
+                        🔇 你中了鬼火【封口咒】，本轮暂时禁言，无法发送聊天消息！
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                          {(view.me?.isMutedByRole
+                            ? ['👀', '🙏', '🔥', '👻']
+                            : ['⚡ 快点出牌呀', '🏳️ 别打我', '🕳️ 前面有坑!', '🍿 吃瓜看戏']
+                          ).map((quick) => (
+                            <button
+                              key={quick}
+                              type="button"
+                              onClick={() => void sendChat(quick)}
+                              className="rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-amber-100 active:bg-white/20"
+                            >
+                              {quick}
+                            </button>
+                          ))}
+                        </div>
+                        <form
+                          className="flex gap-1.5"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (text.trim() && (await sendChat(text.trim()))) setText('');
+                          }}
+                        >
+                          <input
+                            aria-label="聊天消息"
+                            maxLength={120}
+                            value={text}
+                            onChange={(e) => setText(e.target.value)}
+                            placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
+                            className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-white/15 bg-black/35 px-3 text-xs"
+                          />
+                          <button
+                            aria-label="发送消息"
+                            className="btn-tactile btn-tactile-amber flex min-h-[40px] min-w-[44px] items-center justify-center rounded-xl px-3"
+                          >
+                            <Send size={15} />
+                          </button>
+                        </form>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+      {archiveTab && <Archive initial={archiveTab} close={() => setArchiveTab(null)} view={view} />}
+    </>
+  );
+}
+
+export function TableMenu({
+  view,
+  compact = false,
+  muted,
+  onToggleMute,
+  onLeaveRoom,
+}: ViewProps & {
+  compact?: boolean;
+  muted?: boolean;
+  onToggleMute?: () => void;
+  onLeaveRoom?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const { sendAction, setShowGuideModal, avatarUrl, avatarUploading, uploadAvatar, clearAvatar } = useGameStore();
@@ -793,12 +1106,76 @@ export function TableMenu({ view }: ViewProps) {
   const host = Boolean(mePlayer?.isHost);
   return (
     <>
-      <button className="flex items-center gap-1 rounded-lg border border-[#b8925e]/40 bg-[#121a24] px-3 py-1.5 text-xs font-bold text-[#efd8b0] hover:border-[#d8b47c] hover:bg-[#1c2735]"
-        onClick={() => setOpen(true)}><Menu size={16}/> 菜单</button>
+      <button
+        type="button"
+        aria-label="打开牌桌菜单"
+        className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#b8925e]/40 bg-[#121a24] font-bold text-[#efd8b0] hover:border-[#d8b47c] hover:bg-[#1c2735] ${
+          compact ? 'px-2 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
+        }`}
+        onClick={() => setOpen(true)}
+      >
+        <Menu size={compact ? 14 : 16}/> 菜单
+      </button>
       {open && <Drawer title="牌桌菜单" close={() => setOpen(false)}>
-        <button onClick={() => { setOpen(false); setShowGuideModal(true); }} className="flex items-center gap-2 font-bold text-amber-200">
-          <BookOpen size={16}/> 玩法图鉴
-        </button>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#b8925e]/30 bg-black/30 px-3 py-2 text-xs">
+          <span className="font-mono font-black text-amber-200">房号 {view.roomCode}</span>
+          <span className="text-slate-300">
+            牌堆 {view.deckCount} · {view.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => { setOpen(false); setShowGuideModal(true); }}
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 py-2 font-bold text-amber-200 hover:bg-amber-500/25"
+          >
+            <BookOpen size={15}/> 玩法图鉴
+          </button>
+          {onToggleMute && (
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-500/45 bg-white/5 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-white/10"
+            >
+              {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              {muted ? '开启音效' : '静音'}
+            </button>
+          )}
+          {onLeaveRoom && (
+            <button
+              type="button"
+              onClick={() => { setOpen(false); onLeaveRoom(); }}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-950/40 px-3 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/50"
+            >
+              <LogOut size={14} /> 退出
+            </button>
+          )}
+        </div>
+
+        {view.roleComposition.length > 0 && (
+          <div className="mt-4 rounded-xl border border-amber-400/25 bg-black/30 p-3">
+            <div className="mb-1.5 text-xs font-bold text-amber-200">🎭 本局职业配置（{view.players.length}人）</div>
+            <div className="flex flex-wrap gap-1.5">
+              {view.roleComposition.map((entry) => {
+                const def = ROLE_DEFINITIONS[entry.roleId];
+                return (
+                  <span
+                    key={entry.roleId}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                      entry.count > 1
+                        ? 'border-rose-300/75 bg-rose-500/25 text-rose-100'
+                        : 'border-white/15 bg-black/35 text-slate-200'
+                    }`}
+                  >
+                    <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: def.badgeColor }} />
+                    {def.name} ×{entry.count}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {mePlayer && (
           <div className="mt-5 rounded-xl border border-amber-400/25 bg-black/30 p-3">
             <input

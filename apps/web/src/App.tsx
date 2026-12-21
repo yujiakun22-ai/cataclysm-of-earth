@@ -15,11 +15,11 @@ export function App() {
   }, [connect]);
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden">
       {/* Global Floating Toast */}
       {toast && (
         <div
-          className={`fixed left-1/2 top-4 z-[60] -translate-x-1/2 rounded-2xl border px-5 py-2.5 text-sm font-bold shadow-2xl backdrop-blur ${
+          className={`fixed left-1/2 top-4 z-[60] w-max max-w-[calc(100vw-24px)] -translate-x-1/2 break-words rounded-2xl border px-4 py-2 text-center text-xs font-bold shadow-2xl backdrop-blur sm:px-5 sm:py-2.5 sm:text-sm ${
             toast.tone === 'alarm'
               ? 'border-red-400 bg-red-600/95 text-white'
               : toast.tone === 'error'
