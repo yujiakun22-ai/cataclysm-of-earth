@@ -183,6 +183,101 @@ const TIER_BEZEL_STONES = [
   { outer: '#d6e5f2', frameA: '#f2f8ff', frameB: '#7a98b5' }, // 4: 凛冬雪巅
 ] as const;
 
+function paintTileFaceCell(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  stepNumber: number,
+  type: TileType,
+  faceHex: string,
+  tierIndex: number,
+): void {
+  const stone = TIER_BEZEL_STONES[Math.max(0, Math.min(TIER_BEZEL_STONES.length - 1, tierIndex))];
+
+  // Chiseled outer stone slab margin (matches altitude rock / frost / snow!)
+  ctx.fillStyle = stone.outer;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle stone grain on outer border
+  for (let i = 0; i < 90; i++) {
+    const gx = (i * 53 + stepNumber * 17) % size;
+    const gy = (i * 97 + stepNumber * 29) % size;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
+    ctx.fillRect(gx, gy, 4, 4);
+  }
+
+  // Forged bronze / cold-steel inlaid frame
+  const bezelGrad = ctx.createLinearGradient(0, 0, size, size);
+  bezelGrad.addColorStop(0, stone.frameA);
+  bezelGrad.addColorStop(0.5, adjustHex(stone.frameA, -0.14));
+  bezelGrad.addColorStop(1, stone.frameB);
+  ctx.fillStyle = bezelGrad;
+  ctx.fillRect(10, 10, size - 20, size - 20);
+
+  // Deep iron recessed groove
+  ctx.fillStyle = '#11161e';
+  ctx.fillRect(19, 19, size - 38, size - 38);
+
+  // Moody jewel-toned dark medieval enamel body
+  const enamel = ctx.createRadialGradient(96, 76, 14, 128, 128, 142);
+  enamel.addColorStop(0, adjustHex(faceHex, 0.14));
+  enamel.addColorStop(0.58, faceHex);
+  enamel.addColorStop(1, adjustHex(faceHex, -0.26));
+  ctx.fillStyle = enamel;
+  ctx.fillRect(24, 24, size - 48, size - 48);
+
+  // Cold alpine sheen along upper rim
+  const sheen = ctx.createLinearGradient(0, 24, 0, 114);
+  sheen.addColorStop(0, tierIndex >= 3 ? 'rgba(235, 248, 255, 0.36)' : 'rgba(255, 248, 232, 0.24)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(24, 24, size - 48, 90);
+
+  // Inner hammered filigree border
+  ctx.strokeStyle = tierIndex >= 3 ? 'rgba(220, 240, 255, 0.5)' : 'rgba(232, 200, 145, 0.44)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(33, 33, size - 66, size - 66);
+
+  // Corner forged rivets
+  ctx.fillStyle = stone.frameA;
+  for (const [dx, dy] of [
+    [42, 42],
+    [size - 42, 42],
+    [42, size - 42],
+    [size - 42, size - 42],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(dx, dy, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Vector emblem in upper-center zone
+  ctx.save();
+  ctx.shadowColor = 'rgba(6, 10, 18, 0.62)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  drawTileSymbol(ctx, type, 128, 100, 44);
+  ctx.restore();
+
+  // High-contrast dark iron step number plaque near outward edge (+Z)
+  ctx.fillStyle = 'rgba(10, 15, 24, 0.78)';
+  const pillW = stepNumber >= 10 ? 106 : 78;
+  const pillH = 54;
+  const px = (size - pillW) / 2;
+  const py = 166;
+  ctx.beginPath();
+  ctx.roundRect(px, py, pillW, pillH, 14);
+  ctx.fill();
+  ctx.strokeStyle = tierIndex >= 3 ? 'rgba(196, 232, 255, 0.72)' : 'rgba(224, 188, 126, 0.68)';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.font = '900 40px "Segoe UI", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = tierIndex >= 3 ? '#eef8ff' : '#f9ebd2';
+  ctx.fillText(String(stepNumber), 128, py + pillH / 2 + 2);
+}
+
 /**
  * High-DPI forged-iron & chiseled stone stepping tile texture tuned to the tile's altitude biome.
  * Keeps crisp vector emblem + bold outward step number readable from climbing & bird's-eye views.
@@ -199,91 +294,45 @@ export function createTileFaceTexture(
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const stone = TIER_BEZEL_STONES[Math.max(0, Math.min(TIER_BEZEL_STONES.length - 1, tierIndex))];
+    paintTileFaceCell(ctx, size, stepNumber, type, faceHex, tierIndex);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 
-    // Chiseled outer stone slab margin (matches altitude rock / frost / snow!)
-    ctx.fillStyle = stone.outer;
-    ctx.fillRect(0, 0, size, size);
+export interface TileAtlasEntry {
+  stepNumber: number;
+  type: TileType;
+  faceHex: string;
+  tierIndex: number;
+}
 
-    // Subtle stone grain on outer border
-    for (let i = 0; i < 90; i++) {
-      const gx = (i * 53 + stepNumber * 17) % size;
-      const gy = (i * 97 + stepNumber * 29) % size;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
-      ctx.fillRect(gx, gy, 4, 4);
-    }
-
-    // Forged bronze / cold-steel inlaid frame
-    const bezelGrad = ctx.createLinearGradient(0, 0, size, size);
-    bezelGrad.addColorStop(0, stone.frameA);
-    bezelGrad.addColorStop(0.5, adjustHex(stone.frameA, -0.14));
-    bezelGrad.addColorStop(1, stone.frameB);
-    ctx.fillStyle = bezelGrad;
-    ctx.fillRect(10, 10, size - 20, size - 20);
-
-    // Deep iron recessed groove
-    ctx.fillStyle = '#11161e';
-    ctx.fillRect(19, 19, size - 38, size - 38);
-
-    // Moody jewel-toned dark medieval enamel body
-    const enamel = ctx.createRadialGradient(96, 76, 14, 128, 128, 142);
-    enamel.addColorStop(0, adjustHex(faceHex, 0.14));
-    enamel.addColorStop(0.58, faceHex);
-    enamel.addColorStop(1, adjustHex(faceHex, -0.26));
-    ctx.fillStyle = enamel;
-    ctx.fillRect(24, 24, size - 48, size - 48);
-
-    // Cold alpine sheen along upper rim
-    const sheen = ctx.createLinearGradient(0, 24, 0, 114);
-    sheen.addColorStop(0, tierIndex >= 3 ? 'rgba(235, 248, 255, 0.36)' : 'rgba(255, 248, 232, 0.24)');
-    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = sheen;
-    ctx.fillRect(24, 24, size - 48, 90);
-
-    // Inner hammered filigree border
-    ctx.strokeStyle = tierIndex >= 3 ? 'rgba(220, 240, 255, 0.5)' : 'rgba(232, 200, 145, 0.44)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(33, 33, size - 66, size - 66);
-
-    // Corner forged rivets
-    ctx.fillStyle = stone.frameA;
-    for (const [dx, dy] of [
-      [42, 42],
-      [size - 42, 42],
-      [42, size - 42],
-      [size - 42, size - 42],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(dx, dy, 4.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Vector emblem in upper-center zone
-    ctx.save();
-    ctx.shadowColor = 'rgba(6, 10, 18, 0.62)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
-    drawTileSymbol(ctx, type, 128, 100, 44);
-    ctx.restore();
-
-    // High-contrast dark iron step number plaque near outward edge (+Z)
-    ctx.fillStyle = 'rgba(10, 15, 24, 0.78)';
-    const pillW = stepNumber >= 10 ? 106 : 78;
-    const pillH = 54;
-    const px = (size - pillW) / 2;
-    const py = 166;
-    ctx.beginPath();
-    ctx.roundRect(px, py, pillW, pillH, 14);
-    ctx.fill();
-    ctx.strokeStyle = tierIndex >= 3 ? 'rgba(196, 232, 255, 0.72)' : 'rgba(224, 188, 126, 0.68)';
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-
-    ctx.font = '900 40px "Segoe UI", Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = tierIndex >= 3 ? '#eef8ff' : '#f9ebd2';
-    ctx.fillText(String(stepNumber), 128, py + pillH / 2 + 2);
+/**
+ * Packs up to 64 stepping-tile faces into a single 8x8 (2048x2048) GPU atlas texture,
+ * cutting 59 individual tile textures & draw calls down to 1 batched draw call!
+ */
+export function createTileFaceAtlasTexture(
+  entries: ReadonlyArray<TileAtlasEntry>,
+  gridCols = 8,
+): THREE.CanvasTexture {
+  const cellSize = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = cellSize * gridCols;
+  canvas.height = cellSize * gridCols;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#1b2430';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    entries.forEach((entry, idx) => {
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
+      ctx.save();
+      ctx.translate(col * cellSize, row * cellSize);
+      paintTileFaceCell(ctx, cellSize, entry.stepNumber, entry.type, entry.faceHex, entry.tierIndex);
+      ctx.restore();
+    });
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

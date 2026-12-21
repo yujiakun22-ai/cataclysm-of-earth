@@ -1,32 +1,131 @@
 /**
  * Zero-dependency Web Audio API synthesizer for tabletop SFX.
  * Keeps all assets 100% self-contained without external CDN audio files.
+ *
+ * Phase 3 stability upgrades:
+ * - Persists mute preference in localStorage.
+ * - Lazily initializes AudioContext strictly after the first user gesture
+ *   to avoid browser autoplay warnings and initial AudioContext startup pops.
+ * - Routes all oscillators through a master GainNode + DynamicsCompressorNode
+ *   with voice capping to prevent clipping during fast AI bursts.
  */
+const MUTE_STORAGE_KEY = 'cataclysm_sfx_muted';
+const MASTER_GAIN_LEVEL = 0.82;
+const MAX_CONCURRENT_VOICES = 16;
+
+function loadMutedPreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(MUTE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveMutedPreference(muted: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MUTE_STORAGE_KEY, muted ? '1' : '0');
+  } catch {
+    // ignore storage errors in restricted environments
+  }
+}
+
 class TabletopSoundEngine {
   private ctx: AudioContext | null = null;
-  private muted = false;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private muted: boolean;
+  private gestureUnlocked = false;
+  private activeVoices = 0;
 
-  private ensureContext(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+  constructor() {
+    this.muted = loadMutedPreference();
+    this.registerGestureUnlock();
+  }
+
+  private registerGestureUnlock(): void {
+    if (typeof window === 'undefined' || this.gestureUnlocked) return;
+    const onGesture = () => {
+      this.gestureUnlocked = true;
+      window.removeEventListener('pointerdown', onGesture, true);
+      window.removeEventListener('keydown', onGesture, true);
+      window.removeEventListener('touchstart', onGesture, true);
+      window.removeEventListener('click', onGesture, true);
+      if (!this.muted) {
+        this.ensureOutputChain();
+      }
+    };
+    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', onGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+    window.addEventListener('click', onGesture, { capture: true, passive: true });
+  }
+
+  private ensureOutputChain(): { ctx: AudioContext; input: GainNode } | null {
+    if (this.muted || !this.gestureUnlocked || typeof window === 'undefined') return null;
+
     if (!this.ctx) {
       const AudioCtx =
-        window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      try {
+        const ctx = new AudioCtx();
+        const masterGain = ctx.createGain();
+        const compressor = ctx.createDynamicsCompressor();
+
+        // Smooth limiting prevents harsh clipping when rapid AI turns overlap SFX
+        compressor.threshold.setValueAtTime(-16, ctx.currentTime);
+        compressor.knee.setValueAtTime(18, ctx.currentTime);
+        compressor.ratio.setValueAtTime(8, ctx.currentTime);
+        compressor.attack.setValueAtTime(0.004, ctx.currentTime);
+        compressor.release.setValueAtTime(0.14, ctx.currentTime);
+
+        masterGain.gain.setValueAtTime(this.muted ? 0 : MASTER_GAIN_LEVEL, ctx.currentTime);
+        masterGain.connect(compressor);
+        compressor.connect(ctx.destination);
+
+        this.ctx = ctx;
+        this.masterGain = masterGain;
+        this.compressor = compressor;
+      } catch {
+        return null;
+      }
     }
+
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
+      // Skip queuing notes while suspended so they do not stack and pop simultaneously upon resume
+      return null;
     }
-    return this.ctx;
+
+    if (this.ctx.state !== 'running' || !this.masterGain) return null;
+    return { ctx: this.ctx, input: this.masterGain };
   }
 
   public isMuted(): boolean {
     return this.muted;
   }
 
-  public toggleMute(): boolean {
-    this.muted = !this.muted;
+  public setMuted(nextMuted: boolean): boolean {
+    this.muted = nextMuted;
+    saveMutedPreference(this.muted);
+    if (!this.muted) {
+      // Explicit user unmute action counts as a user gesture
+      this.gestureUnlocked = true;
+      this.ensureOutputChain();
+    }
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : MASTER_GAIN_LEVEL, now, 0.015);
+    }
     return this.muted;
+  }
+
+  public toggleMute(): boolean {
+    return this.setMuted(!this.muted);
   }
 
   private playTone(
@@ -37,26 +136,40 @@ class TabletopSoundEngine {
     delay = 0,
     endFreq?: number,
   ): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const chain = this.ensureOutputChain();
+    if (!chain) return;
+    if (this.activeVoices >= MAX_CONCURRENT_VOICES) return;
 
+    const { ctx, input } = chain;
     const now = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.setValueAtTime(Math.max(40, freq), now);
     if (endFreq !== undefined) {
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
     }
 
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(gainVal, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    const safeGain = Math.min(0.24, Math.max(0.002, gainVal));
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.linearRampToValueAtTime(safeGain, now + Math.min(0.015, duration * 0.35));
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(input);
+    this.activeVoices += 1;
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    };
+
     osc.start(now);
-    osc.stop(now + duration + 0.02);
+    osc.stop(now + duration + 0.025);
   }
 
   public playDice(): void {
