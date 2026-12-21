@@ -727,9 +727,35 @@ export const IsometricBoard = forwardRef<BoardPickerHandle, IsometricBoardProps>
           ) : (
             <p className="mt-1 text-slate-200">{info.description}</p>
           )}
-          {view.tiles[info.index]?.hasMazeWall && (
-            <p className="mt-1 font-semibold text-orange-300">🧱 当前存在峭壁迷宫高墙！</p>
-          )}
+          {(() => {
+            const tileDyn = view.tiles[info.index];
+            const wallDur = tileDyn?.hasMazeWall ? Math.max(1, tileDyn.mazeWallDurability ?? 1) : 0;
+            const isMazeSlot = info.type === 'maze_slot';
+            if (tileDyn?.hasMazeWall) {
+              if (wallDur >= 2) {
+                return (
+                  <p className="mt-1 font-semibold text-amber-300">
+                    🛡️ 咽喉加固迷宫墙（耐久 ×{wallDur}）：需撞击 {wallDur} 次才可破除，每次停步并扣 -1 元宝过路费！
+                  </p>
+                );
+              }
+              return (
+                <p className="mt-1 font-semibold text-orange-300">
+                  {isMazeSlot
+                    ? '🧱 咽喉迷宫高墙（剩余耐久 ×1，已受损）：再撞 1 次破除并停步，且扣 -1 元宝过路费！'
+                    : `🧱 当前存在峭壁迷宫高墙（耐久 ×${wallDur}）：撞击 1 次破除并停步！`}
+                </p>
+              );
+            }
+            if (isMazeSlot && info.index <= goalIdx && !(info.index === goalIdx && isShortMap)) {
+              return (
+                <p className="mt-1 font-semibold text-emerald-300">
+                  ✨ 空置咽喉位：落脚可免费获 1 张路障卡（满手转 +1 元宝）；在此筑墙将自动加固为 ×2 耐久！
+                </p>
+              );
+            }
+            return null;
+          })()}
           {view.tiles[info.index]?.hasDarkRift && (
             <p className="mt-1 font-semibold text-fuchsia-300">
               {view.tiles[info.index]?.darkRiftOwnerId && view.tiles[info.index]?.darkRiftOwnerId === myPlayerId

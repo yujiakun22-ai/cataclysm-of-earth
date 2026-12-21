@@ -392,10 +392,69 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           if (!dyn.hasMazeWall && !dyn.hasDarkRift && !dyn.ghostPrankBy && !dyn.ownerPlayerId) return null;
           const pt = tilePoint(idx);
           const owner = dyn.ownerPlayerId ? view.players.find((p) => p.id === dyn.ownerPlayerId) : null;
+          const wallDur = dyn.hasMazeWall ? Math.max(1, dyn.mazeWallDurability ?? 1) : 0;
+          const isReinforcedWall = wallDur >= 2;
           return (
             <g key={`dyn_${idx}`} transform={`translate(${pt.x} ${pt.y})`}>
               {dyn.hasMazeWall && (
-                <rect x="-18" y="-28" width="36" height="22" rx="4" fill="#ea580c" stroke="#ffedd5" strokeWidth="2" />
+                isReinforcedWall ? (
+                  <g>
+                    {/* Fortified golden-iron maze_slot battlement (durability >= 2) */}
+                    <rect
+                      x="-22"
+                      y="-33"
+                      width="44"
+                      height="27"
+                      rx="5"
+                      fill="#451a03"
+                      stroke="#fde047"
+                      strokeWidth="2.4"
+                    />
+                    <rect
+                      x="-18"
+                      y="-29"
+                      width="36"
+                      height="19"
+                      rx="3"
+                      fill="#d97706"
+                      fillOpacity="0.88"
+                      stroke="#fef08a"
+                      strokeWidth="1.2"
+                    />
+                    {/* Twin iron flank merlons */}
+                    <rect x="-22" y="-38" width="9" height="6" rx="1.5" fill="#92400e" stroke="#fde047" strokeWidth="1.4" />
+                    <rect x="-4.5" y="-38" width="9" height="6" rx="1.5" fill="#92400e" stroke="#fde047" strokeWidth="1.4" />
+                    <rect x="13" y="-38" width="9" height="6" rx="1.5" fill="#92400e" stroke="#fde047" strokeWidth="1.4" />
+                    {/* Crisp x2 durability shield badge */}
+                    <rect
+                      x="-18"
+                      y="-55"
+                      width="36"
+                      height="16"
+                      rx="8"
+                      fill="rgba(28, 17, 4, 0.96)"
+                      stroke="#fde047"
+                      strokeWidth="1.6"
+                    />
+                    <text
+                      y="-43.5"
+                      textAnchor="middle"
+                      fill="#fef08a"
+                      fontSize="10.5"
+                      fontWeight="900"
+                    >
+                      🛡️×{wallDur}
+                    </text>
+                  </g>
+                ) : (
+                  <g>
+                    <rect x="-18" y="-28" width="36" height="22" rx="4" fill="#ea580c" stroke="#ffedd5" strokeWidth="2" />
+                    <line x1="-18" y1="-17" x2="18" y2="-17" stroke="#9a3412" strokeWidth="1.4" />
+                    <line x1="0" y1="-28" x2="0" y2="-17" stroke="#9a3412" strokeWidth="1.4" />
+                    <line x1="-8" y1="-17" x2="-8" y2="-6" stroke="#9a3412" strokeWidth="1.4" />
+                    <line x1="8" y1="-17" x2="8" y2="-6" stroke="#9a3412" strokeWidth="1.4" />
+                  </g>
+                )
               )}
               {dyn.hasDarkRift && (
                 <ellipse cy="-14" rx="16" ry="7" fill="#581c87" stroke="#f43f5e" strokeWidth="2.5" />

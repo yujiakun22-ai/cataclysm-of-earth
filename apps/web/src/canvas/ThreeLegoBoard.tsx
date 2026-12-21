@@ -151,7 +151,10 @@ interface PawnRecord {
 
 interface TileEntityRecord {
   hasMazeWall: boolean;
-  wallMesh: THREE.Mesh | null;
+  mazeWallDurability: number;
+  wallGroup: THREE.Group | null;
+  wallBadgeEl: HTMLDivElement | null;
+  wallWorldPos: THREE.Vector3 | null;
   hasDarkRift: boolean;
   riftGroup: THREE.Group | null;
   ghostPrankBy: string | null;
@@ -227,7 +230,11 @@ function prefersReducedMotion(): boolean {
   }
 }
 
-function disposeObject3D(root: THREE.Object3D, skipTextures?: Set<THREE.Texture>): void {
+function disposeObject3D(
+  root: THREE.Object3D,
+  skipTextures?: Set<THREE.Texture>,
+  skipMaterials?: Set<THREE.Material>,
+): void {
   const disposedGeos = new Set<THREE.BufferGeometry>();
   const disposedMats = new Set<THREE.Material>();
   root.traverse((obj) => {
@@ -246,7 +253,7 @@ function disposeObject3D(root: THREE.Object3D, skipTextures?: Set<THREE.Texture>
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (!m || disposedMats.has(m)) continue;
+        if (!m || disposedMats.has(m) || skipMaterials?.has(m)) continue;
         disposedMats.add(m);
         for (const key of ['map', 'bumpMap', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap'] as const) {
           if (key in m) {
@@ -893,6 +900,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
     const cyanBeamTex = createLightBeamTexture('#22d3ee');
     const goldBeamTex = createLightBeamTexture('#fde047');
     const trackedTexSet = new Set<THREE.Texture>([...spire.textures, cyanBeamTex, goldBeamTex]);
+    const sharedMatSet = new Set<THREE.Material>([spire.brassMat]);
 
     // Dedicated goal overlay layer (short-map fogged tiles + movable summit crown/golden beacon)
     const goalVisualGroup = new THREE.Group();
@@ -1487,7 +1495,8 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       for (const tile of BOARD_TILES) {
         const idx = tile.index;
         const dyn = idx <= goalIdx ? curView.tiles[idx] : undefined;
-        const wantWall = Boolean(dyn?.hasMazeWall);
+        const wantWallDur = dyn?.hasMazeWall ? Math.max(1, dyn.mazeWallDurability ?? 1) : 0;
+        const wantWall = wantWallDur > 0;
         const wantRift = Boolean(dyn?.hasDarkRift);
         const wantGhost = dyn?.ghostPrankBy ?? null;
         const wantOwner = dyn?.ownerPlayerId ?? null;
@@ -1497,20 +1506,20 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         let rec = tileEntityMap.get(idx);
         if (!wantAny) {
           if (rec) {
-            if (rec.wallMesh) {
-              disposeObject3D(rec.wallMesh, trackedTexSet);
-              tileEntitiesGroup.remove(rec.wallMesh);
+            if (rec.wallGroup) {
+              disposeObject3D(rec.wallGroup, trackedTexSet, sharedMatSet);
+              tileEntitiesGroup.remove(rec.wallGroup);
             }
             if (rec.riftGroup) {
-              disposeObject3D(rec.riftGroup, trackedTexSet);
+              disposeObject3D(rec.riftGroup, trackedTexSet, sharedMatSet);
               tileEntitiesGroup.remove(rec.riftGroup);
             }
             if (rec.wispMesh) {
-              disposeObject3D(rec.wispMesh, trackedTexSet);
+              disposeObject3D(rec.wispMesh, trackedTexSet, sharedMatSet);
               tileEntitiesGroup.remove(rec.wispMesh);
             }
             if (rec.flagGroup) {
-              disposeObject3D(rec.flagGroup, trackedTexSet);
+              disposeObject3D(rec.flagGroup, trackedTexSet, sharedMatSet);
               tileEntitiesGroup.remove(rec.flagGroup);
             }
             tileEntityMap.delete(idx);
@@ -1521,7 +1530,10 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         if (!rec) {
           rec = {
             hasMazeWall: false,
-            wallMesh: null,
+            mazeWallDurability: 0,
+            wallGroup: null,
+            wallBadgeEl: null,
+            wallWorldPos: null,
             hasDarkRift: false,
             riftGroup: null,
             ghostPrankBy: null,
@@ -1537,29 +1549,106 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
         const pose = tileWorldPose(idx);
         const s = pose.scale;
 
-        if (wantWall !== rec.hasMazeWall) {
+        if (wantWall !== rec.hasMazeWall || wantWallDur !== rec.mazeWallDurability) {
           rec.hasMazeWall = wantWall;
+          rec.mazeWallDurability = wantWallDur;
+          if (rec.wallGroup) {
+            disposeObject3D(rec.wallGroup, trackedTexSet, sharedMatSet);
+            tileEntitiesGroup.remove(rec.wallGroup);
+            rec.wallGroup = null;
+            rec.wallBadgeEl = null;
+            rec.wallWorldPos = null;
+          }
           if (wantWall) {
-            const wall = new THREE.Mesh(
-              new THREE.BoxGeometry(0.24 * s, 0.56 * s, 0.86 * s),
-              new THREE.MeshPhysicalMaterial({
-                color: 0xea7a26,
-                emissive: 0xd95a11,
-                emissiveIntensity: 0.45,
-                roughness: 0.3,
-                metalness: 0.25,
-                clearcoat: 0.55,
-              }),
-            );
-            wall.position.set(pose.x, pose.y + 0.12 + 0.28 * s, pose.z);
-            wall.rotation.y = pose.angle;
-            wall.castShadow = true;
-            tileEntitiesGroup.add(wall);
-            rec.wallMesh = wall;
-          } else if (rec.wallMesh) {
-            disposeObject3D(rec.wallMesh, trackedTexSet);
-            tileEntitiesGroup.remove(rec.wallMesh);
-            rec.wallMesh = null;
+            const wg = new THREE.Group();
+            wg.position.set(pose.x, pose.y + 0.12, pose.z);
+            wg.rotation.y = pose.angle;
+
+            if (wantWallDur >= 2) {
+              // Reinforced maze_slot golden-iron battlement (catches procedural PMREM IBL highlights!)
+              const goldArmorMat = new THREE.MeshPhysicalMaterial({
+                color: 0xd99b26,
+                emissive: 0xb45309,
+                emissiveIntensity: 0.62,
+                roughness: 0.22,
+                metalness: 0.78,
+                clearcoat: 0.85,
+              });
+              const ironTrimMat = new THREE.MeshStandardMaterial({
+                color: 0x263240,
+                roughness: 0.34,
+                metalness: 0.84,
+              });
+              const core = new THREE.Mesh(new THREE.BoxGeometry(0.28 * s, 0.64 * s, 0.9 * s), goldArmorMat);
+              core.position.y = 0.32 * s;
+              core.castShadow = true;
+              wg.add(core);
+
+              // Forged-iron flank buttresses & top golden crenellations
+              for (const dir of [-1, 1]) {
+                const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.34 * s, 0.72 * s, 0.16 * s), ironTrimMat);
+                pillar.position.set(0, 0.36 * s, dir * 0.38 * s);
+                pillar.castShadow = true;
+                wg.add(pillar);
+              }
+              for (const mz of [-0.28, 0, 0.28]) {
+                const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.24 * s, 0.14 * s, 0.16 * s), goldArmorMat);
+                merlon.position.set(0, 0.71 * s, mz * s);
+                wg.add(merlon);
+              }
+
+              const badgeEl = document.createElement('div');
+              badgeEl.style.display = 'inline-flex';
+              badgeEl.style.alignItems = 'center';
+              badgeEl.style.gap = '2px';
+              badgeEl.style.padding = '1px 6px';
+              badgeEl.style.borderRadius = '999px';
+              badgeEl.style.background = 'rgba(28, 17, 4, 0.94)';
+              badgeEl.style.border = '1.5px solid #fde047';
+              badgeEl.style.color = '#fef08a';
+              badgeEl.style.fontSize = '10px';
+              badgeEl.style.fontWeight = '900';
+              badgeEl.style.whiteSpace = 'nowrap';
+              badgeEl.style.pointerEvents = 'none';
+              badgeEl.style.boxShadow = '0 3px 10px rgba(0, 0, 0, 0.72), 0 0 10px rgba(250, 204, 21, 0.45)';
+              badgeEl.style.transition = 'opacity 0.2s ease';
+              badgeEl.textContent = `🛡️×${wantWallDur}`;
+
+              const badgeObj = new CSS2DObject(badgeEl);
+              badgeObj.position.set(0, 0.94 * s, 0);
+              badgeObj.renderOrder = 20;
+              wg.add(badgeObj);
+
+              rec.wallBadgeEl = badgeEl;
+              rec.wallWorldPos = new THREE.Vector3(pose.x, pose.y + 0.12 + 0.94 * s, pose.z);
+            } else {
+              const wall = new THREE.Mesh(
+                new THREE.BoxGeometry(0.24 * s, 0.56 * s, 0.86 * s),
+                new THREE.MeshPhysicalMaterial({
+                  color: 0xea7a26,
+                  emissive: 0xd95a11,
+                  emissiveIntensity: 0.45,
+                  roughness: 0.3,
+                  metalness: 0.25,
+                  clearcoat: 0.55,
+                }),
+              );
+              wall.position.y = 0.28 * s;
+              wall.castShadow = true;
+              wg.add(wall);
+
+              if (tile.type === 'maze_slot') {
+                const plinth = new THREE.Mesh(
+                  new THREE.BoxGeometry(0.3 * s, 0.1 * s, 0.9 * s),
+                  spire.brassMat,
+                );
+                plinth.position.y = 0.05 * s;
+                wg.add(plinth);
+              }
+            }
+
+            tileEntitiesGroup.add(wg);
+            rec.wallGroup = wg;
           }
         }
 
@@ -1640,7 +1729,7 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             rec.ownerPlayerId = wantOwner;
             rec.ownerColorHex = wantOwnerColor;
           } else if (rec.flagGroup) {
-            disposeObject3D(rec.flagGroup, trackedTexSet);
+            disposeObject3D(rec.flagGroup, trackedTexSet, sharedMatSet);
             tileEntitiesGroup.remove(rec.flagGroup);
             rec.flagGroup = null;
             rec.pennantMat = null;
@@ -2419,6 +2508,12 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       for (const cRec of clusterRecords.values()) {
         const p = cRec.worldPos;
         cRec.pillBtn.classList.toggle('pawn-label-occluded', isPointBehindSpire(p.x, p.y, p.z, 0.3));
+      }
+      for (const tRec of tileEntityMap.values()) {
+        if (tRec.wallBadgeEl && tRec.wallWorldPos) {
+          const wp = tRec.wallWorldPos;
+          tRec.wallBadgeEl.classList.toggle('pawn-label-occluded', isPointBehindSpire(wp.x, wp.y, wp.z, 0.25));
+        }
       }
       const dp = spire.diceMesh.position;
       spire.diceNumEl.classList.toggle(
