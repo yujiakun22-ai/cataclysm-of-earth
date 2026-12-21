@@ -7,11 +7,13 @@ import {
   computeTruthGoldReward,
   detectTabooWhy,
   determineNextTimeOfDay,
+  hasExhaustedAllTruthTiers,
   mapD20Result,
 } from './engineRules.js';
 import { GameActionSchema, RoomConfigUpdateSchema } from '../types/protocol.js';
 import { createStarterDeck } from '../data/cards.js';
 import { BOARD_TILES, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
+import * as rolesModule from '../data/roles.js';
 import { formatRoleQuestDesc, getMidwayQuestTileIndex } from '../data/roles.js';
 import { ALL_HIDDEN_ATTACK_IDS } from '../data/hiddenAttacks.js';
 import { ALL_DARE_IDS } from '../data/dares.js';
@@ -112,7 +114,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const t1 = buildNextTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand,
       round: 2,
@@ -126,7 +127,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const fake1 = buildFakeTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand,
       round: 2,
@@ -139,7 +139,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const fake2 = buildFakeTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand,
       round: 3,
@@ -152,7 +151,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const t2 = buildNextTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand,
       round: 3,
@@ -164,7 +162,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const t3 = buildNextTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand,
       round: 4,
@@ -176,7 +173,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const t4 = buildNextTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand,
       round: 5,
@@ -205,7 +201,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const t1 = buildNextTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand: deck.slice(0, 3),
       round: 2,
@@ -216,7 +211,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     // With 1 card in hand, fake Tier 2 must reveal exactly 1 card with realistic non-fake UID
     const fake2Single = buildFakeTruthWithCards({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand: deck.slice(0, 1),
       round: 3,
@@ -232,7 +226,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     // Tier 4 fake truth must return tier 4 with decoy clueKeyword (not duplicate tier 3!)
     const fake3 = buildFakeTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand: deck.slice(0, 3),
       round: 4,
@@ -244,7 +237,6 @@ describe('engineRules (M2 full deck & mechanics)', () => {
 
     const fake4 = buildFakeTruthDisclosure({
       roleId: 'assassin',
-      raceId: 'fiend',
       gold: 3,
       hand: deck.slice(0, 3),
       round: 5,
@@ -268,5 +260,34 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     expect(formatRoleQuestDesc('demon_ranger', 29)).toContain('第 16 格');
     expect(formatRoleQuestDesc('demon_ranger', 19)).toContain('第 11 格');
     expect(formatRoleQuestDesc('kunlun_slave', 25)).toContain('第 14 格');
+  });
+
+  it('supports Phase 3 dead-code cleanup, truth tier exhaustion, proxyPlayerId protocol, and reworked tiles', () => {
+    // 1. 4-race zombie definitions removed
+    expect('RACE_DEFINITIONS' in rolesModule).toBe(false);
+
+    // 2. hasExhaustedAllTruthTiers checks tier >= 4
+    expect(hasExhaustedAllTruthTiers([])).toBe(false);
+    expect(hasExhaustedAllTruthTiers([{ id: 't3', tier: 3, round: 2, summary: 'tier3' }])).toBe(false);
+    expect(hasExhaustedAllTruthTiers([{ id: 't4', tier: 4, round: 3, summary: 'tier4' }])).toBe(true);
+
+    // 3. PLAY_CARD schema accepts optional proxyPlayerId for 借刀杀人
+    expect(
+      GameActionSchema.safeParse({
+        type: 'PLAY_CARD',
+        cardUid: 'card_borrow_1',
+        targetPlayerId: 'p_b',
+        proxyPlayerId: 'p_a',
+      }).success,
+    ).toBe(true);
+
+    // 4. All 9 maze_slot tiles and hazard tiles carry updated Phase 3 descriptions
+    const mazeSlots = BOARD_TILES.filter((t) => t.type === 'maze_slot');
+    expect(mazeSlots).toHaveLength(9);
+    expect(mazeSlots[0].description).toContain('耐久');
+    const hazardTiles = BOARD_TILES.filter((t) => t.type === 'hazard');
+    expect(hazardTiles.length).toBeGreaterThan(0);
+    expect(hazardTiles[0].description).toContain('60%');
+    expect(hazardTiles[0].description).toContain('40%');
   });
 });

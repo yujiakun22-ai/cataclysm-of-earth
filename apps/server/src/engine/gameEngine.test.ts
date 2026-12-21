@@ -291,6 +291,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(p0.questCompleted).toBe(true);
     expect(p0.gold).toBe(8); // 6 + 2 quest completion bonus!
 
+    engine.state.availableDares = ['heavy_burden', 'open_hand', 'duel_showdown'];
     expect(
       engine.handleAction(p0.id, {
         type: 'TRIGGER_GOLD_DARE',
@@ -1793,5 +1794,460 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(engine.tick(Date.now() + 5000)).toBe(true);
     expect(engine.state.pendingTileChoice).toBeNull();
     expect(p1.hand.length).toBe(p1HandBefore); // dead player did NOT get shop skip draw!
+  });
+
+  // =========================================================================
+  // Phase 3 (P2) Core Mechanics, Dead-Code Cleanup & Endgame Awards Tests
+  // =========================================================================
+
+  it('removes 4-race zombie fields and activates maze_slot landing rewards & durability-2 reinforced walls (Phase 3)', () => {
+    const engine = new GameRoomEngine('P3MAZE', '建筑师', 'sock_p3m', createSeededRng(3001));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [p0, p1, p2] = engine.state.players;
+    // 1. No raceId in server state or client view
+    const initView = projectRoomForViewer(engine.state, hostId, false);
+    expect('raceId' in p0).toBe(false);
+    expect('usedDemonMazeImmunity' in p0).toBe(false);
+    expect(initView.me && 'raceId' in initView.me).toBe(false);
+
+    // 2. Landing on empty maze_slot grants free barricade card when hand < 6, or +1 gold when hand >= 6
+    const mazeSlotTile = BOARD_TILES.find((t) => t.type === 'maze_slot' && t.index >= 4)!;
+    engine.state.activePlayerIndex = 0;
+    p0.position = mazeSlotTile.index - 2;
+    p0.hand = p0.hand.slice(0, 2);
+    p0.dayHasActedPrimary = false;
+    (engine as unknown as { rng: () => number }).rng = () => 0.1; // D20=3 -> +2 steps onto mazeSlotTile
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(mazeSlotTile.index);
+    expect(p0.hand).toHaveLength(3);
+    expect(p0.hand[p0.hand.length - 1].kind).toBe('chaos_maze');
+
+    // Hand full (>= 6) on empty maze_slot -> +1 gold fallback!
+    p0.hand = Array.from({ length: 6 }, (_, i) => ({
+      uid: `full_${i}`,
+      kind: 'chaos_treasure' as const,
+      family: 'chaos' as const,
+      name: `满手牌${i}`,
+      description: 'd',
+      requiresTarget: false,
+      isAttack: false,
+    }));
+    const goldBeforeFullSlot = p0.gold;
+    p0.position = mazeSlotTile.index - 2;
+    p0.dayHasActedPrimary = false;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(mazeSlotTile.index);
+    expect(p0.hand).toHaveLength(6);
+    expect(p0.gold).toBe(goldBeforeFullSlot + 1);
+    expect(p0.totalGoldEarned).toBeGreaterThanOrEqual(1);
+
+    // 3. Placing chaos_maze onto a maze_slot reinforces it to durability 2 (+ projected in ClientView)
+    p1.position = mazeSlotTile.index - 2; // leading opponent -> wall drops at p1.position + 2 === mazeSlotTile.index!
+    p2.position = 0;
+    p0.position = 0;
+    p0.cardsPlayedThisTurn = 0;
+    p0.hand[0] = {
+      uid: 'p3_maze_card',
+      kind: 'chaos_maze',
+      family: 'chaos',
+      name: '乐高迷宫卡',
+      description: 'wall',
+      requiresTarget: false,
+      isAttack: false,
+    };
+    expect(engine.handleAction(p0.id, { type: 'PLAY_CARD', cardUid: 'p3_maze_card' }).ok).toBe(true);
+    expect(engine.state.tiles[mazeSlotTile.index].hasMazeWall).toBe(true);
+    expect(engine.state.tiles[mazeSlotTile.index].mazeWallDurability).toBe(2);
+    expect(p0.mazeWallsPlaced).toBe(1);
+    expect(projectRoomForViewer(engine.state, hostId, false).tiles[mazeSlotTile.index].mazeWallDurability).toBe(2);
+
+    // First hit: stops at wall, deducts -1 gold toll, durability 2 -> 1, wall STILL stands!
+    engine.state.activePlayerIndex = 1;
+    p1.gold = 3;
+    p1.position = mazeSlotTile.index - 2;
+    p1.dayHasActedPrimary = false;
+    (engine as unknown as { rng: () => number }).rng = () => 0.5; // D20=11 -> 4 steps
+    expect(engine.handleAction(p1.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p1.position).toBe(mazeSlotTile.index);
+    expect(p1.gold).toBe(2); // -1 gold toll!
+    expect(engine.state.tiles[mazeSlotTile.index].hasMazeWall).toBe(true);
+    expect(engine.state.tiles[mazeSlotTile.index].mazeWallDurability).toBe(1);
+
+    // Second hit: stops at wall, deducts -1 gold toll, durability 1 -> 0, wall breaks!
+    // Must NOT award empty maze_slot pickup (free chaos_maze card or +1 gold refund) to the wall-breaker!
+    engine.state.activePlayerIndex = 2;
+    p2.gold = 2;
+    p2.hand = [
+      { uid: 'p2_h1', kind: 'uno_skip', family: 'uno', name: 'UNO1', description: 'u', requiresTarget: true, isAttack: false },
+      { uid: 'p2_h2', kind: 'uno_skip', family: 'uno', name: 'UNO2', description: 'u', requiresTarget: true, isAttack: false },
+    ];
+    p2.position = mazeSlotTile.index - 2;
+    p2.dayHasActedPrimary = false;
+    expect(engine.handleAction(p2.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p2.position).toBe(mazeSlotTile.index);
+    expect(p2.gold).toBe(1); // -1 gold toll (NOT refunded!)
+    expect(p2.hand).toHaveLength(1); // Lost 1 card to wall, did NOT receive a free barricade card!
+    expect(p2.hand.some((c) => c.kind === 'chaos_maze')).toBe(false);
+    expect(engine.state.tiles[mazeSlotTile.index].hasMazeWall).toBe(false);
+    expect(engine.state.tiles[mazeSlotTile.index].mazeWallDurability).toBe(0);
+  });
+
+  it('reworks hazard tiles into 60% risk (-2 tiles or -1 HP) vs 40% reward (+2 tiles & +2 gold) (Phase 3)', () => {
+    const engine = new GameRoomEngine('P3HAZ', '冒险家', 'sock_p3h', createSeededRng(3002));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const p0 = engine.state.players[0];
+    const hazardTile = BOARD_TILES.find((t) => t.type === 'hazard' && t.index >= 4 && t.index <= 45)!;
+    engine.state.activePlayerIndex = 0;
+
+    // Case A: hazardRoll = 0.1 (< 0.3) -> retreat 2 tiles, HP unchanged
+    p0.position = hazardTile.index - 2;
+    p0.hp = 5;
+    p0.dayHasActedPrimary = false;
+    const seqA = [0.1, 0.5, 0.1]; // [D20=3 (+2 steps), addLog rng, hazardRoll=0.1]
+    let iA = 0;
+    (engine as unknown as { rng: () => number }).rng = () => seqA[iA++] ?? 0.1;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(hazardTile.index - 2);
+    expect(p0.hp).toBe(5);
+
+    // Case B: hazardRoll = 0.45 (0.3..0.6) -> lose 1 HP, stays on hazardTile
+    // Also test lethal hazard log ordering: cause log (绝壁落石) precedes death log (💀)!
+    p0.position = hazardTile.index - 2;
+    p0.hp = 1;
+    p0.hasPactRevive = false;
+    p0.dayHasActedPrimary = false;
+    const logLenBeforeLethalHaz = engine.state.logs.length;
+    const seqB = [0.1, 0.5, 0.45]; // [D20=3 (+2 steps), addLog rng, hazardRoll=0.45]
+    let iB = 0;
+    (engine as unknown as { rng: () => number }).rng = () => seqB[iB++] ?? 0.45;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(hazardTile.index);
+    expect(p0.hp).toBe(0);
+    expect(p0.isAlive).toBe(false);
+    const hazLogs = engine.state.logs.slice(logLenBeforeLethalHaz);
+    const causeIdx = hazLogs.findIndex((l) => l.text.includes('绝壁落石'));
+    const deathIdx = hazLogs.findIndex((l) => l.text.includes('💀'));
+    expect(causeIdx).toBeGreaterThanOrEqual(0);
+    expect(deathIdx).toBeGreaterThan(causeIdx);
+    // Revive p0 for Case C
+    p0.isAlive = true;
+    p0.isGhost = false;
+    engine.state.activePlayerIndex = 0;
+
+    // Case C: hazardRoll = 0.8 (>= 0.6) -> +2 gold AND +2 tiles!
+    p0.position = hazardTile.index - 2;
+    p0.hp = 5;
+    p0.gold = 2;
+    p0.dayHasActedPrimary = false;
+    // Clear any walls/rifts on the next 2 tiles after hazardTile so movement is unobstructed
+    engine.state.tiles[hazardTile.index + 1].hasMazeWall = false;
+    engine.state.tiles[hazardTile.index + 2].hasMazeWall = false;
+    const seqC = [0.1, 0.5, 0.8]; // [D20=3 (+2 steps), addLog rng, hazardRoll=0.8]
+    let iC = 0;
+    (engine as unknown as { rng: () => number }).rng = () => seqC[iC++] ?? 0.8;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.gold).toBe(4);
+    expect(p0.position).toBe(hazardTile.index + 2);
+    expect(p0.hp).toBe(5);
+  });
+
+  it('applies real HP damage on attack breakthrough (<2 cards + all 4 tiers exhausted) and differentiates 借刀杀人 proxy rewards (Phase 3)', () => {
+    const engine = new GameRoomEngine('P3ATK', '谋士', 'sock_p3a', createSeededRng(3003));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [p0, p1, p2, p3] = engine.state.players;
+    engine.state.activePlayerIndex = 0;
+    p0.roleId = 'mage';
+    p1.roleId = 'thief';
+    p2.roleId = 'demon_ranger';
+
+    // 1. Breakthrough real HP damage when defender has <2 cards AND all 4 truth tiers exhausted
+    p1.hasShield = false;
+    p1.hp = 5;
+    p1.hand = p1.hand.slice(0, 1); // < 2 cards
+    p1.truthDisclosures = [
+      { id: 'd1', tier: 1, round: 1, summary: 't1' },
+      { id: 'd2', tier: 2, round: 1, summary: 't2' },
+      { id: 'd3', tier: 3, round: 2, summary: 't3' },
+      { id: 'd4', tier: 4, round: 2, summary: 't4' },
+    ];
+    p0.cardsPlayedThisTurn = 0;
+    p0.hand.unshift({
+      uid: 'stk_break_1',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♠A',
+      description: 'atk',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    expect(engine.handleAction(p0.id, { type: 'PLAY_CARD', cardUid: 'stk_break_1', targetPlayerId: p1.id }).ok).toBe(true);
+    const viewBeforeDef = projectRoomForViewer(engine.state, p1.id, false);
+    expect(viewBeforeDef.activeInterrupt?.kind).toBe('DEFEND_CHOICE');
+    if (viewBeforeDef.activeInterrupt?.kind === 'DEFEND_CHOICE') {
+      expect(viewBeforeDef.activeInterrupt.canDiscardAll).toBe(false);
+      expect(viewBeforeDef.activeInterrupt.willDealRealDamage).toBe(true);
+    }
+    expect(engine.handleAction(p1.id, { type: 'DEFEND_CHOICE', choice: 'TRUTH' }).ok).toBe(true);
+    expect(p1.hp).toBe(4); // Real 1 HP damage dealt!
+    expect(p0.damageDealt).toBe(1);
+    expect(p1.truthDefensesCount).toBe(1);
+
+    // 2. FAKE_TRUTH with 1 card (stratagem_deceive) + 4 tiers exhausted ALSO takes 1 real HP damage (no bluff leak)
+    // Verify lethal breakthrough log ordering: cause log (破防实伤) precedes death log (💀)!
+    p1.hp = 1;
+    p1.hasPactRevive = false;
+    p1.hand = [
+      {
+        uid: 'dec_break',
+        kind: 'stratagem_deceive',
+        family: 'stratagem',
+        name: '瞒天过海',
+        description: 'bluff',
+        requiresTarget: false,
+        isAttack: false,
+      },
+    ];
+    p0.cardsPlayedThisTurn = 0;
+    p0.hand.unshift({
+      uid: 'stk_break_2',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♥A',
+      description: 'atk',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    const logLenBeforeBreak = engine.state.logs.length;
+    expect(engine.handleAction(p0.id, { type: 'PLAY_CARD', cardUid: 'stk_break_2', targetPlayerId: p1.id }).ok).toBe(true);
+    expect(engine.handleAction(p1.id, { type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' }).ok).toBe(true);
+    expect(p1.hp).toBe(0); // Still took 1 real HP damage!
+    expect(p1.isAlive).toBe(false);
+    expect(p0.damageDealt).toBe(2);
+    const breakLogs = engine.state.logs.slice(logLenBeforeBreak);
+    const breakCauseIdx = breakLogs.findIndex((l) => l.text.includes('破防实伤'));
+    const breakDeathIdx = breakLogs.findIndex((l) => l.text.includes('💀'));
+    expect(breakCauseIdx).toBeGreaterThanOrEqual(0);
+    expect(breakDeathIdx).toBeGreaterThan(breakCauseIdx);
+    // Revive p1 for 借刀杀人 tests below
+    p1.isAlive = true;
+    p1.isGhost = false;
+    p1.hp = 3;
+
+    // 3. stratagem_borrow_knife: reject invalid proxy (self or target), accept explicit proxyPlayerId, reward proxy on DISCARD_ALL
+    p0.cardsPlayedThisTurn = 0;
+    p0.hand.unshift({
+      uid: 'borrow_explicit',
+      kind: 'stratagem_borrow_knife',
+      family: 'stratagem',
+      name: '借刀杀人',
+      description: 'proxy attack',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    // Reject self or target as proxy
+    expect(
+      engine.handleAction(p0.id, {
+        type: 'PLAY_CARD',
+        cardUid: 'borrow_explicit',
+        targetPlayerId: p1.id,
+        proxyPlayerId: p0.id,
+      }).ok,
+    ).toBe(false);
+    expect(
+      engine.handleAction(p0.id, {
+        type: 'PLAY_CARD',
+        cardUid: 'borrow_explicit',
+        targetPlayerId: p1.id,
+        proxyPlayerId: p1.id,
+      }).ok,
+    ).toBe(false);
+
+    // Valid explicit proxy p2 attacking target p1 (give p1 >= 2 cards so DISCARD_ALL is legal)
+    p1.hasShield = false;
+    p1.hand = [
+      { uid: 'd_a', kind: 'uno_skip', family: 'uno', name: 'UNO1', description: 'u', requiresTarget: true, isAttack: false },
+      { uid: 'd_b', kind: 'uno_skip', family: 'uno', name: 'UNO2', description: 'u', requiresTarget: true, isAttack: false },
+    ];
+    const proxyGoldBefore = p2.gold;
+    const proxyHandBefore = p2.hand.length;
+    expect(
+      engine.handleAction(p0.id, {
+        type: 'PLAY_CARD',
+        cardUid: 'borrow_explicit',
+        targetPlayerId: p1.id,
+        proxyPlayerId: p2.id,
+      }).ok,
+    ).toBe(true);
+
+    const borrowView = projectRoomForViewer(engine.state, p1.id, false);
+    expect(borrowView.activeInterrupt?.kind).toBe('DEFEND_CHOICE');
+    if (borrowView.activeInterrupt?.kind === 'DEFEND_CHOICE') {
+      expect(borrowView.activeInterrupt.proxyPlayerId).toBe(p2.id);
+      expect(borrowView.activeInterrupt.proxyPlayerName).toBe(p2.name);
+      expect(borrowView.activeInterrupt.willDealRealDamage).toBeUndefined();
+    }
+    expect(engine.handleAction(p1.id, { type: 'DEFEND_CHOICE', choice: 'DISCARD_ALL' }).ok).toBe(true);
+    expect(p1.hand).toHaveLength(0);
+    expect(p2.gold).toBe(proxyGoldBefore + 1); // Proxy A rewarded +1 gold!
+    expect(p2.hand.length).toBe(proxyHandBefore + 1); // Proxy A drew 1 card!
+
+    // 4. Backward compatibility: omitting proxyPlayerId auto-picks leading rival (not self, not target)
+    p3.position = 25;
+    p2.position = 5;
+    p1.hasShield = false;
+    p1.hand = [
+      { uid: 'd_c', kind: 'uno_skip', family: 'uno', name: 'UNO3', description: 'u', requiresTarget: true, isAttack: false },
+      { uid: 'd_d', kind: 'uno_skip', family: 'uno', name: 'UNO4', description: 'u', requiresTarget: true, isAttack: false },
+    ];
+    p0.cardsPlayedThisTurn = 0;
+    p0.hand.unshift({
+      uid: 'borrow_auto',
+      kind: 'stratagem_borrow_knife',
+      family: 'stratagem',
+      name: '借刀杀人',
+      description: 'proxy auto',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    const p3GoldBefore = p3.gold;
+    const p3HandBefore = p3.hand.length;
+    expect(
+      engine.handleAction(p0.id, {
+        type: 'PLAY_CARD',
+        cardUid: 'borrow_auto',
+        targetPlayerId: p1.id,
+      }).ok,
+    ).toBe(true);
+    const autoBorrowView = projectRoomForViewer(engine.state, p1.id, false);
+    if (autoBorrowView.activeInterrupt?.kind === 'DEFEND_CHOICE') {
+      expect(autoBorrowView.activeInterrupt.proxyPlayerId).toBe(p3.id);
+    }
+    expect(engine.handleAction(p1.id, { type: 'DEFEND_CHOICE', choice: 'DISCARD_ALL' }).ok).toBe(true);
+    expect(p3.gold).toBe(p3GoldBefore + 1);
+    expect(p3.hand.length).toBe(p3HandBefore + 1);
+  });
+
+  it('projects ranked gameOverStandings, secret quest details, and dynamic matchAwards strictly at GAME_OVER (Phase 3)', () => {
+    const engine = new GameRoomEngine('P3AWD', '长老一号', 'sock_p3aw', createSeededRng(3004));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const [p0, p1, p2, p3] = engine.state.players;
+    p0.roleId = 'immortal_elder';
+    p1.roleId = 'mage';
+    p2.roleId = 'assassin';
+    p3.roleId = 'demon_ranger';
+
+    // Mid-game anti-cheat check: standings & awards MUST NOT be projected before GAME_OVER!
+    const midView = projectRoomForViewer(engine.state, hostId, false);
+    expect(midView.gameOverStandings).toBeUndefined();
+    expect(midView.matchAwards).toBeUndefined();
+
+    // Generate authentic match telemetry:
+    // 1. Elder p0 misjudges righteous Mage p1 in night -> thunderMisjudgeCount === 1
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    expect(
+      engine.handleAction(p0.id, { type: 'NIGHT_SKILL', skillAction: 'SECONDARY', targetPlayerId: p1.id }).ok,
+    ).toBe(true);
+    for (const p of [p1, p2, p3]) {
+      engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    }
+    expect(p0.thunderMisjudgeCount).toBe(1);
+
+    // 2. p1 triggers "why" alarm twice -> whyTrapsTriggered === 2
+    engine.triggerWhyAlarm(p1, '测试脱口而出为什么');
+    engine.triggerWhyAlarm(p1, '再次测试脱口而出为什么');
+    expect(p1.whyTrapsTriggered).toBe(2);
+
+    // 3. Set realistic progression & trigger Finale -> finish as GAME_OVER with p3 (seat 3) as champion!
+    // Seat 0 (p0): eliminated early at round 2
+    p0.isAlive = false;
+    p0.isGhost = true;
+    p0.hp = 0;
+    p0.eliminatedRound = 2;
+    p0.position = 12;
+
+    // Seat 1 (p1): alive ghost (did not reach finale)
+    p1.isAlive = true;
+    p1.position = 20;
+    p1.hp = 3;
+    p1.totalGoldEarned = 9;
+    p1.truthDefensesCount = 3;
+
+    // Seat 2 (p2): finalist (runner-up) with high damageDealt & mazeWallsPlaced
+    p2.isAlive = true;
+    p2.position = 45;
+    p2.hp = 4;
+    p2.damageDealt = 6;
+    p2.mazeWallsPlaced = 2;
+    p2.questCompleted = true;
+    p2.hasSummitMark = true;
+
+    // Seat 3 (p3): summit leader & ultimate Champion (proves sorting is NOT seat order!)
+    p3.isAlive = true;
+    p3.position = 59;
+    p3.hp = 5;
+    p3.gold = 7;
+    p3.totalGoldEarned = 14;
+    p3.questCompleted = true;
+    p3.hasSummitMark = true;
+
+    expect(engine.triggerChuangjieFinale(p3.id, '冲顶开启决赛')).toBe(true);
+    expect(p3.reachedFinale).toBe(true);
+    expect(p2.reachedFinale).toBe(true);
+    expect(p1.reachedFinale).toBe(false);
+
+    // Finalize GAME_OVER with p3 as champion
+    engine.state.phase = 'GAME_OVER';
+    engine.state.winnerIds = [p3.id];
+    engine.state.winReason = `${p3.name} 夺得创界山总冠军！`;
+
+    const overView = projectRoomForViewer(engine.state, hostId, false);
+    expect(overView.gameOverStandings).toBeDefined();
+    expect(overView.gameOverStandings).toHaveLength(4);
+
+    // Strict rank ordering: Champion (p3) -> Finalist (p2) -> Alive Ghost (p1) -> Eliminated (p0)
+    const standings = overView.gameOverStandings!;
+    expect(standings.map((s) => s.playerId)).toEqual([p3.id, p2.id, p1.id, p0.id]);
+    expect(standings.map((s) => s.rank)).toEqual([1, 2, 3, 4]);
+    expect(standings.map((s) => s.statusTag)).toEqual(['champion', 'finalist', 'ghost', 'eliminated']);
+    expect(standings[0].secretQuestCompleted).toBe(true);
+    expect(standings[0].secretQuestTitle).toContain('秘密任务');
+    expect(standings[0].secretQuestDesc.length).toBeGreaterThan(4);
+    expect(standings[3].isAlive).toBe(false);
+
+    // Match awards: 3..6 dynamic party awards reflecting real telemetry!
+    expect(overView.matchAwards).toBeDefined();
+    const awards = overView.matchAwards!;
+    expect(awards.length).toBeGreaterThanOrEqual(3);
+    expect(awards.length).toBeLessThanOrEqual(6);
+    const thunderAward = awards.find((a) => a.title === '天雷误伤王');
+    expect(thunderAward?.playerId).toBe(p0.id);
+    const alarmAward = awards.find((a) => a.title === '红警报常客');
+    expect(alarmAward?.playerId).toBe(p1.id);
+    const reaperAward = awards.find((a) => a.title === '暗夜收割机');
+    expect(reaperAward?.playerId).toBe(p2.id);
+    for (const a of awards) {
+      expect(a.id.length).toBeGreaterThan(0);
+      expect(a.icon.length).toBeGreaterThan(0);
+      expect(a.statLabel.length).toBeGreaterThan(0);
+      expect(a.roast.length).toBeGreaterThan(0);
+    }
   });
 });

@@ -1,11 +1,18 @@
-import { canDiscardAllToDefend, computeTruthGoldReward } from '../rules/engineRules.js';
-import { ROLE_DEFINITIONS } from '../data/roles.js';
+import {
+  canDiscardAllToDefend,
+  computeTruthGoldReward,
+  hasExhaustedAllTruthTiers,
+} from '../rules/engineRules.js';
+import { formatRoleQuestDesc, ROLE_DEFINITIONS } from '../data/roles.js';
 import {
   ROLE_IDS,
   type ActiveInterruptView,
   type BribeDemand,
   type ClientGameView,
   type DebriefItem,
+  type GameOverStandingEntry,
+  type GameOverStatusTag,
+  type MatchAwardEntry,
   type PlayerPrivateView,
   type PlayerPublicView,
   type RoleCompositionEntry,
@@ -95,25 +102,37 @@ function projectInterrupt(
 
   if (intr.kind === 'DEFEND_CHOICE') {
     const attacker = room.players.find((p) => p.id === intr.attackerId);
+    const proxy = intr.proxyPlayerId
+      ? room.players.find((p) => p.id === intr.proxyPlayerId)
+      : undefined;
     const defender = room.players.find((p) => p.id === intr.defenderId);
     const isDefenderViewer = viewerPlayerId === intr.defenderId;
     const defenderHasDeceive =
       isDefenderViewer && Boolean(defender?.hand.some((c) => c.kind === 'stratagem_deceive'));
+    const canDiscardAll = canDiscardAllToDefend(defender?.hand.length ?? 0);
+    const willDealRealDamage = Boolean(
+      defender &&
+        !canDiscardAll &&
+        hasExhaustedAllTruthTiers(defender.truthDisclosures) &&
+        intr.damage > 0,
+    );
 
     return {
       kind: 'DEFEND_CHOICE',
       attackerId: intr.attackerId,
       attackerName: attacker?.name ?? '神秘玩家',
+      ...(proxy ? { proxyPlayerId: proxy.id, proxyPlayerName: proxy.name } : {}),
       defenderId: intr.defenderId,
       defenderName: defender?.name ?? '玩家',
       sourceLabel: intr.sourceLabel,
       damage: intr.damage,
       remainingHits: intr.remainingHits,
-      canDiscardAll: canDiscardAllToDefend(defender?.hand.length ?? 0),
+      canDiscardAll,
       canFakeTruth: defenderHasDeceive,
       truthGoldReward: defender
         ? computeTruthGoldReward(defender.truthDisclosures, defender.roleExposedPublicly)
         : 0,
+      ...(willDealRealDamage ? { willDealRealDamage: true } : {}),
       partyTruthQuestion: intr.partyTruthQuestion,
       deadlineMs: intr.deadlineMs,
     };
@@ -132,6 +151,252 @@ function projectInterrupt(
     options: intr.options.map((o) => ({ id: o.id, text: o.text })),
     deadlineMs: intr.deadlineMs,
   };
+}
+
+function buildGameOverStandings(room: ServerRoomState): GameOverStandingEntry[] {
+  const winnerSet = new Set(room.winnerIds);
+  const goalIdx = room.config.goalTileIndex;
+
+  const sorted = [...room.players].sort((a, b) => {
+    const aWin = winnerSet.has(a.id) ? 0 : 1;
+    const bWin = winnerSet.has(b.id) ? 0 : 1;
+    if (aWin !== bWin) return aWin - bWin;
+
+    const aFin = a.reachedFinale ? 0 : 1;
+    const bFin = b.reachedFinale ? 0 : 1;
+    if (aFin !== bFin) return aFin - bFin;
+
+    const aAlive = a.isAlive ? 0 : 1;
+    const bAlive = b.isAlive ? 0 : 1;
+    if (aAlive !== bAlive) return aAlive - bAlive;
+
+    if (!a.isAlive && !b.isAlive) {
+      const aRound = a.eliminatedRound ?? 0;
+      const bRound = b.eliminatedRound ?? 0;
+      if (aRound !== bRound) return bRound - aRound;
+    }
+
+    if (a.position !== b.position) return b.position - a.position;
+    if (a.hp !== b.hp) return b.hp - a.hp;
+    if (a.gold !== b.gold) return b.gold - a.gold;
+    return b.totalGoldEarned - a.totalGoldEarned;
+  });
+
+  return sorted.map((p, idx) => {
+    const roleDef = ROLE_DEFINITIONS[p.roleId];
+    const statusTag: GameOverStatusTag = winnerSet.has(p.id)
+      ? 'champion'
+      : p.reachedFinale
+        ? 'finalist'
+        : !p.isAlive
+          ? 'eliminated'
+          : 'ghost';
+    return {
+      rank: idx + 1,
+      playerId: p.id,
+      name: p.name,
+      roleId: p.roleId,
+      isAlive: p.isAlive,
+      position: p.position,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      gold: p.gold,
+      statusTag,
+      hasSummitMark: p.hasSummitMark,
+      secretQuestTitle: `${roleDef.name}·秘密任务`,
+      secretQuestDesc: formatRoleQuestDesc(p.roleId, goalIdx),
+      secretQuestCompleted: p.questCompleted,
+    };
+  });
+}
+
+function buildMatchAwards(room: ServerRoomState): MatchAwardEntry[] {
+  if (room.players.length === 0) return [];
+
+  interface CandidateAward {
+    id: string;
+    icon: string;
+    title: string;
+    priority: number;
+    player: ServerPlayerState;
+    statValue: number;
+    statLabel: string;
+    roast: string;
+  }
+
+  const pickTop = (
+    metric: (p: ServerPlayerState) => number,
+    minVal = 1,
+  ): { player: ServerPlayerState; value: number } | null => {
+    const ranked = [...room.players]
+      .map((p) => ({ player: p, value: metric(p) }))
+      .filter((x) => x.value >= minVal)
+      .sort((a, b) => b.value - a.value || b.player.position - a.player.position);
+    return ranked[0] ?? null;
+  };
+
+  const candidates: CandidateAward[] = [];
+
+  const misjudge = pickTop((p) => p.thunderMisjudgeCount, 1);
+  if (misjudge) {
+    candidates.push({
+      id: 'award_thunder_misjudge',
+      icon: '⚡',
+      title: '天雷误伤王',
+      priority: 10,
+      player: misjudge.player,
+      statValue: misjudge.value,
+      statLabel: `误劈正道 ${misjudge.value} 次`,
+      roast: '闭着眼睛劈正道，手牌清空还自罚冰锐！',
+    });
+  }
+
+  const alarm = pickTop((p) => p.whyTrapsTriggered, 1);
+  if (alarm) {
+    candidates.push({
+      id: 'award_why_alarm',
+      icon: '🚨',
+      title: '红警报常客',
+      priority: 9,
+      player: alarm.player,
+      statValue: alarm.value,
+      statLabel: `触发警报 ${alarm.value} 次`,
+      roast: '展博刚说不准提那三个字，他偏要反复以身试法！',
+    });
+  }
+
+  const truth = pickTop((p) => p.truthDefensesCount, 1);
+  if (truth) {
+    candidates.push({
+      id: 'award_truth_talker',
+      icon: '🗣️',
+      title: '真心话话痨',
+      priority: 8,
+      player: truth.player,
+      statValue: truth.value,
+      statLabel: `真心话防御 ${truth.value} 次`,
+      roast: '情报都快抖成透明人了，依然坚决一张牌不弃！',
+    });
+  }
+
+  const dmg = pickTop((p) => p.damageDealt, 1);
+  if (dmg) {
+    candidates.push({
+      id: 'award_night_reaper',
+      icon: '🗡️',
+      title: '暗夜收割机',
+      priority: 7,
+      player: dmg.player,
+      statValue: dmg.value,
+      statLabel: `累计输出 ${dmg.value} 点伤害`,
+      roast: '客厅灯一关，全场血条集体坐过山车！',
+    });
+  }
+
+  const maze = pickTop((p) => p.mazeWallsPlaced, 1);
+  if (maze) {
+    candidates.push({
+      id: 'award_maze_architect',
+      icon: '🧱',
+      title: '迷宫建筑师',
+      priority: 6,
+      player: maze.player,
+      statValue: maze.value,
+      statLabel: `修建高墙 ${maze.value} 座`,
+      roast: '爬山不如搞基建，专在领跑者脸上盖违建！',
+    });
+  }
+
+  const gold = pickTop((p) => p.totalGoldEarned || p.gold, 1);
+  if (gold) {
+    candidates.push({
+      id: 'award_gold_vault',
+      icon: '💰',
+      title: '人形元宝库',
+      priority: 5,
+      player: gold.player,
+      statValue: gold.value,
+      statLabel:
+        gold.player.totalGoldEarned > 0
+          ? `累计入账 ${gold.player.totalGoldEarned} 元宝`
+          : `终局坐拥 ${gold.player.gold} 元宝`,
+      roast: '别人都在拼命登顶，只有他在专心致富！',
+    });
+  }
+
+  const cards = pickTop((p) => p.cardsPlayedCount, 1);
+  if (cards) {
+    candidates.push({
+      id: 'award_card_spammer',
+      icon: '🃏',
+      title: '出牌永动机',
+      priority: 4,
+      player: cards.player,
+      statValue: cards.value,
+      statLabel: `累计出牌 ${cards.value} 张`,
+      roast: '手牌绝不在手里过夜，见谁都要甩两张！',
+    });
+  }
+
+  const rush = pickTop((p) => p.position + 1, 1);
+  if (rush) {
+    candidates.push({
+      id: 'award_rush_king',
+      icon: '🏃',
+      title: '冲锋卷王',
+      priority: 3,
+      player: rush.player,
+      statValue: rush.value,
+      statLabel: `冲至第 ${rush.player.position + 1} 格`,
+      roast: '眼里只有创界山巅，谁挡路就从谁头顶迈过去！',
+    });
+  }
+
+  const tank = pickTop((p) => (p.isAlive ? p.hp : 0), 1);
+  if (tank) {
+    candidates.push({
+      id: 'award_iron_tank',
+      icon: '🛡️',
+      title: '铁血苟王',
+      priority: 2,
+      player: tank.player,
+      statValue: tank.value,
+      statLabel: `终局保留 ${tank.player.hp}/${tank.player.maxHp} 血`,
+      roast: '任凭全场刀光剑影，我自血条巍然不动！',
+    });
+  }
+
+  // Prefer distinct winners first so awards celebrate more players, then fill up to 3..6 awards
+  candidates.sort((a, b) => b.priority - a.priority || b.statValue - a.statValue);
+  const selected: CandidateAward[] = [];
+  const usedIds = new Set<string>();
+  const usedPlayers = new Set<string>();
+
+  for (const c of candidates) {
+    if (selected.length >= 6) break;
+    if (!usedPlayers.has(c.player.id)) {
+      selected.push(c);
+      usedIds.add(c.id);
+      usedPlayers.add(c.player.id);
+    }
+  }
+  for (const c of candidates) {
+    if (selected.length >= Math.min(6, Math.max(3, candidates.length))) break;
+    if (!usedIds.has(c.id)) {
+      selected.push(c);
+      usedIds.add(c.id);
+    }
+  }
+
+  return selected.map((c) => ({
+    id: c.id,
+    icon: c.icon,
+    title: c.title,
+    playerId: c.player.id,
+    playerName: c.player.name,
+    statLabel: c.statLabel,
+    roast: c.roast,
+  }));
 }
 
 /**
@@ -172,7 +437,6 @@ export function projectRoomForViewer(
     me = {
       playerId: selfPlayer.id,
       roleId: selfPlayer.roleId,
-      raceId: selfPlayer.raceId,
       hand: selfPlayer.hand,
       hiddenAttacks: [...selfPlayer.hiddenAttacks],
       pendingPactChoices: selfPlayer.pendingPactChoices ? [...selfPlayer.pendingPactChoices] : null,
@@ -250,7 +514,7 @@ export function projectRoomForViewer(
         debrief.push({
           id: `quest_${p.id}`,
           category: 'quest',
-          text: `🎯 ${p.name}（${ROLE_DEFINITIONS[p.roleId].name}）暗中完成了职业秘密任务！`,
+          text: `🎯 ${p.name}（${ROLE_DEFINITIONS[p.roleId].name}）暗中完成了秘密任务：${formatRoleQuestDesc(p.roleId, room.config.goalTileIndex)}`,
         });
       }
     }
@@ -279,6 +543,12 @@ export function projectRoomForViewer(
       (!isSpectator && Boolean(viewerPlayerId) && tile.darkRiftOwnerId === viewerPlayerId);
     sanitizedTiles[Number(key)] = {
       hasMazeWall: tile.hasMazeWall,
+      ...(tile.hasMazeWall
+        ? {
+            mazeWallDurability:
+              tile.mazeWallDurability && tile.mazeWallDurability > 0 ? tile.mazeWallDurability : 1,
+          }
+        : {}),
       ownerPlayerId: tile.ownerPlayerId,
       hasDarkRift: tile.hasDarkRift,
       ...(showRiftOwner && tile.darkRiftOwnerId ? { darkRiftOwnerId: tile.darkRiftOwnerId } : {}),
@@ -327,6 +597,12 @@ export function projectRoomForViewer(
     winnerIds: [...room.winnerIds],
     winReason: room.winReason,
     debrief,
+    ...(room.phase === 'GAME_OVER'
+      ? {
+          gameOverStandings: buildGameOverStandings(room),
+          matchAwards: buildMatchAwards(room),
+        }
+      : {}),
     logs: room.logs.slice(-45),
     chat: room.chat.slice(-45),
   };

@@ -29,10 +29,18 @@ const TILE_META: Record<TileType, { label: string; description: string; color: n
   draw: { label: '杂烩抽牌', description: '从公共混装牌堆摸取 2 张手牌', color: IRON_PALETTE.green },
   rent: { label: '关隘收租', description: '无人占领可花 2 元宝设关当房东；路过需向房东交 1 元宝', color: IRON_PALETTE.blue },
   event: { label: '展博突发事件', description: '触发陆展博离谱随机事件！', color: IRON_PALETTE.purple },
-  maze_slot: { label: '咽喉迷宫位', description: '易被迷宫卡砸下高墙封路；撞墙停步并弃 1 牌', color: IRON_PALETTE.orange },
+  maze_slot: {
+    label: '咽喉迷宫位',
+    description: '空位落脚免费获 1 张路障卡（满手牌转 +1 元宝）；在此建迷宫墙耐久加固为 2，撞墙额外扣 1 元宝',
+    color: IRON_PALETTE.orange,
+  },
   altar: { label: '神鬼祭坛', description: '可向 AI 展博献祭，获得元宝与随机庇护', color: IRON_PALETTE.red },
   shop: { label: '营地补给铺', description: '花 2 元宝补充护盾或摸 2 张精选牌', color: IRON_PALETTE.green },
-  hazard: { label: '绝壁裂隙带', description: '高风险冲刺格：随机落石退 1 格或借风势额外冲 2 格', color: IRON_PALETTE.volcano },
+  hazard: {
+    label: '绝壁裂隙带',
+    description: '高风险博弈格：60% 触发崩塌退 2 格或落石扣 1 血，40% 乘顺风冲 2 格并获 +2 元宝',
+    color: IRON_PALETTE.volcano,
+  },
   summit: { label: '凛冬创界山巅', description: '率先登顶第 60 格冰冠圣坛，即刻吹响飞跃创界山胜利号角！', color: IRON_PALETTE.gold },
 };
 
