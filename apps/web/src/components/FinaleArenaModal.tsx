@@ -29,6 +29,7 @@ const UNO_COLOR_ZH: Record<UnoBombColor, string> = {
 export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
   const { sendAction } = useGameStore();
   const [wildColor, setWildColor] = useState<UnoBombColor>('red');
+  const [ghostUnoColor, setGhostUnoColor] = useState<UnoBombColor>('blue');
   const [ghostTargetId, setGhostTargetId] = useState('');
   const [ghostBottleA, setGhostBottleA] = useState(0);
   const [ghostBottleB, setGhostBottleB] = useState(2);
@@ -141,6 +142,9 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       </div>
                       <div className="flex items-center gap-2 text-amber-300">
                         <span>筹码 {f.chips}</span>
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                          已押 {f.bet}
+                        </span>
                         {isOperating && (
                           <span
                             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black ${
@@ -197,18 +201,27 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       </div>
                     )}
 
-                    {isMe && finale.stage === 'BET_AND_SWAP' && !f.locked && (
+                    {isMe && finale.stage === 'BET_AND_SWAP' && !f.locked && (() => {
+                      const canRaise = f.chips >= f.raiseCost && f.raisesUsed < f.maxRaises;
+                      return (
                       <div className="mt-3 flex flex-wrap gap-2">
                         <span className="self-center text-[11px] text-stone-300">
                           点击上方扑克可暗换（剩 {f.swapsLeft} 次）
                         </span>
                         <button
+                          disabled={!canRaise}
                           onClick={() =>
                             sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_RAISE' })
                           }
-                          className="btn-tactile btn-tactile-amber ml-auto flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black"
+                          title={`投入 ${f.raiseCost} 筹码进入底池，立刻额外获得 +1 次暗换底牌机会，且同牌型平手时下注更高者胜（已用 ${f.raisesUsed}/${f.maxRaises} 次）`}
+                          className="btn-tactile btn-tactile-amber ml-auto flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <Coins className="h-3.5 w-3.5" /> 加注 +10
+                          <Coins className="h-3.5 w-3.5" />
+                          {f.raisesUsed >= f.maxRaises
+                            ? '加注已满'
+                            : f.chips < f.raiseCost
+                              ? `筹码不足(${f.raiseCost})`
+                              : `加注 +${f.raiseCost}（+1换牌）`}
                         </button>
                         <button
                           onClick={() =>
@@ -219,7 +232,8 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                           <Lock className="h-3.5 w-3.5" /> 锁定摊牌
                         </button>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -437,8 +451,12 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
             {/* 5 Bottles Row */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               {finale.bottles.map((b) => {
+                const alreadyPeeked = Boolean(b.knownLabel);
                 const canPeek =
-                  finale.isFinalist && finale.stage === 'PEEK_AND_BLUFF' && finale.peeksLeftForMe > 0;
+                  finale.isFinalist &&
+                  finale.stage === 'PEEK_AND_BLUFF' &&
+                  finale.peeksLeftForMe > 0 &&
+                  !alreadyPeeked;
                 const canClaim =
                   finale.isFinalist &&
                   finale.stage === 'CLAIM_BOTTLE' &&
@@ -457,9 +475,11 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                     className={`flex flex-col items-center rounded-2xl border-2 p-3 text-center transition ${
                       b.claimedByPlayerId === meId
                         ? 'border-emerald-400 bg-emerald-950/40'
-                        : canPeek || canClaim
-                          ? 'cursor-pointer border-amber-400/60 bg-black/40 hover:-translate-y-1 hover:border-amber-300'
-                          : 'border-stone-700 bg-black/35'
+                        : b.intelInvalidated
+                          ? 'border-fuchsia-400/75 bg-fuchsia-950/35'
+                          : canPeek || canClaim
+                            ? 'cursor-pointer border-amber-400/60 bg-black/40 hover:-translate-y-1 hover:border-amber-300'
+                            : 'border-stone-700 bg-black/35'
                     }`}
                   >
                     <Wine className="h-10 w-10" style={{ color: b.colorHex }} />
@@ -470,6 +490,10 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       <div className="mt-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-200">
                         {b.knownLabel} ({b.knownPoints}分)
                       </div>
+                    ) : b.intelInvalidated ? (
+                      <div className="mt-1 rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-black text-fuchsia-200">
+                        ❓ 已被幽灵调包（情报失效）
+                      </div>
                     ) : (
                       <div className="mt-1 text-[10px] text-stone-400">❓ 未偷看</div>
                     )}
@@ -479,11 +503,38 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       </div>
                     )}
                     {canPeek && <span className="mt-1 text-[10px] text-amber-300">点击偷看</span>}
+                    {finale.isFinalist && finale.stage === 'PEEK_AND_BLUFF' && alreadyPeeked && (
+                      <span className="mt-1 text-[10px] text-emerald-300">✓ 已偷看</span>
+                    )}
                     {canClaim && <span className="mt-1 text-[10px] text-emerald-300">点击抢瓶!</span>}
                   </button>
                 );
               })}
             </div>
+
+            {/* Finalist Bluff Bubbles */}
+            {finale.finalists.some((f) => f.bluffNote) && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-950/30 p-2.5">
+                <div className="mb-1.5 text-[11px] font-black text-amber-200">💬 心理战放话区（真假难辨！）</div>
+                <div className="flex flex-wrap gap-2">
+                  {finale.finalists
+                    .filter((f) => f.bluffNote)
+                    .map((f) => (
+                      <div
+                        key={f.playerId}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300/35 bg-black/45 px-2.5 py-1 text-[11px] text-amber-50"
+                      >
+                        <span
+                          className="inline-block h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: f.colorHex }}
+                        />
+                        <strong className="text-amber-300">{f.playerId === meId ? '你' : f.name}：</strong>
+                        <span>「{f.bluffNote}」</span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
 
             {/* Bluff controls + Finalist notes */}
             {finale.isFinalist && finale.stage !== 'REVEAL' && (
@@ -550,6 +601,28 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                   </div>
                 )}
 
+                {finale.id === 'uno_bomb' && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-purple-100">
+                    <span>选择【强制变色】目标颜色：</span>
+                    {(['red', 'blue', 'green', 'yellow'] as UnoBombColor[]).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        aria-label={`强制变色为${UNO_COLOR_ZH[c]}`}
+                        aria-pressed={ghostUnoColor === c}
+                        onClick={() => setGhostUnoColor(c)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-1 text-xs font-black transition ${
+                          ghostUnoColor === c
+                            ? 'scale-105 border-white shadow-md'
+                            : 'border-white/20 opacity-70 hover:opacity-100'
+                        } ${UNO_COLOR_BG[c]}`}
+                      >
+                        <span>{UNO_COLOR_ZH[c]}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {finale.id === 'bacardi_guess' && (
                   <div className="flex flex-wrap items-center gap-2 text-xs text-purple-100">
                     <span>操作酒瓶 A：</span>
@@ -558,8 +631,10 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       onChange={(e) => setGhostBottleA(Number(e.target.value))}
                       className="rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs"
                     >
-                      {[0, 1, 2, 3, 4].map((i) => (
-                        <option key={i} value={i}>{i + 1} 号瓶</option>
+                      {finale.bottles.map((b) => (
+                        <option key={b.index} value={b.index}>
+                          {b.index + 1} 号瓶·{b.colorName}{b.claimedByName ? '（已锁定）' : ''}
+                        </option>
                       ))}
                     </select>
                     <span>调包酒瓶 B：</span>
@@ -568,8 +643,10 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       onChange={(e) => setGhostBottleB(Number(e.target.value))}
                       className="rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs"
                     >
-                      {[0, 1, 2, 3, 4].map((i) => (
-                        <option key={i} value={i}>{i + 1} 号瓶</option>
+                      {finale.bottles.map((b) => (
+                        <option key={b.index} value={b.index}>
+                          {b.index + 1} 号瓶·{b.colorName}{b.claimedByName ? '（已锁定）' : ''}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -584,7 +661,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                           type: 'GHOST_INTERFERE',
                           ghostCardUid: gc.uid,
                           targetPlayerId: ghostTargetId || finale.finalistIds[0],
-                          chosenColor: wildColor,
+                          chosenColor: finale.id === 'uno_bomb' ? ghostUnoColor : wildColor,
                           bottleIndex: ghostBottleA,
                           secondBottleIndex: ghostBottleB,
                         })

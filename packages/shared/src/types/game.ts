@@ -112,6 +112,11 @@ export type GamePhase =
 
 export type TimeOfDay = 'DAY' | 'NIGHT';
 
+export interface PeekedPhaseForecast {
+  round: number;
+  timeOfDay: TimeOfDay;
+}
+
 export type BribeDemand = 'CONTROL_MAZE' | 'PEEK_NEXT_PHASE' | 'RIG_DRAW';
 
 export type TileType =
@@ -268,6 +273,7 @@ export interface PlayerPrivateView {
   questCompleted: boolean;
   inspectedRoles: Record<string, RoleId>;
   peekedNextTimeOfDay: TimeOfDay | null;
+  peekedForecast: PeekedPhaseForecast[];
   myCurrentBribe: { amount: number; demand: BribeDemand; targetPlayerId?: string } | null;
   isMutedByRole: boolean;
   canPlayDayAction: boolean;

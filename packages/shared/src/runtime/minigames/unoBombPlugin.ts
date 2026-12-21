@@ -17,22 +17,21 @@ const COLOR_ZH: Record<UnoBombColor, string> = {
   yellow: '黄色',
 };
 
-function buildUnoDeck(rng: () => number): UnoBombCard[] {
+function buildUnoDeck(rng: () => number, nextUid: () => string): UnoBombCard[] {
   const deck: UnoBombCard[] = [];
-  let seq = 0;
   const nums: Array<UnoBombCard['value']> = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
   for (const color of COLORS) {
     for (const v of nums) {
-      deck.push({ uid: `ub_${++seq}`, color, value: v, label: `${v}` });
+      deck.push({ uid: nextUid(), color, value: v, label: `${v}` });
     }
     for (let i = 0; i < 2; i++) {
-      deck.push({ uid: `ub_${++seq}`, color, value: '+2', label: '+2炸弹' });
-      deck.push({ uid: `ub_${++seq}`, color, value: 'reverse', label: '反转' });
-      deck.push({ uid: `ub_${++seq}`, color, value: 'skip', label: '跳过' });
+      deck.push({ uid: nextUid(), color, value: '+2', label: '+2炸弹' });
+      deck.push({ uid: nextUid(), color, value: 'reverse', label: '反转' });
+      deck.push({ uid: nextUid(), color, value: 'skip', label: '跳过' });
     }
   }
   for (let i = 0; i < 4; i++) {
-    deck.push({ uid: `ub_${++seq}`, color: 'wild', value: '+4', label: '+4超级炸弹' });
+    deck.push({ uid: nextUid(), color: 'wild', value: '+4', label: '+4超级炸弹' });
   }
   return shuffleArray(deck, rng);
 }
@@ -52,6 +51,7 @@ export class UnoBombFinaleSession implements FinaleSession {
   public readonly ghostHands: Record<string, GhostCardInstance[]>;
 
   private deck: UnoBombCard[];
+  private cardSeq = 0;
   private slots: UnoSlot[];
   private activeColor: UnoBombColor;
   private topCard: UnoBombCard;
@@ -73,12 +73,14 @@ export class UnoBombFinaleSession implements FinaleSession {
     this.finalistIds = finalists.map((f) => f.id);
     this.ghostIds = ghosts.map((g) => g.id);
     this.ghostHands = dealGhostCards('uno_bomb', this.ghostIds);
-    this.deck = buildUnoDeck(rng);
+    this.deck = buildUnoDeck(rng, () => this.nextCardUid());
 
     // Pick a non-wild top card
     const firstNonWildIdx = this.deck.findIndex((c) => c.color !== 'wild' && c.value !== '+2');
     this.topCard =
-      firstNonWildIdx >= 0 ? this.deck.splice(firstNonWildIdx, 1)[0] : { uid: 'ub_0', color: 'red', value: '5', label: '5' };
+      firstNonWildIdx >= 0
+        ? this.deck.splice(firstNonWildIdx, 1)[0]
+        : { uid: this.nextCardUid(), color: 'red', value: '5', label: '5' };
     this.activeColor = this.topCard.color === 'wild' ? 'red' : this.topCard.color;
 
     this.slots = finalists.map((f) => {
@@ -95,9 +97,14 @@ export class UnoBombFinaleSession implements FinaleSession {
     });
   }
 
+  private nextCardUid(): string {
+    this.cardSeq += 1;
+    return `ub_${this.cardSeq}`;
+  }
+
   private drawOne(): UnoBombCard {
     if (this.deck.length === 0) {
-      this.deck = buildUnoDeck(this.rng);
+      this.deck = buildUnoDeck(this.rng, () => this.nextCardUid());
     }
     return this.deck.pop()!;
   }

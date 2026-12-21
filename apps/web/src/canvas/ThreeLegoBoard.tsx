@@ -746,8 +746,12 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
       if (mePriv?.canPlayDayAction && !mePriv.dayHasActedPrimary && myPub?.isAlive && !myPub.isRooted) {
         const minS = myPub.isCursedDice ? 1 : 2;
         const maxS = myPub.isCursedDice ? 2 : 6;
+        const reachableSet = new Set<number>();
         for (let s = minS; s <= maxS; s++) {
-          const tIdx = Math.min(goalIdx, myPub.position + s);
+          const targetIdx = Math.min(goalIdx, myPub.position + s);
+          if (targetIdx !== myPub.position) reachableSet.add(targetIdx);
+        }
+        for (const tIdx of reachableSet) {
           const pose = tileWorldPose(tIdx);
           const dyn = curView.tiles[tIdx];
           const danger = Boolean(dyn?.hasDarkRift || dyn?.hasMazeWall);
@@ -1153,15 +1157,14 @@ export const ThreeLegoBoard = forwardRef<BoardPickerHandle, ThreeLegoBoardProps>
             meTag.textContent = '我';
             nameEl.appendChild(meTag);
             const labelTxt = document.createElement('span');
-            labelTxt.textContent = isCrowded ? styleDef.label : shortPawnName(player.name, 5);
+            labelTxt.textContent = shortPawnName(player.name, isCrowded ? 4 : 5);
             nameEl.appendChild(labelTxt);
           } else {
             const labelTxt = document.createElement('span');
-            labelTxt.textContent = isCrowded
-              ? canBePicked || isActive
-                ? shortPawnName(player.name, 3)
-                : shortPawnName(player.name, group.length >= 4 ? 1 : 2)
-              : shortPawnName(player.name, 5);
+            labelTxt.textContent = shortPawnName(
+              player.name,
+              isCrowded ? (canBePicked || isActive ? 4 : 3) : 5,
+            );
             nameEl.appendChild(labelTxt);
           }
 

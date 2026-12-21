@@ -38,6 +38,7 @@ interface BacardiSlot {
   colorHex: string;
   peeksLeft: number;
   peekedBottles: Record<number, BottleQuality>;
+  staleBottles: Record<number, boolean>;
   claimedBottleIndex: number | null;
   bluffNote: string | null;
   isSummitLeader: boolean;
@@ -53,6 +54,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
   private bottles: BottleState[];
   private slots: BacardiSlot[];
   private ghostPeeked: Record<string, Record<number, BottleQuality>> = {};
+  private ghostStale: Record<string, Record<number, boolean>> = {};
   private ghostHints: string[] = [];
   private ghostBanner: string | null = null;
   private revealEndMs: number | null = null;
@@ -90,6 +92,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
         colorHex: f.colorHex,
         peeksLeft: isLeader || f.hasSummitMark ? 2 : 1,
         peekedBottles: {},
+        staleBottles: {},
         claimedBottleIndex: null,
         bluffNote: null,
         isSummitLeader: isLeader,
@@ -106,7 +109,11 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       if (slot.peeksLeft <= 0) return { ok: false, error: '你的偷看次数已用完' };
       const idx = input.bottleIndex;
       if (idx === undefined || !this.bottles[idx]) return { ok: false, error: '无效的酒瓶编号' };
+      if (slot.peekedBottles[idx] !== undefined) {
+        return { ok: false, error: '你已经偷看过这瓶冰锐了，换一瓶偷看吧！' };
+      }
       slot.peekedBottles[idx] = this.bottles[idx].quality;
+      delete slot.staleBottles[idx];
       slot.peeksLeft -= 1;
 
       if (this.slots.every((s) => s.peeksLeft <= 0)) {
@@ -122,7 +129,10 @@ export class BacardiGuessFinaleSession implements FinaleSession {
     }
 
     if (input.action === 'BACARDI_CLAIM') {
-      if (this.stage === 'REVEAL') return { ok: false, error: '已开盖揭晓' };
+      if (this.stage === 'PEEK_AND_BLUFF') {
+        return { ok: false, error: '偷看阶段尚未结束，全员偷看完成后才能抢瓶锁定！' };
+      }
+      if (this.stage !== 'CLAIM_BOTTLE') return { ok: false, error: '已开盖揭晓' };
       const idx = input.bottleIndex;
       if (idx === undefined || !this.bottles[idx]) return { ok: false, error: '无效的酒瓶编号' };
       const bottle = this.bottles[idx];
@@ -152,13 +162,17 @@ export class BacardiGuessFinaleSession implements FinaleSession {
     if (!hand) return { ok: false, error: '你不是场外幽灵' };
     const cardIdx = hand.findIndex((c) => c.uid === input.ghostCardUid);
     if (cardIdx < 0) return { ok: false, error: '找不到该幽灵卡' };
-    const [card] = hand.splice(cardIdx, 1);
+    const card = hand[cardIdx];
 
     if (card.kind === 'GHOST_PEEK_BOTTLE') {
       const idx = input.bottleIndex ?? Math.floor(this.rng() * 5);
       const b = this.bottles[idx];
+      if (!b) return { ok: false, error: '无效的酒瓶编号' };
+      hand.splice(cardIdx, 1);
       if (!this.ghostPeeked[ghostId]) this.ghostPeeked[ghostId] = {};
+      if (!this.ghostStale[ghostId]) this.ghostStale[ghostId] = {};
       this.ghostPeeked[ghostId][idx] = b.quality;
+      delete this.ghostStale[ghostId][idx];
       const hint =
         input.hintText?.trim() ||
         `匿名幽灵弹幕：${idx + 1}号瓶【${b.colorName}】绝对大有文章！`;
@@ -169,14 +183,45 @@ export class BacardiGuessFinaleSession implements FinaleSession {
 
     if (card.kind === 'GHOST_SHUFFLE_TWO') {
       const a = input.bottleIndex ?? 0;
-      const b = input.secondBottleIndex !== undefined && input.secondBottleIndex !== a ? input.secondBottleIndex : (a + 1) % 5;
+      const b =
+        input.secondBottleIndex !== undefined && input.secondBottleIndex !== a
+          ? input.secondBottleIndex
+          : (a + 1) % 5;
+      if (!this.bottles[a] || !this.bottles[b] || a === b) {
+        return { ok: false, error: '请选择两瓶不同的有效酒瓶进行调包' };
+      }
+      if (this.bottles[a].claimedByPlayerId !== null || this.bottles[b].claimedByPlayerId !== null) {
+        return { ok: false, error: '已被选手锁定的酒瓶无法调包，请改选未锁定酒瓶！' };
+      }
+      hand.splice(cardIdx, 1);
       const tmpQuality = this.bottles[a].quality;
       this.bottles[a].quality = this.bottles[b].quality;
       this.bottles[b].quality = tmpQuality;
-      this.ghostBanner = `👻 场外幽灵发动【鬼手调包】，趁乱把 ${a + 1} 号瓶和 ${b + 1} 号瓶的内芯互换了！！`;
+
+      // Invalidate any cached peek intel for the swapped bottles so players are never misled by stale labels!
+      for (const s of this.slots) {
+        for (const swappedIdx of [a, b]) {
+          if (s.peekedBottles[swappedIdx] !== undefined) {
+            delete s.peekedBottles[swappedIdx];
+            s.staleBottles[swappedIdx] = true;
+          }
+        }
+      }
+      for (const [gid, peeks] of Object.entries(this.ghostPeeked)) {
+        if (!this.ghostStale[gid]) this.ghostStale[gid] = {};
+        for (const swappedIdx of [a, b]) {
+          if (peeks[swappedIdx] !== undefined) {
+            delete peeks[swappedIdx];
+            this.ghostStale[gid][swappedIdx] = true;
+          }
+        }
+      }
+
+      this.ghostBanner = `👻 场外幽灵发动【鬼手调包】，趁乱把 ${a + 1} 号瓶和 ${b + 1} 号瓶的内芯互换了（相关偷看情报已失效）！！`;
       return { ok: true, log: this.ghostBanner };
     }
 
+    hand.splice(cardIdx, 1);
     return { ok: true };
   }
 
@@ -251,14 +296,32 @@ export class BacardiGuessFinaleSession implements FinaleSession {
       const gp = playersById.get(gid);
       const hand = this.ghostHands[gid];
       if (gp && (gp.isBot || !gp.isConnected) && hand.length > 0 && this.rng() < 0.2) {
+        const card = hand[0];
+        if (card.kind === 'GHOST_SHUFFLE_TWO') {
+          const unclaimed = this.bottles.filter((b) => b.claimedByPlayerId === null);
+          if (unclaimed.length < 2) continue;
+          const picked = shuffleArray(unclaimed, this.rng);
+          const res = this.handleGhostInterfere(gid, {
+            ghostCardUid: card.uid,
+            bottleIndex: picked[0].index,
+            secondBottleIndex: picked[1].index,
+          });
+          if (res.ok && res.log) logs.push(res.log);
+          if (res.ok) {
+            changed = true;
+            break;
+          }
+          continue;
+        }
         const res = this.handleGhostInterfere(gid, {
-          ghostCardUid: hand[0].uid,
+          ghostCardUid: card.uid,
           bottleIndex: Math.floor(this.rng() * 5),
-          secondBottleIndex: Math.floor(this.rng() * 5),
         });
-        if (res.log) logs.push(res.log);
-        changed = true;
-        break;
+        if (res.ok && res.log) logs.push(res.log);
+        if (res.ok) {
+          changed = true;
+          break;
+        }
       }
     }
 
@@ -270,6 +333,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
     const isGhost = !isSpectator && viewerPlayerId !== null && this.ghostIds.includes(viewerPlayerId);
     const mySlot = isFinalist ? this.slots.find((s) => s.playerId === viewerPlayerId) : null;
     const myGhostPeeks = isGhost && viewerPlayerId ? this.ghostPeeked[viewerPlayerId] ?? {} : {};
+    const myGhostStale = isGhost && viewerPlayerId ? this.ghostStale[viewerPlayerId] ?? {} : {};
 
     return {
       id: 'bacardi_guess',
@@ -284,6 +348,10 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           this.stage === 'REVEAL'
             ? b.quality
             : mySlot?.peekedBottles[b.index] ?? myGhostPeeks[b.index];
+        const intelInvalidated =
+          this.stage !== 'REVEAL' &&
+          !peekedQuality &&
+          Boolean(mySlot?.staleBottles[b.index] || myGhostStale[b.index]);
         return {
           index: b.index,
           colorName: b.colorName,
@@ -293,6 +361,7 @@ export class BacardiGuessFinaleSession implements FinaleSession {
           knownQuality: peekedQuality,
           knownLabel: peekedQuality ? QUALITY_INFO[peekedQuality].label : undefined,
           knownPoints: peekedQuality ? QUALITY_INFO[peekedQuality].points : undefined,
+          ...(intelInvalidated ? { intelInvalidated: true } : {}),
         };
       }),
       finalists: this.slots.map((s) => {

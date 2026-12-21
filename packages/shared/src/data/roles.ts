@@ -1,4 +1,20 @@
 import type { RaceId, RoleArchetype, RoleId } from '../types/game.js';
+import { SUMMIT_TILE_INDEX } from './boardMap.js';
+
+export function getMidwayQuestTileIndex(goalTileIndex = SUMMIT_TILE_INDEX): number {
+  return Math.ceil(goalTileIndex * 0.5);
+}
+
+export function formatRoleQuestDesc(roleId: RoleId, goalTileIndex = SUMMIT_TILE_INDEX): string {
+  const stepNum = getMidwayQuestTileIndex(goalTileIndex) + 1;
+  if (roleId === 'demon_ranger') {
+    return `率先踏入山腰禁区（第 ${stepNum} 格及以上）。`;
+  }
+  if (roleId === 'kunlun_slave') {
+    return `以满 3 血以上状态坚持进入第 ${stepNum} 格及以上或触发点卡逆转。`;
+  }
+  return ROLE_DEFINITIONS[roleId].questDesc;
+}
 
 export const ROLE_ARCHETYPE_LABELS: Record<RoleArchetype, string> = {
   shadow_raid: '暗夜奇袭系',

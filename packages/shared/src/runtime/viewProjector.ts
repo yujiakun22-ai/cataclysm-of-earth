@@ -12,7 +12,7 @@ import {
 import type { ServerPlayerState, ServerRoomState } from './types.js';
 
 const BRIBE_DEMAND_LABELS: Record<BribeDemand, string> = {
-  PEEK_NEXT_PHASE: '偷窥下轮昼夜',
+  PEEK_NEXT_PHASE: '偷窥未来两轮昼夜',
   CONTROL_MAZE: '操控迷宫砸人',
   RIG_DRAW: '暗箱保底发锦囊',
 };
@@ -22,9 +22,16 @@ function projectPlayerPublic(
   room: ServerRoomState,
   viewer: ServerPlayerState | null,
 ): PlayerPublicView {
-  const revealedCards = player.hand.filter(
+  const realRevealedCards = player.hand.filter(
     (c) => c.revealedUntilRound !== undefined && c.revealedUntilRound >= room.round,
   );
+  const fakeRevealedCards = player.fakeRevealedCards
+    .filter((entry) => entry.revealedUntilRound >= room.round)
+    .map((entry) => ({
+      ...entry.card,
+      revealedUntilRound: entry.revealedUntilRound,
+    }));
+  const revealedCards = [...realRevealedCards, ...fakeRevealedCards].slice(0, player.hand.length);
   const showRole = room.phase === 'GAME_OVER' || player.roleExposedPublicly;
 
   return {
@@ -165,7 +172,14 @@ export function projectRoomForViewer(
       questCompleted: selfPlayer.questCompleted,
       inspectedRoles: { ...selfPlayer.inspectedRoles },
       peekedNextTimeOfDay: selfPlayer.peekedNextTimeOfDay,
-      myCurrentBribe: myBribe ? { ...myBribe } : null,
+      peekedForecast: selfPlayer.peekedForecast.map((f) => ({ ...f })),
+      myCurrentBribe: myBribe
+        ? {
+            amount: myBribe.amount,
+            demand: myBribe.demand,
+            ...(myBribe.targetPlayerId ? { targetPlayerId: myBribe.targetPlayerId } : {}),
+          }
+        : null,
       isMutedByRole:
         room.phase !== 'LOBBY' &&
         room.phase !== 'GAME_OVER' &&

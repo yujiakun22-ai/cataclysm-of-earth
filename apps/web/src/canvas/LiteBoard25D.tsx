@@ -71,14 +71,18 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
     },
   }));
 
-  const reachableTiles: number[] = [];
+  const reachableTileSet = new Set<number>();
   if (mePriv?.canPlayDayAction && !mePriv.dayHasActedPrimary && myPub?.isAlive && !myPub.isRooted) {
     const minS = myPub.isCursedDice ? 1 : 2;
     const maxS = myPub.isCursedDice ? 2 : 6;
     for (let s = minS; s <= maxS; s++) {
-      reachableTiles.push(Math.min(goalIdx, myPub.position + s));
+      const targetIdx = Math.min(goalIdx, myPub.position + s);
+      if (targetIdx !== myPub.position) {
+        reachableTileSet.add(targetIdx);
+      }
     }
   }
+  const reachableTiles = [...reachableTileSet];
 
   const byTile = new Map<number, PlayerPublicView[]>();
   for (const p of view.players) {
@@ -234,11 +238,11 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
             const styleDef = styleMap.get(player.id)!;
             const figScale = slot.scale * base.scale * 1.32 * (isMe ? 1.16 : isActive ? 1.08 : 1);
             const labelText = isMe
-              ? `${isActive ? '⚡ ' : ''}我·${isCrowded ? styleDef.label : shortPawnName(player.name, 4)}`
+              ? `${isActive ? '⚡ ' : ''}我·${shortPawnName(player.name, isCrowded ? 3 : 4)}`
               : isActive
                 ? `⚡ ${shortPawnName(player.name, isCrowded ? 3 : 4)}·操作中`
                 : isCrowded
-                  ? shortPawnName(player.name, pickable ? 3 : sorted.length >= 4 ? 1 : 2)
+                  ? shortPawnName(player.name, pickable ? 4 : 3)
                   : shortPawnName(player.name, 5);
             const labelW = Math.max(42, labelText.length * 13 + 22);
             const labelY = isMe

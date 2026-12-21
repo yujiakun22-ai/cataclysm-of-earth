@@ -209,4 +209,51 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     const clearedSnap = await clearedSnapPromise;
     expect(clearedSnap.players[0].avatarUrl).toBeUndefined();
   });
+
+  it('reclaims disconnected solo/finished rooms promptly so MAX_ROOMS is never exhausted by abandoned tabs (P0-9)', async () => {
+    const prevMaxRooms = process.env.MAX_ROOMS;
+    const prevSoloTtl = process.env.EMPTY_SOLO_TTL_MS;
+    const prevGameOverTtl = process.env.EMPTY_GAME_OVER_TTL_MS;
+    process.env.MAX_ROOMS = '2';
+    process.env.EMPTY_SOLO_TTL_MS = '60';
+    process.env.EMPTY_GAME_OVER_TTL_MS = '60';
+    cleanups.push(async () => {
+      if (prevMaxRooms === undefined) delete process.env.MAX_ROOMS;
+      else process.env.MAX_ROOMS = prevMaxRooms;
+      if (prevSoloTtl === undefined) delete process.env.EMPTY_SOLO_TTL_MS;
+      else process.env.EMPTY_SOLO_TTL_MS = prevSoloTtl;
+      if (prevGameOverTtl === undefined) delete process.env.EMPTY_GAME_OVER_TTL_MS;
+      else process.env.EMPTY_GAME_OVER_TTL_MS = prevGameOverTtl;
+    });
+
+    const { fastify } = await createAppServer();
+    await fastify.listen({ port: 0, host: '127.0.0.1' });
+    const addr = fastify.server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 3001;
+    const url = `http://127.0.0.1:${port}`;
+    cleanups.push(async () => {
+      await fastify.close();
+    });
+
+    // Spin up 3 sequential solo practice rooms on a server capped at MAX_ROOMS=2, disconnecting each tab
+    for (let i = 1; i <= 3; i++) {
+      const sock = ioClient(url, { transports: ['websocket'] });
+      await new Promise<void>((r) => sock.once('connect', r));
+      const res = await emitAck<{ ok: boolean; roomCode?: string; error?: string }>(
+        sock,
+        'room:start_solo_practice',
+        { playerName: `学员${i}`, lesson: 1 },
+      );
+      expect(res.ok).toBe(true);
+      sock.disconnect();
+      // Wait just past the 60ms solo-empty TTL
+      await new Promise((r) => setTimeout(r, 90));
+    }
+
+    // Wait one RoomManager tick interval (350ms) so the last disconnected room is garbage-collected automatically
+    await new Promise((r) => setTimeout(r, 450));
+    const healthResp = await fetch(`${url}/health`);
+    const health = (await healthResp.json()) as { activeRooms: number };
+    expect(health.activeRooms).toBe(0);
+  });
 });

@@ -144,7 +144,7 @@ export function LobbyView() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
-                disabled={!connected || !playerName.trim()}
+                disabled={!playerName.trim()}
                 onClick={() => startSoloPractice(playerName.trim())}
                 className="flex items-center gap-1 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-45"
               >
@@ -167,7 +167,7 @@ export function LobbyView() {
               return (
                 <button
                   key={lesson.id}
-                  disabled={!connected || !playerName.trim()}
+                  disabled={!playerName.trim()}
                   onClick={() => startSoloPractice(playerName.trim(), lesson.id)}
                   className={`btn-tactile flex flex-col justify-between rounded-2xl border p-4 text-left disabled:opacity-45 ${
                     recommended

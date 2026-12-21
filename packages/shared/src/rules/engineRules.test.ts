@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildFakeTruthDisclosure,
+  buildFakeTruthWithCards,
   buildNextTruthDisclosure,
   canDiscardAllToDefend,
   detectTabooWhy,
@@ -9,6 +10,7 @@ import {
 } from './engineRules.js';
 import { createStarterDeck } from '../data/cards.js';
 import { BOARD_TILES, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
+import { formatRoleQuestDesc, getMidwayQuestTileIndex } from '../data/roles.js';
 import { ALL_HIDDEN_ATTACK_IDS } from '../data/hiddenAttacks.js';
 import { ALL_DARE_IDS } from '../data/dares.js';
 
@@ -142,5 +144,76 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     for (let z = 0; z < 5; z++) {
       expect(BOARD_TILES.filter((t) => t.zoneIndex === z)).toHaveLength(12);
     }
+  });
+
+  it('generates hand-matched fake Tier 2 revealed cards and decoy Tier 4 clue (P0-8)', () => {
+    const deck = createStarterDeck(() => 0.4);
+    const allRoles = ['immortal_elder', 'mage', 'assassin', 'demon_ranger', 'thief', 'demon_lord'] as const;
+
+    const t1 = buildNextTruthDisclosure({
+      roleId: 'assassin',
+      raceId: 'fiend',
+      gold: 3,
+      hand: deck.slice(0, 3),
+      round: 2,
+      existingDisclosures: [],
+      allActiveRoleIds: [...allRoles],
+    });
+
+    // With 1 card in hand, fake Tier 2 must reveal exactly 1 card with realistic non-fake UID
+    const fake2Single = buildFakeTruthWithCards({
+      roleId: 'assassin',
+      raceId: 'fiend',
+      gold: 3,
+      hand: deck.slice(0, 1),
+      round: 3,
+      existingDisclosures: [t1.disclosure],
+      allActiveRoleIds: [...allRoles],
+      rng: () => 0.2,
+    });
+    expect(fake2Single.disclosure.tier).toBe(2);
+    expect(fake2Single.fakeRevealedCards).toHaveLength(1);
+    expect(fake2Single.fakeRevealedCards[0].uid).not.toContain('fake');
+    expect(fake2Single.disclosure.summary).toContain(fake2Single.fakeRevealedCards[0].name);
+
+    // Tier 4 fake truth must return tier 4 with decoy clueKeyword (not duplicate tier 3!)
+    const fake3 = buildFakeTruthDisclosure({
+      roleId: 'assassin',
+      raceId: 'fiend',
+      gold: 3,
+      hand: deck.slice(0, 3),
+      round: 4,
+      existingDisclosures: [t1.disclosure, fake2Single.disclosure],
+      allActiveRoleIds: [...allRoles],
+      rng: () => 0.3,
+    });
+    expect(fake3.tier).toBe(3);
+
+    const fake4 = buildFakeTruthDisclosure({
+      roleId: 'assassin',
+      raceId: 'fiend',
+      gold: 3,
+      hand: deck.slice(0, 3),
+      round: 5,
+      existingDisclosures: [t1.disclosure, fake2Single.disclosure, fake3],
+      allActiveRoleIds: [...allRoles],
+      rng: () => 0.3,
+    });
+    expect(fake4.tier).toBe(4);
+    expect(fake4.isFake).toBe(true);
+    expect(fake4.summary).toContain('【真心话④·核心情报】身份特征：');
+    expect(fake4.summary).not.toContain('顺位第一');
+  });
+
+  it('scales midway quest thresholds and descriptions dynamically for short lesson maps (P0-5)', () => {
+    expect(getMidwayQuestTileIndex(59)).toBe(30);
+    expect(getMidwayQuestTileIndex(29)).toBe(15);
+    expect(getMidwayQuestTileIndex(25)).toBe(13);
+    expect(getMidwayQuestTileIndex(19)).toBe(10);
+
+    expect(formatRoleQuestDesc('demon_ranger', 59)).toContain('第 31 格');
+    expect(formatRoleQuestDesc('demon_ranger', 29)).toContain('第 16 格');
+    expect(formatRoleQuestDesc('demon_ranger', 19)).toContain('第 11 格');
+    expect(formatRoleQuestDesc('kunlun_slave', 25)).toContain('第 14 格');
   });
 });

@@ -34,7 +34,7 @@ interface BribePactModalProps {
 }
 
 const DEMAND_INFO: Array<{ id: BribeDemand; title: string; desc: string }> = [
-  { id: 'PEEK_NEXT_PHASE', title: '🔮 偷窥天机', desc: '提前偷看下一轮是【黑桃黑夜】还是【红桃白天】' },
+  { id: 'PEEK_NEXT_PHASE', title: '🔮 偷窥天机', desc: '提前预知未来两轮（下轮与下下轮）真实昼夜天象，抢先备盾控节奏' },
   { id: 'CONTROL_MAZE', title: '🧱 操控迷宫', desc: '指定下一张迷宫卡精准砸在某位对手脸上' },
   { id: 'RIG_DRAW', title: '🃏 暗箱发牌', desc: '下回合开始时保底白嫖 1 张高品质锦囊/功能牌' },
 ];
@@ -165,7 +165,7 @@ export function BribePactModal({ view }: BribePactModalProps) {
             {me.myCurrentBribe ? (
               <div className="mt-4 rounded-xl border border-emerald-400/40 bg-emerald-950/40 p-3 text-xs text-emerald-200">
                 ✅ 你已秘密出价 <strong>{me.myCurrentBribe.amount} 元宝</strong>（诉求：
-                {DEMAND_INFO.find((d) => d.id === me.myCurrentBribe?.demand)?.title}），等待本窗口结算！
+                {DEMAND_INFO.find((d) => d.id === me.myCurrentBribe?.demand)?.title}），将在全员就绪结算瞬间统一扣款，期间绝不暴露财富变化！
               </div>
             ) : (
               <div className="mt-3 space-y-3">

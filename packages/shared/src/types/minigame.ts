@@ -29,6 +29,10 @@ export interface ShowdownPlayerView {
   name: string;
   colorHex: string;
   chips: number;
+  bet: number;
+  raisesUsed: number;
+  maxRaises: number;
+  raiseCost: number;
   handCount: number;
   visibleCards: PokerCard[]; // Full hand for self / showdown reveal; only revealed cards for others
   handRankLabel?: string;
@@ -94,6 +98,8 @@ export interface BacardiBottleView {
   knownQuality?: BottleQuality;
   knownLabel?: string;
   knownPoints?: number;
+  /** True when viewer had peeked this bottle, then a ghost swapped it and invalidated their intel */
+  intelInvalidated?: boolean;
 }
 
 export interface BacardiGuessView {
@@ -128,7 +134,7 @@ export type ClientFinaleView = (ShowdownView | UnoBombView | BacardiGuessView) &
 export const FINALE_META: Record<FinaleMinigameId, { name: string; tagline: string }> = {
   showdown: {
     name: '极速创界梭哈',
-    tagline: '扑克心理终极对决！换底牌、霸气加注，小心场外幽灵扒开你的暗牌！',
+    tagline: '扑克心理终极对决！暗换底牌、加注买换牌赢平局，小心场外幽灵扒开你的暗牌！',
   },
   uno_bomb: {
     name: 'UNO 炸弹大逃杀',

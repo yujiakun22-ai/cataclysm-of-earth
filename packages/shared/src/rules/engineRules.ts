@@ -174,10 +174,146 @@ export function buildNextTruthDisclosure(ctx: TruthContext): {
   };
 }
 
+const FAKE_CARD_TEMPLATES: Array<() => Omit<CardInstance, 'uid'>> = [
+  () => ({
+    kind: 'poker_strike',
+    family: 'poker',
+    name: '扑克突袭 ♥10',
+    description: '对 1 名存活玩家发动攻击，逼迫对方【弃光手牌】或【说出真心话】！',
+    suit: 'heart',
+    rank: 10,
+    requiresTarget: true,
+    isAttack: true,
+    actionTag: 'attack',
+    shortDesc: '逼对手弃牌或泄密',
+  }),
+  () => ({
+    kind: 'poker_strike',
+    family: 'poker',
+    name: '扑克突袭 ♠J',
+    description: '对 1 名存活玩家发动攻击，逼迫对方【弃光手牌】或【说出真心话】！',
+    suit: 'spade',
+    rank: 11,
+    requiresTarget: true,
+    isAttack: true,
+    actionTag: 'attack',
+    shortDesc: '逼对手弃牌或泄密',
+  }),
+  () => ({
+    kind: 'poker_strike',
+    family: 'poker',
+    name: '扑克突袭 ♦9',
+    description: '对 1 名存活玩家发动攻击，逼迫对方【弃光手牌】或【说出真心话】！',
+    suit: 'diamond',
+    rank: 9,
+    requiresTarget: true,
+    isAttack: true,
+    actionTag: 'attack',
+    shortDesc: '逼对手弃牌或泄密',
+  }),
+  () => ({
+    kind: 'stratagem_snatch',
+    family: 'stratagem',
+    name: '顺手牵羊',
+    description: '从 1 名目标玩家手中随机顺走 1 张牌并顺带摸 1 个金元宝。',
+    requiresTarget: true,
+    isAttack: false,
+    actionTag: 'utility',
+    shortDesc: '顺走敌1牌+1元宝',
+  }),
+  () => ({
+    kind: 'stratagem_divert',
+    family: 'stratagem',
+    name: '围魏救赵',
+    description: '令 1 名领跑玩家立刻后退 3 格，自己前进 1 格。',
+    requiresTarget: true,
+    isAttack: false,
+    actionTag: 'position',
+    shortDesc: '敌退3格 · 己进1格',
+  }),
+  () => ({
+    kind: 'stratagem_nullify',
+    family: 'stratagem',
+    name: '无懈可击',
+    description: '立刻解除自身的【冰锐眩晕/异种骰/定身】并获得 +1 血量与 +1 元宝。',
+    requiresTarget: false,
+    isAttack: false,
+    actionTag: 'utility',
+    shortDesc: '清负面 · 回1血+1币',
+  }),
+  () => ({
+    kind: 'uno_plus2',
+    family: 'uno',
+    name: 'UNO +2 炸弹',
+    description: '对 1 名目标扔出 +2 炸弹，强制其陷入【防御二选一】并额外后退 1 格！',
+    unoColor: 'blue',
+    requiresTarget: true,
+    isAttack: true,
+    actionTag: 'attack',
+    shortDesc: '逼泄密并击退1格',
+  }),
+  () => ({
+    kind: 'uno_reverse',
+    family: 'uno',
+    name: 'UNO 反转方向',
+    description: '立刻反转白天行动顺序，并摸 1 张牌。',
+    unoColor: 'green',
+    requiresTarget: false,
+    isAttack: false,
+    actionTag: 'position',
+    shortDesc: '反转顺逆序+摸1牌',
+  }),
+  () => ({
+    kind: 'chaos_maze',
+    family: 'chaos',
+    name: '乐高迷宫卡',
+    description: '上交给 AI 展博上帝！展博立刻在领跑者（或贿赂指定目标）前方砸下乐高高墙！',
+    requiresTarget: false,
+    isAttack: false,
+    actionTag: 'position',
+    shortDesc: '在头名前方砸高墙',
+  }),
+  () => ({
+    kind: 'chaos_treasure',
+    family: 'chaos',
+    name: '圣衣宝箱',
+    description: '打开展博藏起来的圣衣宝箱：直接获得 +2 金元宝与前进 2 格！',
+    requiresTarget: false,
+    isAttack: false,
+    actionTag: 'position',
+    shortDesc: '直冲2格 · +2元宝',
+  }),
+];
+
+function buildFakeRevealedSample(count: number, rng: () => number): CardInstance[] {
+  const pool = [...FAKE_CARD_TEMPLATES].sort(() => rng() - 0.5);
+  const picked = pool.slice(0, Math.max(0, Math.min(count, pool.length)));
+  return picked.map((factory, idx) => {
+    const base = factory();
+    const prefix =
+      base.family === 'poker'
+        ? 'pk'
+        : base.family === 'stratagem'
+          ? 'st'
+          : base.family === 'uno'
+            ? 'uno'
+            : 'ch';
+    const randTag = Math.floor(rng() * 8999 + 1000).toString(36);
+    return {
+      ...base,
+      uid: `${prefix}_${idx + 1}_${randTag}`,
+    };
+  });
+}
+
 /**
- * Generates a convincing FAKE truth disclosure when a player consumes【瞒天过海】to bluff the table!
+ * Generates a convincing FAKE truth disclosure (plus matching fake revealed cards for Tier 2)
+ * when a player consumes【瞒天过海】to bluff the table!
  */
-export function buildFakeTruthDisclosure(ctx: TruthContext): TruthDisclosure {
+export function buildFakeTruthWithCards(ctx: TruthContext): {
+  disclosure: TruthDisclosure;
+  fakeRevealedCards: CardInstance[];
+} {
   const rng = ctx.rng ?? Math.random;
   const count = ctx.existingDisclosures.length;
   const id = `truth_${ctx.round}_${count + 1}_${Math.floor(rng() * 10000)}`;
@@ -193,37 +329,77 @@ export function buildFakeTruthDisclosure(ctx: TruthContext): TruthDisclosure {
         ? fakeRoles.map((r) => ROLE_DEFINITIONS[r].name).join('/')
         : ROLE_ARCHETYPE_LABELS[fakeArch];
     return {
-      id,
-      tier: 1,
-      round: ctx.round,
-      summary: `【真心话①】身份属于「${ROLE_ARCHETYPE_LABELS[fakeArch]}」（可能是 ${fakeNames}），当前精确持有 ${ctx.gold} 个金元宝`,
-      claimedExcludedRoles: fakeExcluded,
-      isFake: true,
+      disclosure: {
+        id,
+        tier: 1,
+        round: ctx.round,
+        summary: `【真心话①】身份属于「${ROLE_ARCHETYPE_LABELS[fakeArch]}」（可能是 ${fakeNames}），当前精确持有 ${ctx.gold} 个金元宝`,
+        claimedExcludedRoles: fakeExcluded,
+        isFake: true,
+      },
+      fakeRevealedCards: [],
     };
   }
 
-  if (count === 1) {
+  if (count === 1 && ctx.hand.length > 0) {
+    const sampleCount = Math.min(2, ctx.hand.length);
+    const fakeCards = buildFakeRevealedSample(sampleCount, rng);
+    const names = fakeCards.map((c) => `「${c.name}」`).join('、');
     return {
-      id,
-      tier: 2,
-      round: ctx.round,
-      summary: '【真心话②】亮出底牌：「顺手牵羊」、「扑克突袭 ♥10」',
-      isFake: true,
+      disclosure: {
+        id,
+        tier: 2,
+        round: ctx.round,
+        summary: `【真心话②】亮出底牌：${names}`,
+        isFake: true,
+      },
+      fakeRevealedCards: fakeCards,
     };
   }
 
-  // Pretend to exclude their ACTUAL role to throw detectives off the scent!
-  const otherRoles = uniqueActive.filter((r) => r !== ctx.roleId);
-  const decoys = otherRoles.slice(0, 2);
-  const fakeExcludedIds = [ctx.roleId, ...decoys].sort(() => rng() - 0.5);
-  const fakeExcluded = fakeExcludedIds.map((r) => ROLE_DEFINITIONS[r].name).join(' / ');
+  if (count <= 2) {
+    // Pretend to exclude their ACTUAL role to throw detectives off the scent!
+    const otherRoles = uniqueActive.filter((r) => r !== ctx.roleId);
+    const shuffledOthers = [...otherRoles].sort(() => rng() - 0.5);
+    const decoys = shuffledOthers.slice(0, Math.min(2, shuffledOthers.length));
+    const fakeExcludedIds = [ctx.roleId, ...decoys].sort(() => rng() - 0.5);
+    const fakeExcluded = fakeExcludedIds.map((r) => ROLE_DEFINITIONS[r].name).join(' / ');
 
+    return {
+      disclosure: {
+        id,
+        tier: 3,
+        round: ctx.round,
+        summary: `【真心话③】身份排雷：绝不是「${fakeExcluded}」`,
+        claimedExcludedRoles: fakeExcludedIds,
+        isFake: true,
+      },
+      fakeRevealedCards: [],
+    };
+  }
+
+  // Tier 4+: mimic the exact Tier 4 clue format using a plausible decoy active role!
+  const otherRoles = uniqueActive.filter((r) => r !== ctx.roleId);
+  const myArch = ROLE_DEFINITIONS[ctx.roleId].archetype;
+  const preferredDecoys = otherRoles.filter((r) => ROLE_DEFINITIONS[r].archetype !== myArch);
+  const pool = preferredDecoys.length > 0 ? preferredDecoys : otherRoles.length > 0 ? otherRoles : [ctx.roleId];
+  const decoyRole = pool[Math.floor(rng() * pool.length)];
+  const fakeClue = ROLE_DEFINITIONS[decoyRole].clueKeyword;
   return {
-    id,
-    tier: 3,
-    round: ctx.round,
-    summary: `【真心话③】身份排雷：绝不是「${fakeExcluded}」`,
-    claimedExcludedRoles: fakeExcludedIds,
-    isFake: true,
+    disclosure: {
+      id,
+      tier: 4,
+      round: ctx.round,
+      summary: `【真心话④·核心情报】身份特征：${fakeClue}`,
+      isFake: true,
+    },
+    fakeRevealedCards: [],
   };
+}
+
+/**
+ * Generates a convincing FAKE truth disclosure when a player consumes【瞒天过海】to bluff the table!
+ */
+export function buildFakeTruthDisclosure(ctx: TruthContext): TruthDisclosure {
+  return buildFakeTruthWithCards(ctx).disclosure;
 }

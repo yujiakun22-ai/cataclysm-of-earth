@@ -17,6 +17,7 @@ import {
 import {
   DARE_CONTRACTS,
   DEFAULT_ACTION_BEAM_DURATION_MS,
+  formatRoleQuestDesc,
   HIDDEN_ATTACK_POOL,
   ROLE_DEFINITIONS,
   type ActionBeamView,
@@ -145,8 +146,16 @@ export function GameView({ view }: GameViewProps) {
 
   useEffect(() => {
     const beam = view.lastActionBeam;
-    if (view.phase === 'LOBBY' || !beam) {
-      lastSeenBeamIdRef.current = null;
+    const isModalBlockingPhase =
+      view.phase === 'LOBBY' ||
+      view.phase === 'NIGHT_ACTION' ||
+      view.phase === 'NIGHT_RESOLVE' ||
+      view.phase === 'BRIBE_AND_PACT_WINDOW' ||
+      view.phase === 'FINALE_MINIGAME' ||
+      view.phase === 'GAME_OVER';
+    if (isModalBlockingPhase || !beam) {
+      // Preserve lastSeenBeamId on non-lobby phase switches so old beams never replay upon returning to DAY_TURN_MAIN
+      lastSeenBeamIdRef.current = view.phase === 'LOBBY' || !beam ? null : beam.id;
       activeFxRef.current = null;
       setActiveFx(null);
       setPreviousFx(null);
@@ -967,18 +976,36 @@ export function GameView({ view }: GameViewProps) {
       )}
 
       {/* Secret Bribe Peek Banner or Party Prompt Banner */}
-      {(me?.peekedNextTimeOfDay || me?.activePartyPrompt) && (
+      {((me?.peekedForecast && me.peekedForecast.length > 0) ||
+        me?.peekedNextTimeOfDay ||
+        me?.activePartyPrompt) && (
         <div className="flex flex-wrap items-center justify-center gap-4 border-b border-purple-400/30 bg-purple-950/70 px-4 py-1.5 text-xs font-bold text-purple-100">
-          {me.peekedNextTimeOfDay && (
+          {me?.peekedForecast && me.peekedForecast.length > 0 ? (
             <span>
-              🤫 贿赂密报：展博悄悄告诉你，下一轮必定是{' '}
-              <strong className="text-amber-300">
-                {me.peekedNextTimeOfDay === 'NIGHT' ? '🌙 黑桃黑夜' : '☀️ 红桃白天'}
-              </strong>
+              🤫 天机密报：展博悄悄透露未来天象 ➔{' '}
+              {me.peekedForecast.map((f, i) => (
+                <span key={f.round}>
+                  {i > 0 && ' · '}
+                  第 {f.round} 轮{' '}
+                  <strong className="text-amber-300">
+                    {f.timeOfDay === 'NIGHT' ? '🌙 黑桃黑夜' : '☀️ 红桃白天'}
+                  </strong>
+                </span>
+              ))}
               ！
             </span>
+          ) : (
+            me?.peekedNextTimeOfDay && (
+              <span>
+                🤫 天机密报：展博悄悄告诉你，下一轮必定是{' '}
+                <strong className="text-amber-300">
+                  {me.peekedNextTimeOfDay === 'NIGHT' ? '🌙 黑桃黑夜' : '☀️ 红桃白天'}
+                </strong>
+                ！
+              </span>
+            )
           )}
-          {me.activePartyPrompt && (
+          {me?.activePartyPrompt && (
             <span className="text-pink-200">🎉 {me.activePartyPrompt}</span>
           )}
         </div>
@@ -1279,7 +1306,7 @@ export function GameView({ view }: GameViewProps) {
                     <div className="mt-1.5 space-y-1 text-[11px] text-stone-300">
                       <div>
                         <span className="text-amber-300">秘密任务：</span>
-                        {myRole.questDesc} ({me.questProgress}/{me.questTarget})
+                        {formatRoleQuestDesc(me.roleId, view.config.goalTileIndex)} ({me.questProgress}/{me.questTarget})
                         {me.questCompleted && <span className="ml-1 text-emerald-400">✔ 已完成</span>}
                       </div>
                       <div className="text-[10px] text-stone-400">
@@ -1400,6 +1427,7 @@ export function GameView({ view }: GameViewProps) {
         now={now}
         hasTopSubBanner={Boolean(
           (myPublic && !myPublic.isAlive && me?.deathSummary) ||
+            (me?.peekedForecast && me.peekedForecast.length > 0) ||
             me?.peekedNextTimeOfDay ||
             me?.activePartyPrompt,
         )}

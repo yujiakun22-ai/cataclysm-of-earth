@@ -77,6 +77,11 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     engine.state.preRolledNextTimeOfDay = 'NIGHT';
 
     expect(engine.handleAction(p0.id, { type: 'BRIBE_BID', amount: 4, demand: 'PEEK_NEXT_PHASE' }).ok).toBe(true);
+    // P0-8: gold & public wealth must NOT change mid-auction before resolution!
+    expect(p0.gold).toBe(6);
+    const p1ViewMidBefore = projectRoomForViewer(engine.state, p1.id, false);
+    expect(p1ViewMidBefore.players.find((p) => p.id === p0.id)?.wealth).toBe('富甲一方');
+
     expect(engine.handleAction(p1.id, { type: 'BRIBE_BID', amount: 2, demand: 'RIG_DRAW' }).ok).toBe(true);
 
     // Anti-cheat: p1 cannot see p0's bid
@@ -88,11 +93,52 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
       engine.handleAction(p.id, { type: 'SKIP_WINDOW' });
     }
 
-    // Winner p0 paid 4 and sees NIGHT; Loser p1 paid 2 and got 1 refunded (6 - 2 + 1 = 5)!
+    // Winner p0 paid 4 and receives 2-round future forecast AFTER the round that just started!
     expect(p0.gold).toBe(2);
     expect(p1.gold).toBe(5);
-    expect(p0.peekedNextTimeOfDay).toBe('NIGHT');
+    expect(p0.peekedForecast).toHaveLength(2);
+    expect(p0.peekedForecast[0].round).toBe(engine.state.round + 1);
+    expect(p0.peekedForecast[1].round).toBe(engine.state.round + 2);
+    expect(p0.peekedNextTimeOfDay).toBe(p0.peekedForecast[0].timeOfDay);
     expect(p1.peekedNextTimeOfDay).toBeNull();
+    expect(p1.peekedForecast).toHaveLength(0);
+
+    // Anti-cheat: p1 never sees p0's forecast; p0 sees exact forecast
+    const p0ViewAfter = projectRoomForViewer(engine.state, p0.id, false);
+    const p1ViewAfter = projectRoomForViewer(engine.state, p1.id, false);
+    expect(p0ViewAfter.me?.peekedForecast).toEqual(p0.peekedForecast);
+    expect(p1ViewAfter.me?.peekedForecast).toEqual([]);
+
+    // Verify both predicted future rounds actually come true when advancing rounds!
+    const expectedRPlus1 = p0.peekedForecast[0].timeOfDay;
+    const expectedRPlus2 = p0.peekedForecast[1].timeOfDay;
+    const finishCurrentRound = () => {
+      if (engine.state.phase === 'NIGHT_ACTION') {
+        for (const p of engine.state.players) {
+          if (p.isAlive) engine.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+        }
+      } else if (engine.state.phase === 'DAY_TURN_MAIN') {
+        for (let i = 0; i < engine.state.players.length && engine.state.phase === 'DAY_TURN_MAIN'; i++) {
+          const cur = engine.state.players[engine.state.activePlayerIndex];
+          engine.handleAction(cur.id, { type: 'END_DAY_TURN' });
+        }
+      }
+      if (engine.state.phase === 'BRIBE_AND_PACT_WINDOW') {
+        for (const p of engine.state.players) {
+          if (p.isAlive) engine.handleAction(p.id, { type: 'SKIP_WINDOW' });
+        }
+      }
+    };
+
+    finishCurrentRound();
+    expect(engine.state.timeOfDay).toBe(expectedRPlus1);
+    expect(p0.peekedForecast).toHaveLength(1);
+    expect(p0.peekedNextTimeOfDay).toBe(expectedRPlus2);
+
+    finishCurrentRound();
+    expect(engine.state.timeOfDay).toBe(expectedRPlus2);
+    expect(p0.peekedForecast).toHaveLength(0);
+    expect(p0.peekedNextTimeOfDay).toBeNull();
   });
 
   it('supports Demon-God Pact 4-pick-2, hidden attacks, and lethal revive immunity', () => {
@@ -920,5 +966,171 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
     expect(p0.position).toBe(SUMMIT_TILE_INDEX);
     expect(engine.state.phase).toBe('FINALE_MINIGAME');
+  });
+
+  it('prevents Lesson 3 goal tile hazard bounce-back, scales midway quests, and resets tutorialLesson on restart (P0-5)', () => {
+    const engine = new GameRoomEngine('LES3P0', '三课学员', 'sock_l3', createSeededRng(505));
+    const hostId = engine.state.players[0].id;
+    engine.configureSoloLesson(3);
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    expect(engine.state.config.tutorialLesson).toBe(3);
+    expect(engine.state.config.goalTileIndex).toBe(29);
+    expect(BOARD_TILES[29].type).toBe('hazard');
+
+    const p0 = engine.state.players[0];
+    p0.roleId = 'demon_ranger';
+    p0.questProgress = 0;
+    p0.questCompleted = false;
+    p0.hasPact = false;
+    p0.isTipsy = false;
+    p0.isCursedDice = false;
+
+    // Reaching tile 15 (midway of 29) completes demon_ranger quest even on 30-tile map!
+    p0.position = 13;
+    engine.state.activePlayerIndex = 0;
+    (engine as unknown as { rng: () => number }).rng = () => 0.5;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBeGreaterThanOrEqual(15);
+    expect(p0.questCompleted).toBe(true);
+
+    // Stepping onto Lesson 3 goal tile 29 (which is a hazard tile!) MUST immediately enter FINALE_MINIGAME without bouncing back!
+    p0.position = 27;
+    p0.dayHasActedPrimary = false;
+    let calls = 0;
+    // First rng() rolls D20=11 (4 steps -> lands on 29); subsequent calls return 0.0 (which would bounce back on hazard if not skipped!)
+    (engine as unknown as { rng: () => number }).rng = () => (calls++ === 0 ? 0.5 : 0.0);
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(29);
+    expect(engine.state.phase).toBe('FINALE_MINIGAME');
+    expect(engine.state.finale?.id).toBe('showdown');
+
+    // restartToLobby must reset tutorialLesson & goalTileIndex back to standard 60-tile lobby!
+    expect(engine.restartToLobby(hostId).ok).toBe(true);
+    expect(engine.state.config.tutorialLesson).toBeNull();
+    expect(engine.state.config.goalTileIndex).toBe(SUMMIT_TILE_INDEX);
+  });
+
+  it('makes AI Mage shield itself (or use Arcane Insight when shielded) instead of shielding leading opponents (P0-6)', () => {
+    const engine = new GameRoomEngine('MAGEAI', '房主', 'sock_m', createSeededRng(606));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 5 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const mage = engine.state.players[1];
+    const leader = engine.state.players[2];
+    mage.isBot = true;
+    mage.roleId = 'mage';
+    mage.hasShield = false;
+    mage.position = 2;
+
+    leader.isBot = true;
+    leader.roleId = 'assassin';
+    leader.hasShield = false;
+    leader.position = 20;
+
+    // Make host also skip night manually so only AI Mage acts
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    engine.state.players[0].nightSubmission = { skillAction: 'SKIP' };
+    for (const p of engine.state.players.slice(2)) {
+      p.nightSubmission = { skillAction: 'SKIP' };
+    }
+
+    expect(engine.tick(Date.now() + 2000)).toBe(true);
+    expect(mage.hasShield).toBe(true);
+    expect(leader.hasShield).toBe(false);
+
+    // Second night: AI Mage already has shield -> chooses SECONDARY (Arcane Insight: +1 gold)
+    const goldBefore = mage.gold;
+    engine.state.timeOfDay = 'NIGHT';
+    engine.state.phase = 'NIGHT_ACTION';
+    for (const p of engine.state.players) p.nightSubmission = null;
+    engine.state.players[0].nightSubmission = { skillAction: 'SKIP' };
+    for (const p of engine.state.players.slice(2)) {
+      p.nightSubmission = { skillAction: 'SKIP' };
+    }
+
+    expect(engine.tick(Date.now() + 4000)).toBe(true);
+    expect(mage.gold).toBe(goldBefore + 1);
+    expect(leader.hasShield).toBe(false);
+  });
+
+  it('uses opaque randomized WHY_QTE option IDs and keeps FAKE_TRUTH handCount & Tier-2 revealedCards consistent (P0-8)', () => {
+    const engine = new GameRoomEngine('ANTI08', '侦探', 'sock_a8', createSeededRng(808));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const attacker = engine.state.players[0];
+    const target = engine.state.players[1];
+    engine.state.activePlayerIndex = 0;
+
+    // 1. WHY_QTE option IDs must never contain 'trap' or 'safe'
+    attacker.hand.unshift({
+      uid: 'why_opaque',
+      kind: 'chaos_why_trap',
+      family: 'chaos',
+      name: '灵魂拷问',
+      description: 'qte',
+      requiresTarget: true,
+      isAttack: false,
+    });
+    expect(engine.handleAction(attacker.id, { type: 'PLAY_CARD', cardUid: 'why_opaque', targetPlayerId: target.id }).ok).toBe(true);
+    const qteView = projectRoomForViewer(engine.state, target.id, false);
+    expect(qteView.activeInterrupt?.kind).toBe('WHY_QTE');
+    if (qteView.activeInterrupt?.kind === 'WHY_QTE') {
+      expect('trapOptionId' in qteView.activeInterrupt).toBe(false);
+      for (const opt of qteView.activeInterrupt.options) {
+        expect(opt.id).not.toMatch(/trap|safe/i);
+      }
+      // Answer safely to close interrupt
+      const safeOpt = qteView.activeInterrupt.options.find(
+        (o) => !o.text.includes('为什么'),
+      )!;
+      expect(engine.handleAction(target.id, { type: 'WHY_QTE_ANSWER', optionId: safeOpt.id }).ok).toBe(true);
+    }
+
+    // 2. FAKE_TRUTH keeps public handCount unchanged and populates revealedCards at Tier 2!
+    target.hasShield = false;
+    target.truthDisclosures = [
+      { id: 't1_seed', tier: 1, round: 1, summary: '【真心话①】种子情报' },
+    ];
+    target.hand.unshift({
+      uid: 'deceive_tier2',
+      kind: 'stratagem_deceive',
+      family: 'stratagem',
+      name: '瞒天过海',
+      description: 'fake',
+      requiresTarget: false,
+      isAttack: false,
+    });
+    const handCountBefore = target.hand.length;
+
+    attacker.cardsPlayedThisTurn = 0;
+    attacker.hand.unshift({
+      uid: 'strike_t2',
+      kind: 'poker_strike',
+      family: 'poker',
+      name: '扑克突袭 ♠K',
+      description: 'atk',
+      requiresTarget: true,
+      isAttack: true,
+    });
+    expect(engine.handleAction(attacker.id, { type: 'PLAY_CARD', cardUid: 'strike_t2', targetPlayerId: target.id }).ok).toBe(true);
+    expect(engine.handleAction(target.id, { type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' }).ok).toBe(true);
+
+    const obsView = projectRoomForViewer(engine.state, attacker.id, false);
+    const pubTarget = obsView.players.find((p) => p.id === target.id)!;
+    // Hand count must NOT drop by 1 when using 瞒天过海!
+    expect(pubTarget.handCount).toBe(handCountBefore);
+    // Tier 2 fake truth must populate public revealedCards matching the bluff!
+    expect(pubTarget.revealedCards.length).toBeGreaterThanOrEqual(1);
+    expect(pubTarget.truthDisclosures.at(-1)?.tier).toBe(2);
+    expect(pubTarget.truthDisclosures.at(-1)?.summary).toContain(pubTarget.revealedCards[0].name);
   });
 });

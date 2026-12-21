@@ -20,9 +20,13 @@ import { ALL_DARE_IDS, DARE_CONTRACTS, PARTY_TRUTH_QUESTIONS, type DareContractI
 import { ALL_HIDDEN_ATTACK_IDS, HIDDEN_ATTACK_POOL, type HiddenAttackId } from '../data/hiddenAttacks.js';
 import { BOARD_TILES, DEFAULT_MAX_ROUNDS, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
 import { createStarterDeck, shuffleArray, WHY_QTE_PROMPTS, ZHANBO_LINES } from '../data/cards.js';
-import { PLAYER_COLORS, ROLE_DEFINITIONS } from '../data/roles.js';
 import {
-  buildFakeTruthDisclosure,
+  getMidwayQuestTileIndex,
+  PLAYER_COLORS,
+  ROLE_DEFINITIONS,
+} from '../data/roles.js';
+import {
+  buildFakeTruthWithCards,
   buildNextTruthDisclosure,
   canDiscardAllToDefend,
   detectTabooWhy,
@@ -151,6 +155,7 @@ export class GameRoomEngine {
       bribeMazeTargetId: null,
       forcedNextTimeOfDay: null,
       preRolledNextTimeOfDay: null,
+      preRolledTimeQueue: [],
       availableDares: [...ALL_DARE_IDS],
       finale: null,
       winnerIds: [],
@@ -192,8 +197,10 @@ export class GameRoomEngine {
       pendingPactChoices: null,
       kunlunEnergy: 0,
       truthDisclosures: [],
+      fakeRevealedCards: [],
       inspectedRoles: {},
       peekedNextTimeOfDay: null,
+      peekedForecast: [],
       hasRiggedDraw: false,
       hasVisitedAltar: false,
       markFragments: 0,
@@ -227,6 +234,61 @@ export class GameRoomEngine {
 
   private getGoalTileIndex(): number {
     return Math.max(10, Math.min(SUMMIT_TILE_INDEX, this.state.config.goalTileIndex ?? SUMMIT_TILE_INDEX));
+  }
+
+  private checkPositionQuests(player: ServerPlayerState): void {
+    const midwayIdx = getMidwayQuestTileIndex(this.getGoalTileIndex());
+    if (player.position >= midwayIdx && player.roleId === 'demon_ranger') {
+      this.incrementQuest(player, 1);
+    }
+    if (player.position >= midwayIdx && player.roleId === 'kunlun_slave' && player.hp >= 3) {
+      this.incrementQuest(player, 1);
+    }
+  }
+
+  private rollTimeOfDayForRound(
+    targetRound: number,
+    simDays: number,
+    simNights: number,
+  ): 'DAY' | 'NIGHT' {
+    const lesson = this.state.config.tutorialLesson;
+    if (lesson === 1) return 'DAY';
+    if ((lesson === 2 || lesson === 3) && targetRound === 2) return 'NIGHT';
+    const warmupDays =
+      lesson === 2 || lesson === 3 ? 1 : this.state.config.progressivePacing ? 2 : 1;
+    return determineNextTimeOfDay(targetRound, simDays, simNights, this.rng, warmupDays);
+  }
+
+  private ensurePreRolledPhases(count: number): Array<'DAY' | 'NIGHT'> {
+    const queue = [...this.state.preRolledTimeQueue];
+    const explicitFirst = this.state.forcedNextTimeOfDay ?? this.state.preRolledNextTimeOfDay;
+    if (explicitFirst) {
+      if (queue.length === 0) queue.push(explicitFirst);
+      else queue[0] = explicitFirst;
+    }
+
+    let simDays = this.state.consecutiveDays;
+    let simNights = this.state.consecutiveNights;
+    for (let i = 0; i < count; i++) {
+      let t: 'DAY' | 'NIGHT';
+      if (i < queue.length) {
+        t = queue[i];
+      } else {
+        t = this.rollTimeOfDayForRound(this.state.round + i + 1, simDays, simNights);
+        queue.push(t);
+      }
+      if (t === 'NIGHT') {
+        simNights += 1;
+        simDays = 0;
+      } else {
+        simDays += 1;
+        simNights = 0;
+      }
+    }
+
+    this.state.preRolledTimeQueue = queue;
+    this.state.preRolledNextTimeOfDay = queue[0] ?? null;
+    return queue;
   }
 
   private isPactSummitBlocked(player: ServerPlayerState): boolean {
@@ -565,6 +627,7 @@ export class GameRoomEngine {
     this.state.bribeMazeTargetId = null;
     this.state.forcedNextTimeOfDay = null;
     this.state.preRolledNextTimeOfDay = null;
+    this.state.preRolledTimeQueue = [];
     this.state.finale = null;
     this.state.availableDares = shuffleArray([...ALL_DARE_IDS], this.rng).slice(0, 3);
 
@@ -595,8 +658,10 @@ export class GameRoomEngine {
       p.pendingPactChoices = null;
       p.kunlunEnergy = roleId === 'kunlun_slave' ? 1 : 0;
       p.truthDisclosures = [];
+      p.fakeRevealedCards = [];
       p.inspectedRoles = {};
       p.peekedNextTimeOfDay = null;
+      p.peekedForecast = [];
       p.hasRiggedDraw = false;
       p.hasVisitedAltar = false;
       p.markFragments = 0;
@@ -683,13 +748,23 @@ export class GameRoomEngine {
     this.state.winnerIds = [];
     this.state.winReason = null;
     this.state.lastActionBeam = null;
+    this.state.bribeBids = {};
     this.state.bribeHistory = [];
+    this.state.bribeMazeTargetId = null;
+    this.state.forcedNextTimeOfDay = null;
+    this.state.preRolledNextTimeOfDay = null;
+    this.state.preRolledTimeQueue = [];
     this.state.pausedTurnRemainingMs = null;
+    this.state.config.tutorialLesson = null;
+    this.state.config.goalTileIndex = SUMMIT_TILE_INDEX;
     for (const p of this.state.players) {
       p.isReady = p.isHost || p.isBot;
       p.hpHistory = [];
       p.deathSummary = null;
       p.lastGhostPrankRound = 0;
+      p.peekedNextTimeOfDay = null;
+      p.peekedForecast = [];
+      p.fakeRevealedCards = [];
     }
     this.addLog('房主已重置牌桌，准备开启新一局！', 'info', 'SYSTEM');
     return { ok: true };
@@ -768,26 +843,16 @@ export class GameRoomEngine {
   private openBribeAndPactWindow(): void {
     if (this.checkVictory()) return;
 
-    // Pre-compute next round's time of day so PEEK_NEXT_PHASE bribe gives 100% accurate secret intel!
-    const nextRoundNum = this.state.round + 1;
-    const warmupDays = this.state.config.tutorialLesson === 2 || this.state.config.tutorialLesson === 3 ? 1 : this.state.config.progressivePacing ? 2 : 1;
-    this.state.preRolledNextTimeOfDay =
-      this.state.config.tutorialLesson === 1
-        ? 'DAY'
-        : this.state.forcedNextTimeOfDay ??
-          determineNextTimeOfDay(
-            nextRoundNum,
-            this.state.consecutiveDays,
-            this.state.consecutiveNights,
-            this.rng,
-            warmupDays,
-          );
+    // Pre-roll the next 3 rounds so PEEK_NEXT_PHASE reveals genuinely secret future rounds (R+2 & R+3)
+    // beyond the round (R+1) that starts immediately when the chamber resolves!
+    this.ensurePreRolledPhases(3);
 
     this.state.phase = 'BRIBE_AND_PACT_WINDOW';
     this.state.phaseDeadlineMs = null;
     this.state.bribeBids = {};
     for (const p of this.state.players) {
-      p.peekedNextTimeOfDay = null;
+      p.peekedForecast = p.peekedForecast.filter((f) => f.round > this.state.round);
+      p.peekedNextTimeOfDay = p.peekedForecast[0]?.timeOfDay ?? null;
       // Auto-skip broke players who can neither bribe nor sign pact so 8-player tables don't stall
       const hasActionableOption = p.isAlive && (p.gold >= 1 || this.canPlayerOpenPact(p));
       p.hasSkippedWindow = !hasActionableOption;
@@ -809,30 +874,38 @@ export class GameRoomEngine {
   }
 
   private resolveBribeWindowAndStartNextRound(): void {
-    // Resolve secret bribe auction
+    // Resolve secret bribe auction atomically at window close (so mid-window wealth never leaks!)
     const entries = Object.entries(this.state.bribeBids);
     if (entries.length > 0) {
       entries.sort((a, b) => b[1].amount - a[1].amount);
       const [winnerId, winBid] = entries[0];
       const winner = this.state.players.find((p) => p.id === winnerId && p.isAlive);
 
-      // Refund half gold (rounded down) to losing bidders
+      // Deduct net cost (half refunded, rounded down) for losing bidders
       for (let i = 1; i < entries.length; i++) {
         const [loserId, loseBid] = entries[i];
         const loser = this.state.players.find((p) => p.id === loserId);
         if (loser) {
-          const refund = Math.floor(loseBid.amount / 2);
-          loser.gold += refund;
+          const refund = Math.floor(loseBid.effectiveCost / 2);
+          const netCost = Math.max(0, loseBid.effectiveCost - refund);
+          loser.gold = Math.max(0, loser.gold - netCost);
         }
       }
 
       if (winner) {
+        winner.gold = Math.max(0, winner.gold - winBid.effectiveCost);
         if (winBid.demand === 'CONTROL_MAZE') {
           this.state.bribeMazeTargetId =
             winBid.targetPlayerId ?? this.pickLeadingOpponent(winner.id)?.id ?? null;
         } else if (winBid.demand === 'PEEK_NEXT_PHASE') {
-          winner.peekedNextTimeOfDay =
-            this.state.forcedNextTimeOfDay ?? this.state.preRolledNextTimeOfDay ?? 'DAY';
+          const queue = this.ensurePreRolledPhases(3);
+          // queue[0] is about to start publicly in startNextRound() (round + 1);
+          // grant winner true secret intel for the TWO upcoming secret rounds (round + 2 and round + 3)!
+          winner.peekedForecast = [
+            { round: this.state.round + 2, timeOfDay: queue[1] },
+            { round: this.state.round + 3, timeOfDay: queue[2] },
+          ];
+          winner.peekedNextTimeOfDay = queue[1];
         } else if (winBid.demand === 'RIG_DRAW') {
           winner.hasRiggedDraw = true;
         }
@@ -868,27 +941,34 @@ export class GameRoomEngine {
     this.state.availableDares = shuffleArray([...ALL_DARE_IDS], this.rng).slice(0, 3);
 
     const lesson = this.state.config.tutorialLesson;
+    const queuedNext =
+      this.state.preRolledTimeQueue.length > 0 ? this.state.preRolledTimeQueue.shift()! : null;
     let nextTime: 'DAY' | 'NIGHT';
     if (lesson === 1) {
       nextTime = 'DAY';
     } else if ((lesson === 2 || lesson === 3) && this.state.round === 2 && !this.state.forcedNextTimeOfDay) {
       nextTime = 'NIGHT';
     } else {
-      const warmupDays = lesson === 2 || lesson === 3 ? 1 : this.state.config.progressivePacing ? 2 : 1;
       nextTime =
         this.state.forcedNextTimeOfDay ??
         this.state.preRolledNextTimeOfDay ??
-        determineNextTimeOfDay(
+        queuedNext ??
+        this.rollTimeOfDayForRound(
           this.state.round,
           this.state.consecutiveDays,
           this.state.consecutiveNights,
-          this.rng,
-          warmupDays,
         );
     }
     this.state.forcedNextTimeOfDay = null;
-    this.state.preRolledNextTimeOfDay = null;
+    this.state.preRolledNextTimeOfDay = this.state.preRolledTimeQueue[0] ?? null;
     this.state.timeOfDay = nextTime;
+
+    // Prune already-started round forecasts and expired fake revealed cards
+    for (const p of this.state.players) {
+      p.peekedForecast = p.peekedForecast.filter((f) => f.round > this.state.round);
+      p.peekedNextTimeOfDay = p.peekedForecast[0]?.timeOfDay ?? null;
+      p.fakeRevealedCards = p.fakeRevealedCards.filter((f) => f.revealedUntilRound >= this.state.round);
+    }
 
     if (nextTime === 'NIGHT') {
       this.state.consecutiveNights += 1;
@@ -1110,8 +1190,8 @@ export class GameRoomEngine {
       return { ok: false, error: `你的金元宝不足（需 ${effectiveCost} 元宝）` };
     }
 
-    player.gold -= effectiveCost;
-    this.state.bribeBids[player.id] = { amount, demand, targetPlayerId };
+    // Defer gold deduction until chamber resolution so public wealth never leaks mid-auction!
+    this.state.bribeBids[player.id] = { amount, effectiveCost, demand, targetPlayerId };
     player.hasSkippedWindow = true;
     this.checkAllSkippedWindow();
     return { ok: true };
@@ -1270,7 +1350,8 @@ export class GameRoomEngine {
             actor.position = Math.min(this.getGoalTileIndex() - 1, actor.position + 3);
             dawnSummary.push(`黑夜传来轻盈脚步声，某位游侠悄悄向前潜行了 ${actor.position - oldPos} 格。`);
           }
-          if (actor.position >= 30) this.incrementQuest(actor, 1);
+          this.checkPositionQuests(actor);
+          if (target) this.checkPositionQuests(target);
           break;
         }
         case 'mage': {
@@ -1546,14 +1627,15 @@ export class GameRoomEngine {
       return { ok: true };
     }
 
-    if (player.position >= 30 && player.roleId === 'demon_ranger') {
-      this.incrementQuest(player, 1);
-    }
-    if (player.position >= 30 && player.roleId === 'kunlun_slave' && player.hp >= 3) {
-      this.incrementQuest(player, 1);
+    this.checkPositionQuests(player);
+
+    // Reaching the goal tile immediately triggers summit victory & skips negative landing tiles (e.g. Lesson 3 tile 29 hazard!)
+    if (player.position >= goalIdx) {
+      if (this.checkVictory()) return { ok: true };
     }
 
     this.resolveLandingTile(player);
+    this.checkPositionQuests(player);
     if (this.checkVictory()) return { ok: true };
 
     if (outcome.isCrit) {
@@ -1602,6 +1684,7 @@ export class GameRoomEngine {
       });
       return;
     }
+    if (player.position >= this.getGoalTileIndex()) return;
     const tile = BOARD_TILES[player.position];
     const dyn = this.state.tiles[player.position];
     if (!tile || !dyn) return;
@@ -1938,6 +2021,7 @@ export class GameRoomEngine {
           'info',
           'SYSTEM',
         );
+        this.checkPositionQuests(player);
         this.checkVictory();
         break;
       }
@@ -2130,6 +2214,7 @@ export class GameRoomEngine {
           detailText: `${player.name} 打开展博藏起来的圣衣宝箱，获得 +2 金元宝并一路推进至第 ${player.position + 1} 格！`,
         });
         this.addLog(`${player.name} 开启【圣衣宝箱】！获得 +2 元宝并冲刺 2 格！`, 'gold', 'ZHANBO');
+        this.checkPositionQuests(player);
         this.checkVictory();
         break;
       }
@@ -2202,6 +2287,8 @@ export class GameRoomEngine {
           detailText: `${player.name} 与 ${target!.name} 强行互换了棋盘位置！`,
         });
         this.addLog(`🌑 ${player.name} 释放隐藏攻击【02·偷梁换柱】，与 ${target!.name} 强行互换位置！`, 'night', 'ZHANBO');
+        this.checkPositionQuests(player);
+        this.checkPositionQuests(target!);
         break;
       }
       case 'sky_maze': {
@@ -2307,6 +2394,16 @@ export class GameRoomEngine {
       }
       case 'extend_night': {
         this.state.forcedNextTimeOfDay = 'NIGHT';
+        if (this.state.preRolledTimeQueue.length > 0) {
+          this.state.preRolledTimeQueue[0] = 'NIGHT';
+          this.state.preRolledNextTimeOfDay = 'NIGHT';
+        }
+        for (const p of this.state.players) {
+          for (const f of p.peekedForecast) {
+            if (f.round === this.state.round + 1) f.timeOfDay = 'NIGHT';
+          }
+          p.peekedNextTimeOfDay = p.peekedForecast[0]?.timeOfDay ?? null;
+        }
         this.recordActionBeam({
           from: player,
           targetScope: 'all',
@@ -2821,6 +2918,7 @@ export class GameRoomEngine {
       const discardedCount = player.hand.length;
       this.state.discard.push(...player.hand);
       player.hand = [];
+      player.fakeRevealedCards = [];
       outcomeText = `${player.name} 弃光全部 ${discardedCount} 张手牌，死守秘密`;
       outcomeTone = 'shield';
       this.addLog(
@@ -2835,10 +2933,12 @@ export class GameRoomEngine {
       }
       const [used] = player.hand.splice(deceiveIdx, 1);
       this.state.discard.push(used);
+      // Draw 1 replacement card immediately so public handCount stays indistinguishable from real Truth!
+      player.hand.push(...this.drawCards(1));
       player.gold += 2;
       if (player.roleId === 'mage') this.incrementQuest(player, 1);
 
-      const fakeDisclosure = buildFakeTruthDisclosure({
+      const { disclosure: fakeDisclosure, fakeRevealedCards } = buildFakeTruthWithCards({
         roleId: player.roleId,
         raceId: player.raceId,
         gold: player.gold,
@@ -2849,6 +2949,12 @@ export class GameRoomEngine {
         rng: this.rng,
       });
       player.truthDisclosures.push(fakeDisclosure);
+      for (const fakeCard of fakeRevealedCards) {
+        player.fakeRevealedCards.push({
+          card: fakeCard,
+          revealedUntilRound: this.state.round + 2,
+        });
+      }
       // Notice: log & outcomeText look IDENTICAL to a real Truth disclosure so nobody knows they bluffed!
       outcomeText = `${player.name} 说出真心话（+2 元宝）· ${fakeDisclosure.summary}`;
       outcomeTone = 'gold';
@@ -2906,9 +3012,9 @@ export class GameRoomEngine {
     const template = WHY_QTE_PROMPTS[Math.floor(this.rng() * WHY_QTE_PROMPTS.length)];
     const rawOptions = shuffleArray(
       [
-        { id: 'opt_trap', text: template.trapText, isTrap: true },
-        { id: 'opt_safe_1', text: template.safeOptions[0], isTrap: false },
-        { id: 'opt_safe_2', text: template.safeOptions[1], isTrap: false },
+        { id: `qte_${randomHex(4)}`, text: template.trapText, isTrap: true },
+        { id: `qte_${randomHex(4)}`, text: template.safeOptions[0], isTrap: false },
+        { id: `qte_${randomHex(4)}`, text: template.safeOptions[1], isTrap: false },
       ],
       this.rng,
     );
@@ -3495,7 +3601,15 @@ export class GameRoomEngine {
           const target = this.pickLeadingOpponent(p.id);
           let actionType: 'PRIMARY' | 'SECONDARY' = 'PRIMARY';
           let pickedTarget = target?.id;
-          if (p.roleId === 'immortal_elder') {
+          if (p.roleId === 'mage') {
+            if (p.hasShield) {
+              actionType = 'SECONDARY';
+              pickedTarget = undefined;
+            } else {
+              actionType = 'PRIMARY';
+              pickedTarget = p.id;
+            }
+          } else if (p.roleId === 'immortal_elder') {
             const knownVillain = Object.entries(p.inspectedRoles).find(([id, r]) => {
               if (r !== 'assassin' && r !== 'demon_lord') return false;
               const pl = this.state.players.find((x) => x.id === id && x.isAlive);

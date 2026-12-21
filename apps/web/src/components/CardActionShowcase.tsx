@@ -70,8 +70,17 @@ export function CardActionShowcase({
   const styleMap = useMemo(() => buildPawnStyleMap(view.players), [view.players]);
   const myId = view.me?.playerId ?? null;
 
+  const hiddenByModalPhase =
+    view.phase === 'LOBBY' ||
+    view.phase === 'NIGHT_ACTION' ||
+    view.phase === 'NIGHT_RESOLVE' ||
+    view.phase === 'BRIBE_AND_PACT_WINDOW' ||
+    view.phase === 'FINALE_MINIGAME' ||
+    view.phase === 'GAME_OVER';
   const showPrev = Boolean(previousFx && previousFx.expiresAtMs > now);
-  if (!activeFx && !showPrev) return null;
+  if (hiddenByModalPhase || (!activeFx && !showPrev)) return null;
+
+  const isInterrupt = view.phase === 'INTERRUPT_RESPONSE';
 
   const renderMain = () => {
     if (!activeFx) return null;
@@ -130,7 +139,9 @@ export function CardActionShowcase({
       <>
         {isDramaticHitOnMe && (
           <div
-            className="showcase-hit-vignette pointer-events-none fixed inset-0 z-[55]"
+            className={`showcase-hit-vignette pointer-events-none fixed inset-0 ${
+              isInterrupt ? 'z-[55]' : 'z-[31]'
+            }`}
             style={{
               boxShadow: `inset 0 0 110px 26px ${beam.accentHex}88`,
             }}
@@ -316,16 +327,14 @@ export function CardActionShowcase({
     );
   };
 
-  const isInterrupt = view.phase === 'INTERRUPT_RESPONSE';
-
   return (
     <div
-      className={`pointer-events-none fixed left-1/2 z-[56] flex w-[min(94vw,640px)] -translate-x-1/2 flex-col items-center gap-1.5 transition-[top] duration-200 ${
+      className={`pointer-events-none fixed left-1/2 flex w-[min(94vw,640px)] -translate-x-1/2 flex-col items-center gap-1.5 transition-[top] duration-200 ${
         isInterrupt
-          ? 'top-[54px]'
+          ? 'top-[54px] z-[56]'
           : hasTopSubBanner
-            ? 'top-[156px]'
-            : 'top-[110px] sm:top-[108px]'
+            ? 'top-[156px] z-[32]'
+            : 'top-[110px] z-[32] sm:top-[108px]'
       }`}
     >
       {renderMain()}

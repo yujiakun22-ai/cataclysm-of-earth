@@ -305,10 +305,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     return st.serverAvatarUrl ?? st.avatarDataUrl;
   };
 
+  const isUsingLocalEngine = () => get().transportMode === 'p2p' || get().p2pRole === 'solo';
+
   const broadcastAvatarIfInRoom = (nextAvatar: string | null) => {
     const st = get();
     if (!st.view) return;
-    if (st.transportMode === 'p2p') {
+    if (isUsingLocalEngine()) {
       void getP2P().sendRequest('room:avatar', { avatarUrl: nextAvatar });
     } else {
       st.socket?.emit('room:avatar', { avatarUrl: nextAvatar }, () => {});
@@ -371,7 +373,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ connected: false });
       });
 
-      socket.on('state:snapshot', applySnapshot);
+      socket.on('state:snapshot', (snapshot: ClientGameView) => {
+        if (get().p2pRole === 'solo') return;
+        applySnapshot(snapshot);
+      });
 
       set({ socket });
     },
@@ -535,51 +540,24 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     startSoloPractice: async (playerName, lesson) => {
       const wireAvatar = await ensureWireAvatar(playerName);
-      if (get().transportMode === 'p2p') {
-        const res = getP2P().startSoloPractice(playerName, lesson, wireAvatar);
-        const sess: SavedSession = {
-          roomCode: res.roomCode,
-          playerName,
-          reconnectToken: res.reconnectToken,
-          mode: 'p2p-host',
-        };
-        saveSession(sess);
-        set({ savedSession: sess, playerId: res.playerId, showCoach: true });
-        return true;
+      // Always run single-player lessons & sandbox locally in browser engine (0ms latency, zero server room slots!)
+      if (get().transportMode === 'server' && get().view && get().p2pRole !== 'solo') {
+        const sock = get().socket;
+        if (sock) {
+          sock.disconnect();
+          sock.connect();
+        }
       }
-
-      const socket = get().socket;
-      if (!socket) return false;
-      return new Promise((resolve) => {
-        socket.emit(
-          'room:start_solo_practice',
-          { playerName, lesson, ...(wireAvatar ? { avatarUrl: wireAvatar } : {}) },
-          (res: {
-            ok: boolean;
-            roomCode?: string;
-            playerId?: string;
-            reconnectToken?: string;
-            error?: string;
-          }) => {
-            if (!res?.ok) {
-              get().showToast(res?.error ?? '启动单人教学局失败', 'error');
-              resolve(false);
-              return;
-            }
-            if (res.roomCode && res.reconnectToken) {
-              const sess: SavedSession = {
-                roomCode: res.roomCode,
-                playerName,
-                reconnectToken: res.reconnectToken,
-                mode: 'server',
-              };
-              saveSession(sess);
-              set({ savedSession: sess, playerId: res.playerId ?? null, showCoach: true });
-            }
-            resolve(true);
-          },
-        );
-      });
+      const res = getP2P().startSoloPractice(playerName, lesson, wireAvatar);
+      const sess: SavedSession = {
+        roomCode: res.roomCode,
+        playerName,
+        reconnectToken: res.reconnectToken,
+        mode: 'p2p-host',
+      };
+      saveSession(sess);
+      set({ savedSession: sess, playerId: res.playerId, showCoach: true });
+      return true;
     },
 
     joinRoom: async (roomCode, playerName, asSpectator = false, silentError = false) => {
@@ -667,7 +645,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     leaveRoom: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         p2pTransport?.reset();
       } else {
         const socket = get().socket;
@@ -690,7 +668,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     toggleReady: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:ready').then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -702,7 +680,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     updateConfig: (patch) => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:config', patch).then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -714,7 +692,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     addBot: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:add_bot').then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -726,7 +704,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     fillBots: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:fill_bots').then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -738,7 +716,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     removeBot: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:remove_bot').then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -750,7 +728,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     startGame: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:start').then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -762,7 +740,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     restartToLobby: () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         void getP2P().sendRequest('room:restart').then((res) => {
           if (!res?.ok && res?.error) get().showToast(String(res.error), 'error');
         });
@@ -774,7 +752,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     sendAction: async (action) => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         const res = await getP2P().sendRequest('game:action', action);
         if (!res?.ok) {
           get().showToast(String(res?.error ?? '操作失败'), 'error');
@@ -810,7 +788,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     sendChat: async (text) => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         const res = await getP2P().sendRequest('chat:send', { text });
         if (!res?.ok) {
           get().showToast(String(res?.error ?? '发送失败'), 'error');
@@ -834,7 +812,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     fetchHistory: async () => {
-      if (get().transportMode === 'p2p') {
+      if (isUsingLocalEngine()) {
         const data = (await getP2P().sendRequest('room:history')) as {
           logs?: GameLogEntry[];
           chat?: ChatMessage[];

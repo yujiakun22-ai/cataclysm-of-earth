@@ -104,7 +104,7 @@ case-yjk/
    - **个人私有视野**：仅包含**自己**的真实职业、精确血量与个人生命变动轨迹（`recentHpEvents` / `deathSummary`）、秘密任务进度、手牌明文、隐藏攻击底牌、自己已查验/指认到的他方身份。
    - **结算复盘视野**：仅在 `phase === 'GAME_OVER'` 时公开全员真实身份、精确血量/元宝以及 `debrief` 黑幕复盘清单（【瞒天过海】假话、暗拍成交记录与秘密任务完成记录）。
    - **黑夜隐私隔离**：黑夜阶段所有操作以加密意图提交至服务端，结算完毕后仅广播**脱敏黎明战报**（例如：“昨夜风声鹤唳，某位玩家血量 -2；有人悄悄前进了 3 格”）。
-   - **观战者视野**：默认只能看到公共视野（防好友开麦透牌）；房主可在建房时勾选“允许观战上帝视角（延迟 30 秒或仅限好友互信局）”。
+   - **防作弊与零破绽加固**：`WHY_QTE` 选项 ID 使用服务端随机不透明令牌（`qte_<hex>`，绝不下发 `trapOptionId`）；暗拍贿赂延迟至密室结算瞬间统一扣款，防止中途暴露财富档位变动；【瞒天过海】发动后立即补摸 1 张维持 `handCount` 不变并生成完整 1–4 层假情报与假明牌。
 
 ---
 
@@ -182,7 +182,7 @@ export interface FinaleMinigamePlugin<TState = unknown> {
 ### 6.5 双模通信与 GitHub Pages 零后端 P2P 架构
 - **单一真源跨端引擎（`packages/shared/src/runtime/`）**：主状态机 `CataclysmGameEngine`、3 款终局小游戏插件及 `projectRoomForViewer` 视野裁剪器完全剥离 Node 专属依赖（随机数统一改用 `globalThis.crypto.getRandomValues`，日志通过可选 `EngineLogger` 接口注入），由 `apps/server` 与浏览器端共享同一份规则实现，彻底消除双份维护漂移。
 - **双模客户端传输（`transportMode: 'server' | 'p2p'`）**：
-  - **`server` 模式**（本地开发与云主机默认）：通过 `Socket.IO` 连接 Fastify 权威服务端，支持服务端审计日志与独立房主断线容灾。
+  - **`server` 模式**（本地开发与云主机默认）：多人联机通过 `Socket.IO` 连接 Fastify 权威服务端，支持服务端审计日志、独立房主断线容灾与**空房短 TTL 自动回收**（无在线真人的已结束房立刻/60 秒清理，断线单人/多人房 3–4 分钟回收并在 `MAX_ROOMS` 触顶时优先驱逐空置旧房）；单人教学三部曲与沙盒练习优先走浏览器内置本地引擎，0ms 响应且不占公服房槽。
   - **`p2p` 模式**（`github.io` 域名或 `VITE_DEPLOY_TARGET=gh-pages` 构建下自动激活，也可在大厅一键切换）：单人教学/沙盒直接在本地零网络延迟运行 `BrowserHostCoordinator`；多人联机通过动态按需加载的 `peerjs`（独立 Vite chunk，不增大首屏）建立 WebRTC DataChannel，由房主浏览器统一运行 Zod 协议校验、引擎结算与 **Per-Peer `projectRoomForViewer` 防作弊裁剪**，嘉宾通过 6 位房间码或 `?room=XXXXXX` 邀请链接直连入座。
 - **双目标构建隔离**：`vite.config.ts` 仅在 `VITE_DEPLOY_TARGET=gh-pages` 时输出 `/cataclysm-of-earth/` 静态前缀，常规本地与自建云主机部署保持根路径 `/`。
 

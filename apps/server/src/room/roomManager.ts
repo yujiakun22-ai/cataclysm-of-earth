@@ -16,9 +16,13 @@ interface SocketSession {
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const DEFAULT_EMPTY_GAME_OVER_TTL_MS = 60 * 1000; // 1 min after everyone leaves a finished room
+const DEFAULT_EMPTY_SOLO_TTL_MS = 3 * 60 * 1000; // 3 min for disconnected solo/AI-only practice rooms
+const DEFAULT_EMPTY_MATCH_TTL_MS = 4 * 60 * 1000; // 4 min for disconnected multiplayer matches
 
 export class RoomManager {
   private rooms = new Map<string, GameRoomEngine>();
+  private lastHumanActiveAt = new Map<string, number>();
   private sessions = new Map<string, SocketSession>();
   private io: IOServer;
   private tickTimer: NodeJS.Timeout | null = null;
@@ -53,7 +57,27 @@ export class RoomManager {
     reconnectToken?: string;
     error?: string;
   } {
+    const now = Date.now();
+    this.reclaimStaleRooms(now);
+
     const maxRooms = Number(process.env.MAX_ROOMS ?? 25);
+    if (this.rooms.size >= maxRooms) {
+      // Last-resort eviction: clear the oldest completely disconnected GAME_OVER or LOBBY room
+      let evictCode: string | null = null;
+      let oldestTs = Infinity;
+      for (const [code, eng] of this.rooms.entries()) {
+        if (!this.hasConnectedHuman(eng) && (eng.state.phase === 'GAME_OVER' || eng.state.phase === 'LOBBY')) {
+          const ts = this.lastHumanActiveAt.get(code) ?? eng.state.createdAt;
+          if (ts < oldestTs) {
+            oldestTs = ts;
+            evictCode = code;
+          }
+        }
+      }
+      if (evictCode) {
+        this.deleteRoom(evictCode, 'capacity_evict');
+      }
+    }
     if (this.rooms.size >= maxRooms) {
       return { ok: false, error: `当前服务器房间数已达上限（${maxRooms}），请稍后再试或加入已有房间` };
     }
@@ -64,6 +88,7 @@ export class RoomManager {
     const resolvedAvatar = avatarUrl !== undefined ? avatarUrl : getProfileAvatar(playerName);
     const engine = new GameRoomEngine(code, playerName, socket.id, Math.random, resolvedAvatar);
     this.rooms.set(code, engine);
+    this.lastHumanActiveAt.set(code, now);
 
     const host = engine.state.players[0];
     this.sessions.set(socket.id, {
@@ -165,6 +190,7 @@ export class RoomManager {
       playerId: res.player?.id ?? null,
       isSpectator: Boolean(res.isSpectator),
     });
+    this.lastHumanActiveAt.set(code, Date.now());
     socket.join(code);
     this.broadcastRoom(code);
 
@@ -206,13 +232,13 @@ export class RoomManager {
         user: leavingPlayer?.name ?? (session.isSpectator ? 'spectator' : 'unknown'),
         phase: engine.state.phase,
       });
-      const anyConnectedHuman =
-        engine.state.players.some((p) => !p.isBot && p.isConnected) ||
-        engine.state.spectators.length > 0;
-      if (!anyConnectedHuman && engine.state.phase === 'LOBBY') {
-        this.rooms.delete(session.roomCode);
-        logOps('ROOM:CLOSE_EMPTY', { room: session.roomCode, activeRooms: this.rooms.size });
+      const anyConnectedHuman = this.hasConnectedHuman(engine);
+      if (!anyConnectedHuman && (engine.state.phase === 'LOBBY' || engine.state.phase === 'GAME_OVER')) {
+        this.deleteRoom(session.roomCode, engine.state.phase === 'GAME_OVER' ? 'game_over_empty' : 'lobby_empty');
       } else {
+        if (!anyConnectedHuman) {
+          this.lastHumanActiveAt.set(session.roomCode, Date.now());
+        }
         this.broadcastRoom(session.roomCode);
       }
     }
@@ -283,6 +309,7 @@ export class RoomManager {
 
     const res = fn(engine, session.playerId);
     if (res.ok) {
+      this.lastHumanActiveAt.set(session.roomCode, Date.now());
       this.broadcastRoom(session.roomCode);
     }
     return res;
@@ -309,18 +336,52 @@ export class RoomManager {
     }
   }
 
-  private tickAllRooms(): void {
-    const now = Date.now();
+  private hasConnectedHuman(engine: GameRoomEngine): boolean {
+    return (
+      engine.state.players.some((p) => !p.isBot && p.isConnected) ||
+      engine.state.spectators.length > 0
+    );
+  }
+
+  private deleteRoom(code: string, reason: string): void {
+    this.rooms.delete(code);
+    this.lastHumanActiveAt.delete(code);
+    logOps('ROOM:CLOSE_EMPTY', { room: code, reason, activeRooms: this.rooms.size });
+  }
+
+  public reclaimStaleRooms(now: number = Date.now()): number {
+    const emptyGameOverTtlMs = Number(process.env.EMPTY_GAME_OVER_TTL_MS ?? DEFAULT_EMPTY_GAME_OVER_TTL_MS);
+    const emptySoloTtlMs = Number(process.env.EMPTY_SOLO_TTL_MS ?? DEFAULT_EMPTY_SOLO_TTL_MS);
+    const emptyMatchTtlMs = Number(process.env.EMPTY_MATCH_TTL_MS ?? DEFAULT_EMPTY_MATCH_TTL_MS);
+
+    let removed = 0;
     for (const [code, engine] of this.rooms.entries()) {
-      // Garbage collect stale empty rooms older than 2 hours
-      const anyHuman =
-        engine.state.players.some((p) => !p.isBot && p.isConnected) ||
-        engine.state.spectators.length > 0;
-      if (!anyHuman && now - engine.state.createdAt > 2 * 60 * 60 * 1000) {
-        this.rooms.delete(code);
+      if (this.hasConnectedHuman(engine)) {
+        this.lastHumanActiveAt.set(code, now);
         continue;
       }
+      const lastActive = this.lastHumanActiveAt.get(code) ?? engine.state.createdAt;
+      const idleMs = now - lastActive;
+      const humanCount = engine.state.players.filter((p) => !p.isBot).length;
+      const ttlMs =
+        engine.state.phase === 'LOBBY' || engine.state.phase === 'GAME_OVER'
+          ? emptyGameOverTtlMs
+          : humanCount <= 1
+            ? emptySoloTtlMs
+            : emptyMatchTtlMs;
 
+      if (idleMs >= ttlMs) {
+        this.deleteRoom(code, `stale_${engine.state.phase.toLowerCase()}`);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  private tickAllRooms(): void {
+    const now = Date.now();
+    this.reclaimStaleRooms(now);
+    for (const [code, engine] of this.rooms.entries()) {
       if (engine.tick(now)) {
         this.broadcastRoom(code);
       }

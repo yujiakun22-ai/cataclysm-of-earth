@@ -68,7 +68,8 @@ export function buildPawnStyleMap(
 
 export function shortPawnName(name: string, maxChars: number): string {
   const cleaned = name.replace(/^AI[·•.\s]*/, '');
-  return (cleaned || name).slice(0, maxChars);
+  const base = cleaned || name;
+  return base.length > maxChars ? `${base.slice(0, maxChars)}…` : base;
 }
 
 export interface TileSlot3D {

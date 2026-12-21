@@ -51,8 +51,7 @@ export function evaluatePokerHand(cards: PokerCard[]): { score: number; label: s
   const isStraight = isNormalStraight || isWheelStraight;
   const highCard = isWheelStraight ? 5 : ranks[0];
 
-  const tieBreaker =
-    groups.reduce((acc, [rank]) => acc * 15 + rank, 0) + highCard;
+  const tieBreaker = groups.reduce((acc, [rank]) => acc * 15 + rank, 0);
 
   if (isFlush && isStraight) return { score: 8_000_000 + highCard, label: '🔥 同花顺' };
   if (groups[0]?.[1] === 4) return { score: 7_000_000 + tieBreaker, label: '💎 四条' };
@@ -65,11 +64,16 @@ export function evaluatePokerHand(cards: PokerCard[]): { score: number; label: s
   return { score: tieBreaker, label: `高牌 ${RANK_SYM[highCard]}` };
 }
 
+const SHOWDOWN_RAISE_COST = 15;
+const SHOWDOWN_MAX_RAISES = 3;
+
 interface ShowdownSlot {
   playerId: string;
   name: string;
   colorHex: string;
   chips: number;
+  bet: number;
+  raisesUsed: number;
   hand: PokerCard[];
   swapsLeft: number;
   locked: boolean;
@@ -128,6 +132,8 @@ export class ShowdownFinaleSession implements FinaleSession {
         name: f.name,
         colorHex: f.colorHex,
         chips: 30 + f.gold * 5 + (isLeader ? 15 : 0) + (f.hasSummitMark ? 10 : 0),
+        bet: ante,
+        raisesUsed: 0,
         hand,
         swapsLeft: isLeader || f.hasSummitMark ? 2 : 1,
         locked: false,
@@ -154,10 +160,24 @@ export class ShowdownFinaleSession implements FinaleSession {
     }
 
     if (input.action === 'SHOWDOWN_RAISE') {
-      if (slot.chips < 10) return { ok: false, error: '筹码不足 10 点' };
-      slot.chips -= 10;
-      this.pot += 10;
-      return { ok: true, log: `💰 ${slot.name} 霸气梭哈加注 +10 筹码（当前底池 ${this.pot}）！` };
+      if (slot.raisesUsed >= SHOWDOWN_MAX_RAISES) {
+        return { ok: false, error: `本局最多可加注买换牌 ${SHOWDOWN_MAX_RAISES} 次` };
+      }
+      if (slot.chips < SHOWDOWN_RAISE_COST) {
+        return { ok: false, error: `筹码不足 ${SHOWDOWN_RAISE_COST} 点` };
+      }
+      if (this.deck.length === 0) {
+        return { ok: false, error: '扑克牌堆已空，无法购买额外换牌机会' };
+      }
+      slot.chips -= SHOWDOWN_RAISE_COST;
+      slot.bet += SHOWDOWN_RAISE_COST;
+      slot.raisesUsed += 1;
+      slot.swapsLeft += 1;
+      this.pot += SHOWDOWN_RAISE_COST;
+      return {
+        ok: true,
+        log: `💰 ${slot.name} 霸气加注 +${SHOWDOWN_RAISE_COST} 筹码（已押 ${slot.bet} · 底池 ${this.pot}），赢得 +1 次额外换牌机会！`,
+      };
     }
 
     if (input.action === 'SHOWDOWN_LOCK') {
@@ -228,10 +248,19 @@ export class ShowdownFinaleSession implements FinaleSession {
       const p = playersById.get(slot.playerId);
       if (p && (p.isBot || !p.isConnected)) {
         const evalRes = evaluatePokerHand(slot.hand);
-        if (slot.swapsLeft > 0 && evalRes.score < 2_000_000) {
-          const lowest = [...slot.hand].sort((a, b) => a.rank - b.rank)[0];
-          const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_SWAP', cardUid: lowest.uid });
-          if (res.log) logs.push(res.log);
+        if (slot.swapsLeft > 0 && evalRes.score < 4_000_000) {
+          const rankCounts = new Map<number, number>();
+          for (const c of slot.hand) rankCounts.set(c.rank, (rankCounts.get(c.rank) ?? 0) + 1);
+          // Protect pairs/trips: only swap unpaired singleton cards!
+          const singletons = slot.hand.filter((c) => (rankCounts.get(c.rank) ?? 0) === 1);
+          const lowestSingleton = [...singletons].sort((a, b) => a.rank - b.rank)[0];
+          if (lowestSingleton) {
+            const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_SWAP', cardUid: lowestSingleton.uid });
+            if (res.log) logs.push(res.log);
+          } else {
+            const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_LOCK' });
+            if (res.log) logs.push(res.log);
+          }
         } else {
           const res = this.handleAction(slot.playerId, { action: 'SHOWDOWN_LOCK' });
           if (res.log) logs.push(res.log);
@@ -285,6 +314,10 @@ export class ShowdownFinaleSession implements FinaleSession {
           name: s.name,
           colorHex: s.colorHex,
           chips: s.chips,
+          bet: s.bet,
+          raisesUsed: s.raisesUsed,
+          maxRaises: SHOWDOWN_MAX_RAISES,
+          raiseCost: SHOWDOWN_RAISE_COST,
           handCount: s.hand.length,
           visibleCards: showAll ? s.hand : s.hand.filter((c) => c.revealed),
           handRankLabel: evalRes?.label,
@@ -308,7 +341,12 @@ export class ShowdownFinaleSession implements FinaleSession {
     }
     const ranked = this.slots
       .map((s) => ({ slot: s, eval: evaluatePokerHand(s.hand) }))
-      .sort((a, b) => b.eval.score - a.eval.score || b.slot.chips - a.slot.chips);
+      .sort(
+        (a, b) =>
+          b.eval.score - a.eval.score ||
+          b.slot.bet - a.slot.bet ||
+          b.slot.chips - a.slot.chips,
+      );
     const winner = ranked[0];
     return {
       done: true,

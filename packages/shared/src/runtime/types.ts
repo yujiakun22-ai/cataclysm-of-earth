@@ -6,6 +6,7 @@ import type {
   GameLogEntry,
   GamePhase,
   LastDiceRoll,
+  PeekedPhaseForecast,
   PersonalDeathSummary,
   PersonalHpEvent,
   RaceId,
@@ -28,8 +29,14 @@ export interface NightSubmission {
 
 export interface BribeBid {
   amount: number;
+  effectiveCost: number;
   demand: BribeDemand;
   targetPlayerId?: string;
+}
+
+export interface FakeRevealedCardEntry {
+  card: CardInstance;
+  revealedUntilRound: number;
 }
 
 export interface ServerPlayerState {
@@ -56,8 +63,10 @@ export interface ServerPlayerState {
   pendingPactChoices: HiddenAttackId[] | null;
   kunlunEnergy: number;
   truthDisclosures: TruthDisclosure[];
+  fakeRevealedCards: FakeRevealedCardEntry[];
   inspectedRoles: Record<string, RoleId>;
   peekedNextTimeOfDay: TimeOfDay | null;
+  peekedForecast: PeekedPhaseForecast[];
   hasRiggedDraw: boolean;
   hasVisitedAltar: boolean;
   markFragments: number;
@@ -151,6 +160,7 @@ export interface ServerRoomState {
   bribeMazeTargetId: string | null;
   forcedNextTimeOfDay: TimeOfDay | null;
   preRolledNextTimeOfDay: TimeOfDay | null;
+  preRolledTimeQueue: TimeOfDay[];
   availableDares: DareContractId[];
   finale: FinaleSession | null;
   winnerIds: string[];
