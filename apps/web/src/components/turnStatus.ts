@@ -45,6 +45,14 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
   const byId = new Map(view.players.map((p) => [p.id, p]));
   const myPublic = meId ? byId.get(meId) ?? null : null;
   const emptyBadge = () => null;
+  const timeoutLabel =
+    view.phaseTimeoutSec && view.phaseDeadlineMs
+      ? `限 ${view.phaseTimeoutSec} 秒`
+      : '不限时';
+  const myChipDefault =
+    view.phaseTimeoutSec && view.phaseDeadlineMs
+      ? `${view.phaseTimeoutSec}秒倒计时`
+      : '不限时';
 
   if (view.phase === 'DAY_TURN_MAIN') {
     const active = view.activePlayerId ? byId.get(view.activePlayerId) ?? null : null;
@@ -62,8 +70,8 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
         : '正在切换回合…';
     const headerSub = isMine
       ? !view.me?.dayHasActedPrimary
-        ? '先掷骰或摸 2 牌 · 不限时思考'
-        : '可出牌或点结束回合 · 不限时'
+        ? `先掷骰或摸 2 牌 · ${timeoutLabel}`
+        : `可出牌或点结束回合 · ${timeoutLabel}`
       : !operator
         ? '请稍候'
         : isPausedAi
@@ -72,7 +80,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
             ? '对方已离线 · 自动托管中'
             : operator.isBot
               ? 'AI 正在思考出牌…'
-              : '等待对方操作 · 不限时';
+              : `等待对方操作 · ${timeoutLabel}`;
     return {
       operatingIds,
       operatingSet,
@@ -82,7 +90,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       tone: isMine ? 'me' : 'day',
       headerTitle,
       headerSub,
-      headerChip: isMine ? '不限时' : isPausedAi ? 'AI 暂停' : '操作中',
+      headerChip: isMine ? myChipDefault : isPausedAi ? 'AI 暂停' : '操作中',
       seatBadge: (id) => (id === operator?.id ? (id === meId ? '你的回合' : '操作中') : null),
       accentHex: isMine ? '#fde047' : operator?.colorHex ?? '#fbbf24',
       transitionKey: `DAY:${view.round}:${operator?.id ?? 'none'}`,
@@ -163,7 +171,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       waiting.length === 0
         ? '即将公布黎明战报'
         : isMine
-          ? `黑桃黑夜 · 剩 ${waiting.length} 人未提交 · 不限时`
+          ? `黑桃黑夜 · 剩 ${waiting.length} 人未提交 · ${timeoutLabel}`
           : `剩 ${waiting.length} 人未提交 · 全员完成后天亮`;
     return {
       operatingIds,
@@ -174,7 +182,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       tone: isMine ? 'me' : 'night',
       headerTitle,
       headerSub,
-      headerChip: isMine ? '不限时' : `剩 ${waiting.length} 人`,
+      headerChip: isMine ? myChipDefault : `剩 ${waiting.length} 人`,
       seatBadge: (id) => (operatingSet.has(id) ? '思考中' : null),
       accentHex: isMine ? '#fde047' : '#818cf8',
       transitionKey: `NIGHT:${view.round}:${isMine ? 'me' : waiting.length}`,
@@ -198,7 +206,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       waiting.length === 0
         ? '即将进入下一轮'
         : isMine
-          ? '暗拍、签约或点跳过 · 不限时'
+          ? `暗拍、签约或点跳过 · ${timeoutLabel}`
           : `剩 ${waiting.length} 人未就绪 · 全员就绪后推进`;
     return {
       operatingIds,
@@ -209,7 +217,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       tone: isMine ? 'me' : 'bribe',
       headerTitle,
       headerSub,
-      headerChip: isMine ? '不限时' : `剩 ${waiting.length} 人`,
+      headerChip: isMine ? myChipDefault : `剩 ${waiting.length} 人`,
       seatBadge: (id) => (operatingSet.has(id) ? '决策中' : null),
       accentHex: isMine ? '#fde047' : '#c084fc',
       transitionKey: `BRIBE:${view.round}:${isMine ? 'me' : waiting.length}`,

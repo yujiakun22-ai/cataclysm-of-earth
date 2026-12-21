@@ -43,6 +43,8 @@ function status(p: PlayerPublicView) {
   return [
     !p.isConnected && '离线', !p.isAlive && '幽灵', p.hasShield && '护盾', p.hasPact && '契约',
     p.hasPactReflect && '反噬', p.isTipsy && '微醺', p.isRooted && '定身', p.isCursedDice && '异种骰',
+    p.dicePenalty && p.dicePenalty > 0 && `骰-${p.dicePenalty}`,
+    p.isChatMuted && '封口禁言',
     p.isSilencedCards && '禁牌', p.hasSummitMark && '印记',
   ].filter(Boolean).join(' · ');
 }
@@ -74,9 +76,13 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
     const ok = await sendAction({ type: 'ACCUSE_ROLE', targetPlayerId: p.id, roleId: guess });
     setPending(false);
     if (ok) {
-      const after = useGameStore.getState().view?.me;
+      const afterView = useGameStore.getState().view;
+      const after = afterView?.me;
+      const hadMarkBefore = Boolean(self?.hasSummitMark);
       showToast(after?.inspectedRoles[p.id] === guess
-        ? `指认正确 · ${p.name} 是${ROLE_DEFINITIONS[guess].name}，印记碎片 ${after.markFragments}/${FRAGMENTS_PER_MARK}`
+        ? hadMarkBefore
+          ? `指认正确 · ${p.name} 是${ROLE_DEFINITIONS[guess].name}！已持有印记，直接获得 +3 元宝并摸 1 牌`
+          : `指认正确 · ${p.name} 是${ROLE_DEFINITIONS[guess].name}，印记碎片 ${after.markFragments}/${FRAGMENTS_PER_MARK}`
         : '指认失误，已公开你的一条真实情报');
       close();
     }
@@ -152,6 +158,35 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
             rows={3} maxLength={240} placeholder="记下可疑行为，仅本机可见" value={playerNotes[p.id] ?? ''}
             onChange={e => setPlayerNote(p.id, e.target.value)} />
         </label>
+        {view.roleComposition.length > 0 && (
+          <div className="rounded-xl border border-amber-400/25 bg-black/25 p-2.5">
+            <div className="mb-1.5 text-[11px] font-bold text-amber-200">
+              🎭 本局职业配置（共 {view.players.length} 人）
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {view.roleComposition.map((entry) => {
+                const rDef = ROLE_DEFINITIONS[entry.roleId];
+                return (
+                  <span
+                    key={entry.roleId}
+                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-bold ${
+                      entry.count > 1
+                        ? 'border-rose-300/75 bg-rose-500/25 text-rose-100'
+                        : 'border-white/15 bg-black/35 text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className="inline-block h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: rDef.badgeColor }}
+                    />
+                    <span>{rDef.name}</span>
+                    <span className="font-mono text-[10px] text-amber-200">×{entry.count}</span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
         {me && self?.isAlive && !isSelf && p.isAlive && !known && view.config.tutorialLesson === 1 && (
           <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/30 p-3 text-cyan-200">
             🎓 第一课专注跑图与混装牌互坑，<strong>身份指认</strong>将在第二课正式解锁！
@@ -162,7 +197,11 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
             <div className="flex justify-between font-bold text-amber-200">
               <span>身份指认</span><span>{self.hasSummitMark ? '已获登顶印记' : `碎片 ${me.markFragments}/${FRAGMENTS_PER_MARK}`}</span>
             </div>
-            <p>猜对后仅你确认身份，集齐两枚碎片获得【登顶印记 + 护盾 + 精选牌】。猜错会公开你的下一条真实情报。</p>
+            <p>
+              {self.hasSummitMark
+                ? '猜对后仅你确认身份，且因已拥有【登顶印记】，直接奖励 +3 元宝并摸 1 张牌！猜错会公开你的下一条真实情报。'
+                : '猜对后仅你确认身份，集齐两枚碎片获得【登顶印记 + 护盾 + 精选牌】。猜错会公开你的下一条真实情报。'}
+            </p>
             {excludedRoles.size > 0 && (
               <p className="rounded-lg border border-cyan-400/25 bg-cyan-950/35 px-2.5 py-1.5 text-[11px] text-cyan-200">
                 🤖 自动排雷：已按公开真心话标灰 {excludedRoles.size} 个排除项（留意对方可能用【瞒天过海】撒谎！）
@@ -171,6 +210,7 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
             <div className="grid grid-cols-2 gap-2">
               {me.availableRoles.map(id => {
                 const isExcluded = excludedRoles.has(id);
+                const roleCount = view.roleComposition.find((c) => c.roleId === id)?.count ?? 1;
                 return (
                   <button key={id} aria-pressed={guess === id}
                     className={`rounded-lg border p-2 text-left transition hover:bg-white/10 aria-pressed:border-amber-200 aria-pressed:bg-amber-200 aria-pressed:text-stone-900 ${
@@ -178,6 +218,7 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
                     }`}
                     onClick={() => setGuess(id)}>
                     <span className={isExcluded ? 'line-through' : 'font-bold'}>{ROLE_DEFINITIONS[id].name}</span>
+                    {roleCount > 1 && <span className="ml-1 rounded bg-rose-500/30 px-1 text-[10px] font-black text-rose-200">×{roleCount}</span>}
                     {isExcluded && <span className="ml-1 text-[10px] opacity-80">已排除</span>}
                   </button>
                 );
@@ -691,30 +732,38 @@ export function Feed({ view }: ViewProps) {
           </div>
           {!view.isSpectator && (
             <div className="shrink-0 border-t border-white/10 px-2 pt-1.5 pb-2">
-              <div className="mb-1.5 flex flex-wrap gap-1">
-                {(view.me?.isMutedByRole
-                  ? ['👀', '🙏', '🔥', '👻']
-                  : ['⚡ 快点出牌呀', '🏳️ 别打我', '🕳️ 前面有坑!', '🍿 吃瓜看戏']
-                ).map((quick) => (
-                  <button
-                    key={quick}
-                    type="button"
-                    onClick={() => void sendChat(quick)}
-                    className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-amber-100/85 hover:bg-white/15"
-                  >
-                    {quick}
-                  </button>
-                ))}
-              </div>
-              <form className="flex gap-1" onSubmit={async e => {
-                e.preventDefault();
-                if (text.trim() && await sendChat(text.trim())) setText('');
-              }}>
-                <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
-                  placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
-                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 py-1"/>
-                <button aria-label="发送消息" className="btn-tactile btn-tactile-amber rounded-lg p-2"><Send size={14}/></button>
-              </form>
+              {view.me?.isChatMuted ? (
+                <div className="rounded-lg border border-purple-400/45 bg-purple-950/60 px-2.5 py-2 text-center text-[11px] font-bold text-purple-200">
+                  🔇 你中了鬼火【封口咒】，本轮暂时禁言，无法发送聊天消息！
+                </div>
+              ) : (
+                <>
+                  <div className="mb-1.5 flex flex-wrap gap-1">
+                    {(view.me?.isMutedByRole
+                      ? ['👀', '🙏', '🔥', '👻']
+                      : ['⚡ 快点出牌呀', '🏳️ 别打我', '🕳️ 前面有坑!', '🍿 吃瓜看戏']
+                    ).map((quick) => (
+                      <button
+                        key={quick}
+                        type="button"
+                        onClick={() => void sendChat(quick)}
+                        className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-amber-100/85 hover:bg-white/15"
+                      >
+                        {quick}
+                      </button>
+                    ))}
+                  </div>
+                  <form className="flex gap-1" onSubmit={async e => {
+                    e.preventDefault();
+                    if (text.trim() && await sendChat(text.trim())) setText('');
+                  }}>
+                    <input aria-label="聊天消息" maxLength={120} value={text} onChange={e => setText(e.target.value)}
+                      placeholder={view.me?.isMutedByRole ? '只能发表情' : '说点什么…'}
+                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/30 px-2 py-1"/>
+                    <button aria-label="发送消息" className="btn-tactile btn-tactile-amber rounded-lg p-2"><Send size={14}/></button>
+                  </form>
+                </>
+              )}
             </div>
           )}
         </div>
