@@ -65,6 +65,12 @@ describe('隐藏职业与身份指认', () => {
     for (const p of engine.state.players) engine.handleAction(p.id, { type: 'END_DAY_TURN' });
     engine.state.preRolledNextTimeOfDay = 'DAY';
     for (const p of engine.state.players) engine.handleAction(p.id, { type: 'SKIP_WINDOW' });
+    // Daytime first-player rotates to seat 1 on Round 2; advance turns until it's host's turn
+    expect(engine.state.activePlayerIndex).toBe(1);
+    while (engine.state.players[engine.state.activePlayerIndex].id !== host.id) {
+      const cur = engine.state.players[engine.state.activePlayerIndex];
+      engine.handleAction(cur.id, { type: 'END_DAY_TURN' });
+    }
     expect(guess().ok).toBe(false);
     expect(guess(other).ok).toBe(true);
     expect(host.gold).toBe(6);
@@ -75,6 +81,22 @@ describe('隐藏职业与身份指认', () => {
     expect(host.hasSummitMark).toBe(false);
     expect(host.markFragments).toBe(0);
     expect(host.inspectedRoles).toEqual({});
+  });
+
+  it('rewards +3 gold and +1 drawn card immediately on correct accusation when already holding Summit Mark (Phase 2)', () => {
+    const { engine, host, target, guess } = setup();
+    host.hasSummitMark = true;
+    host.questCompleted = true;
+    host.markFragments = 0;
+    const goldBefore = host.gold;
+    const handBefore = host.hand.length;
+
+    expect(guess(target, target.roleId).ok).toBe(true);
+    // Paid 2 gold to accuse, immediately rewarded +3 gold (net +1) and +1 card without adding fragments!
+    expect(host.gold).toBe(goldBefore - 2 + 3);
+    expect(host.hand.length).toBe(handBefore + 1);
+    expect(host.markFragments).toBe(0);
+    expect(engine.state.logs.at(-1)?.text).toContain('+3 元宝');
   });
 
   it('rejects invalid, self, public, dead, poor and out-of-turn guesses without spending', () => {

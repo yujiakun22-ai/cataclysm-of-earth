@@ -50,6 +50,8 @@ export const FinaleMinigamePreferenceSchema = z.enum([
 
 export const BotSpeedSchema = z.enum(['paused', 'slow', 'normal', 'fast']);
 
+export const TurnTimeoutSecSchema = z.union([z.literal(0), z.literal(45), z.literal(60)]);
+
 export const RoomConfigUpdateSchema = z.object({
   maxPlayers: z.number().int().min(4).max(8).optional(),
   enableKunlunSlave: z.boolean().optional(),
@@ -58,6 +60,7 @@ export const RoomConfigUpdateSchema = z.object({
   botSpeed: BotSpeedSchema.optional(),
   preferredFinale: FinaleMinigamePreferenceSchema.optional(),
   maxRounds: z.union([z.literal(0), z.number().int().min(5).max(99)]).optional(),
+  turnTimeoutSec: TurnTimeoutSecSchema.optional(),
   progressivePacing: z.boolean().optional(),
 });
 
@@ -118,6 +121,14 @@ export const GameActionSchema = z.discriminatedUnion('type', [
     type: z.literal('END_DAY_TURN'),
   }),
   z.object({
+    type: z.literal('TILE_CHOICE'),
+    choice: z.enum(['buy', 'skip']),
+  }),
+  z.object({
+    type: z.literal('DISCARD_HAND_CARD'),
+    cardUids: z.array(z.string().min(1)).min(1),
+  }),
+  z.object({
     type: z.literal('DEFEND_CHOICE'),
     choice: z.enum(['DISCARD_ALL', 'TRUTH', 'FAKE_TRUTH']),
   }),
@@ -165,20 +176,33 @@ export const GameActionSchema = z.discriminatedUnion('type', [
     finaleId: FinaleMinigamePreferenceSchema.optional(),
   }),
   z.object({
+    type: z.literal('SANDBOX_JUMP_TILE'),
+    tileIndex: z.number().int().min(0).max(59),
+  }),
+  z.object({
+    type: z.literal('SANDBOX_SWITCH_ROLE'),
+    roleId: z.enum(ROLE_IDS),
+  }),
+  z.object({
     type: z.literal('FINALE_ACTION'),
     action: z.enum([
       'SHOWDOWN_SWAP',
       'SHOWDOWN_RAISE',
+      'SHOWDOWN_PEEK',
       'SHOWDOWN_LOCK',
       'UNO_PLAY',
       'UNO_DRAW',
+      'UNO_GOLD_DEFUSE',
       'BACARDI_PEEK',
       'BACARDI_BLUFF',
       'BACARDI_CLAIM',
+      'BACARDI_SEAL_BOTTLE',
     ]),
     cardUid: z.string().optional(),
     chosenColor: z.enum(['red', 'blue', 'green', 'yellow']).optional(),
     bottleIndex: z.number().int().min(0).max(4).optional(),
+    bottleId: z.number().int().min(0).max(4).optional(),
+    targetPlayerId: z.string().optional(),
     bluffText: z.string().trim().max(40).optional(),
   }),
   z.object({

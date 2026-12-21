@@ -29,6 +29,7 @@ import {
   buildFakeTruthWithCards,
   buildNextTruthDisclosure,
   canDiscardAllToDefend,
+  computeTruthGoldReward,
   detectTabooWhy,
   determineNextTimeOfDay,
   mapD20Result,
@@ -122,6 +123,7 @@ export class GameRoomEngine {
         hasMazeWall: false,
         ownerPlayerId: null,
         hasDarkRift: false,
+        darkRiftOwnerId: null,
         ghostPrankBy: null,
       };
     }
@@ -136,6 +138,8 @@ export class GameRoomEngine {
       consecutiveNights: 0,
       turnDirection: 1,
       activePlayerIndex: 0,
+      nextDayStartIndex: 0,
+      dayFirstPlayerId: null,
       dayPlayersActedThisRound: new Set(),
       phaseDeadlineMs: null,
       pausedTurnRemainingMs: null,
@@ -143,9 +147,12 @@ export class GameRoomEngine {
       players: [host],
       spectators: [],
       tiles,
+      darkRiftBonusClaimedTiles: new Set(),
       deck: [],
       discard: [],
       activeInterrupt: null,
+      pendingTileChoice: null,
+      finaleGhostWindowUntilMs: null,
       alarmFlashUntilMs: 0,
       lastDiceRoll: null,
       lastActionBeam: null,
@@ -205,11 +212,16 @@ export class GameRoomEngine {
       hasVisitedAltar: false,
       markFragments: 0,
       accusedThisTurn: false,
+      daredThisTurn: false,
       nightArmorReady: false,
+      elderThunderCooldown: 0,
+      rangerNightSkillCooldown: 0,
       questProgress: 0,
       questCompleted: false,
       isTipsy: false,
       isCursedDice: false,
+      dicePenalty: 0,
+      chatMutedUntilRound: 0,
       isRooted: false,
       isSilencedCards: false,
       hasShield: false,
@@ -222,6 +234,8 @@ export class GameRoomEngine {
       roleExposedPublicly: false,
       colorHex: PLAYER_COLORS[colorIndex % PLAYER_COLORS.length],
       nightSubmission: null,
+      hasSubmittedBribe: false,
+      hasSubmittedPact: false,
       hasSkippedWindow: false,
       dayHasActedPrimary: false,
       cardsPlayedThisTurn: 0,
@@ -234,6 +248,16 @@ export class GameRoomEngine {
 
   private getGoalTileIndex(): number {
     return Math.max(10, Math.min(SUMMIT_TILE_INDEX, this.state.config.goalTileIndex ?? SUMMIT_TILE_INDEX));
+  }
+
+  private getPhaseTimeoutMs(): number | null {
+    const sec = this.state.config.turnTimeoutSec;
+    return sec > 0 ? sec * 1000 : null;
+  }
+
+  private computeDeadline(now: number = Date.now()): number | null {
+    const ms = this.getPhaseTimeoutMs();
+    return ms !== null ? now + ms : null;
   }
 
   private checkPositionQuests(player: ServerPlayerState): void {
@@ -388,6 +412,7 @@ export class GameRoomEngine {
     this.state.config.progressivePacing = true;
     this.state.config.enableKunlunSlave = false;
     this.state.config.botSpeed = 'normal';
+    this.state.config.turnTimeoutSec = 0;
 
     if (lesson === 1) {
       this.state.config.maxPlayers = 4;
@@ -535,6 +560,9 @@ export class GameRoomEngine {
     if (patch.maxRounds !== undefined) {
       this.state.config.maxRounds = patch.maxRounds;
     }
+    if (patch.turnTimeoutSec !== undefined) {
+      this.state.config.turnTimeoutSec = patch.turnTimeoutSec;
+    }
     if (patch.progressivePacing !== undefined) {
       this.state.config.progressivePacing = patch.progressivePacing;
     }
@@ -619,9 +647,14 @@ export class GameRoomEngine {
     this.state.consecutiveDays = 0;
     this.state.consecutiveNights = 0;
     this.state.turnDirection = 1;
+    this.state.nextDayStartIndex = 0;
+    this.state.dayFirstPlayerId = null;
     this.state.winnerIds = [];
     this.state.winReason = null;
     this.state.activeInterrupt = null;
+    this.state.pendingTileChoice = null;
+    this.state.finaleGhostWindowUntilMs = null;
+    this.state.darkRiftBonusClaimedTiles.clear();
     this.state.bribeBids = {};
     this.state.bribeHistory = [];
     this.state.bribeMazeTargetId = null;
@@ -636,6 +669,7 @@ export class GameRoomEngine {
         hasMazeWall: false,
         ownerPlayerId: null,
         hasDarkRift: false,
+        darkRiftOwnerId: null,
         ghostPrankBy: null,
       };
     }
@@ -666,11 +700,16 @@ export class GameRoomEngine {
       p.hasVisitedAltar = false;
       p.markFragments = 0;
       p.accusedThisTurn = false;
+      p.daredThisTurn = false;
       p.nightArmorReady = roleId === 'demon_lord';
+      p.elderThunderCooldown = 0;
+      p.rangerNightSkillCooldown = 0;
       p.questProgress = 0;
       p.questCompleted = false;
       p.isTipsy = false;
       p.isCursedDice = false;
+      p.dicePenalty = 0;
+      p.chatMutedUntilRound = 0;
       p.isRooted = false;
       p.isSilencedCards = false;
       p.hasShield = false;
@@ -682,6 +721,8 @@ export class GameRoomEngine {
       p.usedDemonMazeImmunity = false;
       p.roleExposedPublicly = false;
       p.nightSubmission = null;
+      p.hasSubmittedBribe = false;
+      p.hasSubmittedPact = false;
       p.hasSkippedWindow = false;
       p.dayHasActedPrimary = false;
       p.cardsPlayedThisTurn = 0;
@@ -744,6 +785,11 @@ export class GameRoomEngine {
     this.state.phase = 'LOBBY';
     this.state.round = 0;
     this.state.activeInterrupt = null;
+    this.state.pendingTileChoice = null;
+    this.state.finaleGhostWindowUntilMs = null;
+    this.state.darkRiftBonusClaimedTiles.clear();
+    this.state.nextDayStartIndex = 0;
+    this.state.dayFirstPlayerId = null;
     this.state.finale = null;
     this.state.winnerIds = [];
     this.state.winReason = null;
@@ -754,6 +800,7 @@ export class GameRoomEngine {
     this.state.forcedNextTimeOfDay = null;
     this.state.preRolledNextTimeOfDay = null;
     this.state.preRolledTimeQueue = [];
+    this.state.phaseDeadlineMs = null;
     this.state.pausedTurnRemainingMs = null;
     this.state.config.tutorialLesson = null;
     this.state.config.goalTileIndex = SUMMIT_TILE_INDEX;
@@ -765,6 +812,13 @@ export class GameRoomEngine {
       p.peekedNextTimeOfDay = null;
       p.peekedForecast = [];
       p.fakeRevealedCards = [];
+      p.elderThunderCooldown = 0;
+      p.rangerNightSkillCooldown = 0;
+      p.daredThisTurn = false;
+      p.dicePenalty = 0;
+      p.chatMutedUntilRound = 0;
+      p.hasSubmittedBribe = false;
+      p.hasSubmittedPact = false;
     }
     this.addLog('房主已重置牌桌，准备开启新一局！', 'info', 'SYSTEM');
     return { ok: true };
@@ -823,24 +877,25 @@ export class GameRoomEngine {
     return this.state.round >= 4 && (this.state.round - 4) % 3 === 0;
   }
 
-  private finishRoundTransition(): void {
+  private finishRoundTransition(now: number = Date.now()): void {
     if (this.checkVictory()) return;
     if (this.shouldOpenChamberAtRoundEnd()) {
-      this.openBribeAndPactWindow();
+      this.openBribeAndPactWindow(now);
     } else {
-      this.startNextRound();
+      this.startNextRound(now);
     }
   }
 
   private trimHandToMax(player: ServerPlayerState): void {
     const max = this.getMaxHandSize(player);
     while (player.hand.length > max) {
-      const removed = player.hand.pop();
+      // Discard oldest card from front so newly acquired reward cards at the tail are protected!
+      const removed = player.hand.shift();
       if (removed) this.state.discard.push(removed);
     }
   }
 
-  private openBribeAndPactWindow(): void {
+  private openBribeAndPactWindow(now: number = Date.now()): void {
     if (this.checkVictory()) return;
 
     // Pre-roll the next 3 rounds so PEEK_NEXT_PHASE reveals genuinely secret future rounds (R+2 & R+3)
@@ -848,18 +903,21 @@ export class GameRoomEngine {
     this.ensurePreRolledPhases(3);
 
     this.state.phase = 'BRIBE_AND_PACT_WINDOW';
-    this.state.phaseDeadlineMs = null;
+    this.state.pendingTileChoice = null;
+    this.state.phaseDeadlineMs = this.computeDeadline(now);
     this.state.bribeBids = {};
     for (const p of this.state.players) {
       p.peekedForecast = p.peekedForecast.filter((f) => f.round > this.state.round);
       p.peekedNextTimeOfDay = p.peekedForecast[0]?.timeOfDay ?? null;
+      p.hasSubmittedBribe = false;
+      p.hasSubmittedPact = false;
       // Auto-skip broke players who can neither bribe nor sign pact so 8-player tables don't stall
       const hasActionableOption = p.isAlive && (p.gold >= 1 || this.canPlayerOpenPact(p));
       p.hasSkippedWindow = !hasActionableOption;
     }
     const anyoneCanAct = this.state.players.some((p) => p.isAlive && !p.hasSkippedWindow);
     if (!anyoneCanAct) {
-      this.resolveBribeWindowAndStartNextRound();
+      this.resolveBribeWindowAndStartNextRound(now);
       return;
     }
     if (this.state.round === 4 && this.state.config.progressivePacing && !this.state.config.tutorialLesson) {
@@ -873,17 +931,19 @@ export class GameRoomEngine {
     }
   }
 
-  private resolveBribeWindowAndStartNextRound(): void {
+  private resolveBribeWindowAndStartNextRound(now: number = Date.now()): void {
     // Resolve secret bribe auction atomically at window close (so mid-window wealth never leaks!)
     const entries = Object.entries(this.state.bribeBids);
     if (entries.length > 0) {
-      entries.sort((a, b) => b[1].amount - a[1].amount);
-      const [winnerId, winBid] = entries[0];
+      const maxAmount = Math.max(...entries.map(([, bid]) => bid.amount));
+      const topTied = entries.filter(([, bid]) => bid.amount === maxAmount);
+      const chosenTopIdx = Math.floor(this.rng() * topTied.length);
+      const [winnerId, winBid] = topTied[chosenTopIdx];
       const winner = this.state.players.find((p) => p.id === winnerId && p.isAlive);
 
-      // Deduct net cost (half refunded, rounded down) for losing bidders
-      for (let i = 1; i < entries.length; i++) {
-        const [loserId, loseBid] = entries[i];
+      // Deduct net cost (half of actual effectiveCost refunded, rounded down) for losing bidders
+      for (const [loserId, loseBid] of entries) {
+        if (loserId === winnerId) continue;
         const loser = this.state.players.find((p) => p.id === loserId);
         if (loser) {
           const refund = Math.floor(loseBid.effectiveCost / 2);
@@ -922,16 +982,19 @@ export class GameRoomEngine {
     this.state.bribeBids = {};
     for (const p of this.state.players) {
       p.pendingPactChoices = null;
+      p.hasSubmittedBribe = false;
+      p.hasSubmittedPact = false;
       p.hasSkippedWindow = false;
     }
 
-    this.startNextRound();
+    this.startNextRound(now);
   }
 
-  private startNextRound(): void {
+  private startNextRound(now: number = Date.now()): void {
     if (this.checkVictory()) return;
 
     this.state.round += 1;
+    this.state.pendingTileChoice = null;
     if (this.state.config.maxRounds > 0 && this.state.round > this.state.config.maxRounds) {
       this.finishByMaxRounds();
       return;
@@ -974,7 +1037,8 @@ export class GameRoomEngine {
       this.state.consecutiveNights += 1;
       this.state.consecutiveDays = 0;
       this.state.phase = 'NIGHT_ACTION';
-      this.state.phaseDeadlineMs = null;
+      this.state.dayFirstPlayerId = null;
+      this.state.phaseDeadlineMs = this.computeDeadline(now);
       for (const p of this.state.players) {
         p.nightSubmission = null;
       }
@@ -991,9 +1055,17 @@ export class GameRoomEngine {
       this.state.consecutiveDays += 1;
       this.state.consecutiveNights = 0;
       this.state.dayPlayersActedThisRound.clear();
-      this.state.activePlayerIndex = this.findFirstAliveIndex(0);
-      this.beginDayTurnForActivePlayer();
-      this.addLog(`【第 ${this.state.round} 轮 · 红桃白天】${ZHANBO_LINES.dayBreak}`, 'info', 'ZHANBO');
+      const starterIdx = this.findNextClockwiseAliveIndex(this.state.nextDayStartIndex);
+      this.state.activePlayerIndex = starterIdx;
+      this.state.dayFirstPlayerId = this.state.players[starterIdx]?.id ?? null;
+      this.state.nextDayStartIndex = (starterIdx + 1) % this.state.players.length;
+      this.beginDayTurnForActivePlayer(now);
+      const starterName = this.state.players[starterIdx]?.name;
+      this.addLog(
+        `【第 ${this.state.round} 轮 · 红桃白天】${starterName ? `本轮由 ${starterName} 先手！` : ''}${ZHANBO_LINES.dayBreak}`,
+        'info',
+        'ZHANBO',
+      );
     }
 
     if (this.state.config.maxRounds > 0 && this.state.round === this.state.config.maxRounds) {
@@ -1005,27 +1077,29 @@ export class GameRoomEngine {
     }
   }
 
-  private findFirstAliveIndex(startIndex: number): number {
+  private findNextClockwiseAliveIndex(startIndex: number): number {
     const n = this.state.players.length;
     for (let offset = 0; offset < n; offset++) {
-      const idx = (startIndex + offset * this.state.turnDirection + n * 10) % n;
+      const idx = (startIndex + offset) % n;
       if (this.state.players[idx].isAlive) return idx;
     }
     return 0;
   }
 
-  private beginDayTurnForActivePlayer(): void {
+  private beginDayTurnForActivePlayer(now: number = Date.now()): void {
     if (this.checkVictory()) return;
     const p = this.state.players[this.state.activePlayerIndex];
     if (!p || !p.isAlive) {
-      this.advanceDayTurn();
+      this.advanceDayTurn(now);
       return;
     }
     this.state.phase = 'DAY_TURN_MAIN';
+    this.state.pendingTileChoice = null;
     this.state.pausedTurnRemainingMs = null;
-    this.state.phaseDeadlineMs = null;
+    this.state.phaseDeadlineMs = this.computeDeadline(now);
     p.dayHasActedPrimary = false;
     p.accusedThisTurn = false;
+    p.daredThisTurn = false;
     p.cardsPlayedThisTurn = 0;
     p.activePartyPrompt = null;
 
@@ -1036,10 +1110,14 @@ export class GameRoomEngine {
     }
   }
 
-  private advanceDayTurn(): void {
+  private advanceDayTurn(now: number = Date.now()): void {
     if (this.checkVictory()) return;
     const current = this.state.players[this.state.activePlayerIndex];
     if (current) {
+      // Auto-skip any unanswered optional tile choice when ending turn so turns never soft-lock
+      if (this.state.pendingTileChoice?.playerId === current.id) {
+        this.handleTileChoice(current, 'skip');
+      }
       current.isRooted = false;
       current.isSilencedCards = false;
       this.trimHandToMax(current);
@@ -1049,7 +1127,7 @@ export class GameRoomEngine {
     const alivePlayers = this.state.players.filter((p) => p.isAlive);
     const allActed = alivePlayers.every((p) => this.state.dayPlayersActedThisRound.has(p.id));
     if (allActed) {
-      this.finishRoundTransition();
+      this.finishRoundTransition(now);
       return;
     }
 
@@ -1059,11 +1137,11 @@ export class GameRoomEngine {
       const cand = this.state.players[nextIdx];
       if (cand.isAlive && !this.state.dayPlayersActedThisRound.has(cand.id)) {
         this.state.activePlayerIndex = nextIdx;
-        this.beginDayTurnForActivePlayer();
+        this.beginDayTurnForActivePlayer(now);
         return;
       }
     }
-    this.finishRoundTransition();
+    this.finishRoundTransition(now);
   }
 
   public handleAction(playerId: string, action: GameActionPayload): EngineActionResult {
@@ -1085,9 +1163,27 @@ export class GameRoomEngine {
       return this.handleSandboxCommand(player, action.cmd, action.finaleId);
     }
 
+    if (action.type === 'SANDBOX_JUMP_TILE') {
+      if (!this.state.config.enableSandbox || !player.isHost) {
+        return { ok: false, error: '仅沙盒测试模式的房主可使用跳格指令' };
+      }
+      return this.handleSandboxJumpTile(player, action.tileIndex);
+    }
+
+    if (action.type === 'SANDBOX_SWITCH_ROLE') {
+      if (!this.state.config.enableSandbox || !player.isHost) {
+        return { ok: false, error: '仅沙盒测试模式的房主可使用切换职业指令' };
+      }
+      return this.handleSandboxSwitchRole(player, action.roleId);
+    }
+
     if (this.state.phase === 'FINALE_MINIGAME' && this.state.finale) {
       if (action.type === 'FINALE_ACTION') {
-        const res = this.state.finale.handleAction(player.id, action);
+        // Pass through full validated FINALE_ACTION payload (incl. SHOWDOWN_PEEK, UNO_GOLD_DEFUSE, BACARDI_SEAL_BOTTLE, targetPlayerId, bottleId)
+        const res = this.state.finale.handleAction(
+          player.id,
+          action as unknown as Parameters<typeof this.state.finale.handleAction>[1],
+        );
         if (res.log) this.addLog(res.log, 'gold', 'ZHANBO');
         this.checkFinaleCompletion(Date.now());
         return { ok: res.ok, error: res.error };
@@ -1159,6 +1255,10 @@ export class GameRoomEngine {
           return this.handleKunlunCashPower(player, action.mode);
         case 'TRIGGER_GOLD_DARE':
           return this.handleTriggerGoldDare(player, action.targetPlayerId, action.dareId);
+        case 'TILE_CHOICE':
+          return this.handleTileChoice(player, action.choice);
+        case 'DISCARD_HAND_CARD':
+          return this.handleDiscardHandCard(player, action.cardUids);
         case 'END_DAY_TURN':
           if (!player.dayHasActedPrimary) {
             player.hand.push(...this.drawCards(2));
@@ -1182,7 +1282,8 @@ export class GameRoomEngine {
     targetPlayerId?: string,
   ): EngineActionResult {
     if (!player.isAlive) return { ok: false, error: '阵亡玩家无法贿赂' };
-    if (this.state.bribeBids[player.id]) {
+    if (player.hasSkippedWindow) return { ok: false, error: '你已完成本轮密室操作' };
+    if (player.hasSubmittedBribe || this.state.bribeBids[player.id]) {
       return { ok: false, error: '本轮你已经暗中塞过元宝了' };
     }
     const effectiveCost = player.roleId === 'thief' ? Math.max(1, Math.floor(amount * 0.7)) : amount;
@@ -1191,15 +1292,16 @@ export class GameRoomEngine {
     }
 
     // Defer gold deduction until chamber resolution so public wealth never leaks mid-auction!
+    // Decoupled from hasSkippedWindow so player can BOTH bribe AND sign a pact before clicking Done/Skip!
     this.state.bribeBids[player.id] = { amount, effectiveCost, demand, targetPlayerId };
-    player.hasSkippedWindow = true;
-    this.checkAllSkippedWindow();
+    player.hasSubmittedBribe = true;
     return { ok: true };
   }
 
   private handleOpenPactAltar(player: ServerPlayerState): EngineActionResult {
     if (!player.isAlive) return { ok: false, error: '阵亡玩家无法签约' };
-    if (player.hasPact) return { ok: false, error: '你已经签署过神鬼契约了' };
+    if (player.hasSkippedWindow) return { ok: false, error: '你已完成本轮密室操作' };
+    if (player.hasPact || player.hasSubmittedPact) return { ok: false, error: '你已经签署过神鬼契约了' };
     if (!this.canPlayerOpenPact(player)) {
       return { ok: false, error: '需踩过【神鬼祭坛】、血量 ≤ 3 或到达解锁轮次后才可开启契约祭坛' };
     }
@@ -1214,7 +1316,8 @@ export class GameRoomEngine {
     chosenAttacks: HiddenAttackId[],
   ): EngineActionResult {
     if (!player.isAlive) return { ok: false, error: '阵亡玩家无法签约' };
-    if (player.hasPact) return { ok: false, error: '你已经签署过神鬼契约' };
+    if (player.hasSkippedWindow) return { ok: false, error: '你已完成本轮密室操作' };
+    if (player.hasPact || player.hasSubmittedPact) return { ok: false, error: '你已经签署过神鬼契约' };
     if (!player.pendingPactChoices) {
       return { ok: false, error: '请先开启神鬼祭坛抽取候选隐藏攻击' };
     }
@@ -1228,9 +1331,9 @@ export class GameRoomEngine {
 
     player.hasPact = true;
     player.hasPactRevive = true;
+    player.hasSubmittedPact = true;
     player.hiddenAttacks = [...unique];
     player.pendingPactChoices = null;
-    player.hasSkippedWindow = true;
     this.addLog(`${player.name} 踏入暗影祭坛！${ZHANBO_LINES.pactSigned}`, 'night', 'ZHANBO');
     const aliveAfterPact = this.state.players.filter((p) => p.isAlive);
     if (aliveAfterPact.length >= 2 && aliveAfterPact.every((p) => p.hasPact)) {
@@ -1240,24 +1343,23 @@ export class GameRoomEngine {
         'ZHANBO',
       );
     }
-    this.checkAllSkippedWindow();
     return { ok: true };
   }
 
-  private handleSkipWindow(player: ServerPlayerState): EngineActionResult {
+  private handleSkipWindow(player: ServerPlayerState, now: number = Date.now()): EngineActionResult {
     if (!player.isAlive) return { ok: true };
     player.hasSkippedWindow = true;
-    this.checkAllSkippedWindow();
+    this.checkAllSkippedWindow(now);
     return { ok: true };
   }
 
-  private checkAllSkippedWindow(): void {
+  private checkAllSkippedWindow(now: number = Date.now()): void {
     if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return;
     const allDone = this.state.players
       .filter((p) => p.isAlive)
       .every((p) => p.hasSkippedWindow);
     if (allDone) {
-      this.resolveBribeWindowAndStartNextRound();
+      this.resolveBribeWindowAndStartNextRound(now);
     }
   }
 
@@ -1266,9 +1368,34 @@ export class GameRoomEngine {
     skillAction: 'PRIMARY' | 'SECONDARY' | 'SKIP',
     targetPlayerId?: string,
     targetTileIndex?: number,
+    now: number = Date.now(),
   ): EngineActionResult {
     if (!player.isAlive) return { ok: false, error: '阵亡玩家无法执行夜间技能' };
     if (player.nightSubmission) return { ok: false, error: '你本夜已提交行动' };
+
+    if (player.roleId === 'immortal_elder' && skillAction === 'SECONDARY' && player.elderThunderCooldown > 0) {
+      return {
+        ok: false,
+        error: `【天雷诛杀】冷却中（还需等待 ${player.elderThunderCooldown} 个黑夜），本夜请改用【天眼查验】或蛰伏`,
+      };
+    }
+
+    if (player.roleId === 'demon_ranger' && skillAction !== 'SKIP' && player.rangerNightSkillCooldown > 0) {
+      return {
+        ok: false,
+        error: `妖侠夜间身法冷却中（还需蛰伏 ${player.rangerNightSkillCooldown} 个黑夜）`,
+      };
+    }
+
+    if (player.roleId === 'demon_lord' && skillAction !== 'SKIP' && targetTileIndex !== undefined) {
+      const goalIdx = this.getGoalTileIndex();
+      if (targetTileIndex < 1 || targetTileIndex >= goalIdx) {
+        return {
+          ok: false,
+          error: `暗黑裂隙只能埋设在第 2 格至第 ${goalIdx} 格之间（索引 1..${goalIdx - 1}）`,
+        };
+      }
+    }
 
     player.nightSubmission = { skillAction, targetPlayerId, targetTileIndex };
 
@@ -1277,12 +1404,12 @@ export class GameRoomEngine {
       .every((p) => p.nightSubmission !== null);
 
     if (allSubmitted) {
-      this.resolveNightPhase();
+      this.resolveNightPhase(now);
     }
     return { ok: true };
   }
 
-  private resolveNightPhase(): void {
+  private resolveNightPhase(now: number = Date.now()): void {
     this.state.phase = 'NIGHT_RESOLVE';
     const alive = this.state.players.filter((p) => p.isAlive);
     const ordered = [...alive].sort(
@@ -1290,6 +1417,8 @@ export class GameRoomEngine {
     );
 
     const dawnSummary: string[] = [];
+    const usedElderThunder = new Set<string>();
+    const usedRangerSkill = new Set<string>();
 
     // Pre-apply Mage shields first so shield protects against Assassin same night
     for (const actor of ordered) {
@@ -1340,18 +1469,30 @@ export class GameRoomEngine {
           break;
         }
         case 'demon_ranger': {
-          if (sub.skillAction === 'SECONDARY' && target) {
-            const tmp = actor.position;
-            actor.position = target.position;
-            target.position = tmp;
-            dawnSummary.push(`黑夜一阵疾风掠过，某位游侠悄悄与人互换了棋盘坐标！`);
-          } else {
-            const oldPos = actor.position;
-            actor.position = Math.min(this.getGoalTileIndex() - 1, actor.position + 3);
-            dawnSummary.push(`黑夜传来轻盈脚步声，某位游侠悄悄向前潜行了 ${actor.position - oldPos} 格。`);
+          if (actor.rangerNightSkillCooldown > 0) {
+            completedNightTask = false;
+            break;
           }
-          this.checkPositionQuests(actor);
-          if (target) this.checkPositionQuests(target);
+          if (sub.skillAction === 'SECONDARY' && target) {
+            // Teleport/swap bypasses maze walls & updates secret mission thresholds for both players
+            const goalIdx = this.getGoalTileIndex();
+            const tmp = actor.position;
+            actor.position = Math.min(goalIdx - 1, target.position);
+            target.position = Math.min(goalIdx - 1, tmp);
+            usedRangerSkill.add(actor.id);
+            dawnSummary.push(`黑夜一阵疾风掠过，某位游侠悄悄与人互换了棋盘坐标！`);
+            this.checkPositionQuests(actor);
+            this.checkPositionQuests(target);
+          } else {
+            // 侠影潜行: +2 tiles walking/stealth (blocked by maze walls, triggers dark rift & quest checks)
+            const moveRes = this.movePlayer(actor, 2, 'stealth', { capBeforeGoal: true, quiet: true });
+            usedRangerSkill.add(actor.id);
+            const movedDist = moveRes.endPos - moveRes.startPos;
+            if (movedDist > 0) {
+              dawnSummary.push(`黑夜传来轻盈脚步声，某位游侠悄悄向前潜行了 ${movedDist} 格。`);
+            }
+            for (const note of moveRes.dawnNotes) dawnSummary.push(note);
+          }
           break;
         }
         case 'mage': {
@@ -1384,13 +1525,14 @@ export class GameRoomEngine {
           break;
         }
         case 'demon_lord': {
+          const goalIdx = this.getGoalTileIndex();
           const leader = [...others].sort((a, b) => b.position - a.position)[0];
-          const riftIdx =
-            sub.targetTileIndex ??
-            Math.min(this.getGoalTileIndex() - 1, Math.max(1, (leader?.position ?? 5) + 2));
+          const rawTarget = sub.targetTileIndex ?? (leader?.position ?? 5) + 2;
+          const riftIdx = Math.min(goalIdx - 1, Math.max(1, rawTarget));
           if (this.state.tiles[riftIdx]) {
             this.state.tiles[riftIdx].hasDarkRift = true;
-            this.incrementQuest(actor, 1);
+            this.state.tiles[riftIdx].darkRiftOwnerId = actor.id;
+            this.state.darkRiftBonusClaimedTiles.delete(riftIdx);
             dawnSummary.push(`大地裂变！第 ${riftIdx + 1} 格被魔王埋下了不祥的【暗黑裂隙】！`);
           }
           break;
@@ -1398,8 +1540,13 @@ export class GameRoomEngine {
         case 'immortal_elder': {
           if (target) {
             if (sub.skillAction === 'SECONDARY') {
-              // High-stakes 天雷诛杀: 3 damage + break shield + expose villain; miss or hit Mage -> lose ALL hand cards!
-              if (target.roleId === 'assassin' || target.roleId === 'demon_lord') {
+              if (actor.elderThunderCooldown > 0) {
+                completedNightTask = false;
+                break;
+              }
+              usedElderThunder.add(actor.id);
+              const alignment = ROLE_DEFINITIONS[target.roleId].alignment;
+              if (alignment === 'evil') {
                 actor.inspectedRoles[target.id] = target.roleId;
                 target.hasShield = false;
                 target.roleExposedPublicly = true;
@@ -1410,8 +1557,12 @@ export class GameRoomEngine {
                     ? `${ZHANBO_LINES.elderThunderHit} ${target.name} 被劈碎护盾、重创并曝光了邪道真身！`
                     : `${ZHANBO_LINES.elderThunderHit} ${target.name} 当场伏诛！`,
                 );
+              } else if (alignment === 'neutral') {
+                // Thief is clearly neutral/gray: Elder inspects safely with NO miss punishment and NO lethal hit!
+                actor.inspectedRoles[target.id] = target.roleId;
+                dawnSummary.push('夜空雷光擦过中立灰道身侧，既未伤及无辜也未触发长老误劈反噬，长老记下了其身份。');
               } else {
-                // Missed or hit Mage! Lose all hand cards + tipsy!
+                // Missed on righteous role! Lose all hand cards + tipsy!
                 this.state.discard.push(...actor.hand);
                 actor.hand = [];
                 actor.isTipsy = true;
@@ -1422,7 +1573,7 @@ export class GameRoomEngine {
               dawnSummary.push('神仙长老施展了天眼，但目标周身迷雾笼罩无法看穿。');
             } else {
               actor.inspectedRoles[target.id] = target.roleId;
-              if (target.roleId === 'assassin' || target.roleId === 'demon_lord') {
+              if (ROLE_DEFINITIONS[target.roleId].alignment === 'evil') {
                 this.incrementQuest(actor, 1);
                 this.applyDamage(target, 1, '神仙长老天雷震慑');
                 dawnSummary.push('夜空劈下一道正义天雷，邪道势力受到震慑（HP -1）！');
@@ -1443,9 +1594,9 @@ export class GameRoomEngine {
           completedNightTask = false;
       }
 
+      // Allow temporary hand overflow across night rewards; trimming happens at end of daytime turn!
       if (completedNightTask && actor.isAlive) {
         actor.hand.push(...this.drawCards(2));
-        this.trimHandToMax(actor);
       }
     }
 
@@ -1457,11 +1608,176 @@ export class GameRoomEngine {
 
     for (const p of this.state.players) {
       p.nightSubmission = null;
+      if (usedElderThunder.has(p.id)) {
+        p.elderThunderCooldown = 1;
+      } else if (p.elderThunderCooldown > 0) {
+        p.elderThunderCooldown = Math.max(0, p.elderThunderCooldown - 1);
+      }
+      if (usedRangerSkill.has(p.id)) {
+        p.rangerNightSkillCooldown = 1;
+      } else if (p.rangerNightSkillCooldown > 0) {
+        p.rangerNightSkillCooldown = Math.max(0, p.rangerNightSkillCooldown - 1);
+      }
     }
 
     if (!this.checkVictory()) {
-      this.finishRoundTransition();
+      this.finishRoundTransition(now);
     }
+  }
+
+  private applyGhostWispPrank(
+    player: ServerPlayerState,
+    ghostName: string,
+    currentPos: number,
+  ): { nextPos: number; summary: string } {
+    const roll = Math.floor(this.rng() * 4);
+    if (roll === 0) {
+      const pushed = Math.max(0, currentPos - 1);
+      const msg = `👻 ${player.name} 踩中幽灵 ${ghostName} 的鬼火，被吓退 1 格！`;
+      this.addLog(msg, 'info', 'ZHANBO');
+      return { nextPos: pushed, summary: msg };
+    }
+    if (roll === 1) {
+      if (player.gold > 0) {
+        player.gold -= 1;
+        const msg = `👻 ${player.name} 踩中幽灵 ${ghostName} 的鬼火，吓得手抖掉落 1 个金元宝！`;
+        this.addLog(msg, 'info', 'ZHANBO');
+        return { nextPos: currentPos, summary: msg };
+      }
+      player.dicePenalty = Math.min(6, player.dicePenalty + 2);
+      const msg = `👻 ${player.name} 踩中幽灵 ${ghostName} 的鬼火，身无分文被阴气附骰（下次掷骰点数 -2）！`;
+      this.addLog(msg, 'info', 'ZHANBO');
+      return { nextPos: currentPos, summary: msg };
+    }
+    if (roll === 2) {
+      player.dicePenalty = Math.min(6, player.dicePenalty + 2);
+      const msg = `👻 ${player.name} 踩中幽灵 ${ghostName} 的鬼火，骰子沾满阴气（下次掷骰点数 -2）！`;
+      this.addLog(msg, 'info', 'ZHANBO');
+      return { nextPos: currentPos, summary: msg };
+    }
+    player.chatMutedUntilRound = Math.max(player.chatMutedUntilRound, this.state.round + 1);
+    const msg = `👻 ${player.name} 踩中幽灵 ${ghostName} 的鬼火，被施了封口咒（1 轮内聊天禁言，仅可发表情）！`;
+    this.addLog(msg, 'info', 'ZHANBO');
+    return { nextPos: currentPos, summary: msg };
+  }
+
+  private movePlayer(
+    player: ServerPlayerState,
+    steps: number,
+    mode: 'walk' | 'stealth' | 'teleport',
+    opts: { capBeforeGoal?: boolean; quiet?: boolean } = {},
+  ): {
+    startPos: number;
+    endPos: number;
+    stoppedBy: 'none' | 'maze' | 'dark_rift' | 'pact_gate';
+    dawnNotes: string[];
+  } {
+    const goalIdx = this.getGoalTileIndex();
+    const startPos = player.position;
+    const dawnNotes: string[] = [];
+
+    if (steps <= 0) {
+      return { startPos, endPos: startPos, stoppedBy: 'none', dawnNotes };
+    }
+
+    if (mode === 'teleport') {
+      const maxIdx = opts.capBeforeGoal || this.isPactSummitBlocked(player) ? goalIdx - 1 : goalIdx;
+      player.position = Math.min(maxIdx, Math.max(0, startPos + steps));
+      if (player.isAlive) this.checkPositionQuests(player);
+      return { startPos, endPos: player.position, stoppedBy: 'none', dawnNotes };
+    }
+
+    let movedTo = startPos;
+    let stoppedBy: 'none' | 'maze' | 'dark_rift' | 'pact_gate' = 'none';
+    for (let s = 1; s <= steps; s++) {
+      const nextPos = Math.min(goalIdx, movedTo + 1);
+      if (opts.capBeforeGoal && nextPos >= goalIdx) {
+        break;
+      }
+      const dyn = this.state.tiles[nextPos];
+      movedTo = nextPos;
+
+      if (dyn?.ghostPrankBy) {
+        const ghostName = dyn.ghostPrankBy;
+        dyn.ghostPrankBy = null;
+        const prank = this.applyGhostWispPrank(player, ghostName, movedTo);
+        movedTo = prank.nextPos;
+        if (opts.quiet) dawnNotes.push(prank.summary);
+      }
+
+      if (movedTo === nextPos && dyn?.hasMazeWall) {
+        dyn.hasMazeWall = false;
+        stoppedBy = 'maze';
+        const wallMsg =
+          mode === 'stealth'
+            ? `黑夜里某位潜行者一头撞上第 ${nextPos + 1} 格的乐高迷宫高墙，被迫停步！`
+            : `${player.name} 一头撞上第 ${nextPos + 1} 格的乐高迷宫高墙，被迫停步！`;
+        if (opts.quiet) dawnNotes.push(wallMsg);
+        else this.addLog(wallMsg, 'danger', 'ZHANBO');
+        if (player.hand.length > 0) {
+          const lost = player.hand.pop()!;
+          this.state.discard.push(lost);
+        }
+        break;
+      }
+
+      if (movedTo === nextPos && dyn?.hasDarkRift) {
+        if (dyn.darkRiftOwnerId && dyn.darkRiftOwnerId === player.id) {
+          // Demon Lord is immune to own dark rift: free passage + 1 gold (once per rift instance)
+          if (!this.state.darkRiftBonusClaimedTiles.has(nextPos)) {
+            this.state.darkRiftBonusClaimedTiles.add(nextPos);
+            player.gold += 1;
+            const msg = `🌑 ${player.name} 安然穿行第 ${nextPos + 1} 格的暗黑裂隙，汲取能量获得 +1 金元宝！`;
+            if (opts.quiet) dawnNotes.push('黑夜里有人安然穿行暗黑裂隙并汲取了能量。');
+            else this.addLog(msg, 'night', 'ZHANBO');
+          }
+        } else {
+          const riftOwnerId = dyn.darkRiftOwnerId ?? null;
+          dyn.hasDarkRift = false;
+          dyn.darkRiftOwnerId = null;
+          this.state.darkRiftBonusClaimedTiles.delete(nextPos);
+          stoppedBy = 'dark_rift';
+          player.position = movedTo;
+          const riftMsg =
+            mode === 'stealth'
+              ? `黑夜中第 ${nextPos + 1} 格的【暗黑裂隙】触发，潜行者被迫停步并遭到裂隙噬咬！`
+              : `${player.name} 踩中第 ${nextPos + 1} 格的【暗黑裂隙】，被迫停步并遭到裂隙噬咬！`;
+          // Log stepping onto Dark Rift FIRST so any subsequent lethal death log remains on top!
+          if (opts.quiet) dawnNotes.push(riftMsg);
+          else this.addLog(riftMsg, 'danger', 'ZHANBO');
+          this.applyDamage(player, 1, '踩中魔王暗黑裂隙');
+          // Count Demon Lord secret mission ONLY when another player actually triggers the rift!
+          if (riftOwnerId && riftOwnerId !== player.id) {
+            const owner = this.state.players.find(
+              (p) => p.id === riftOwnerId && p.isAlive && p.roleId === 'demon_lord',
+            );
+            if (owner) {
+              this.incrementQuest(owner, 1);
+            }
+          }
+          break;
+        }
+      }
+
+      if (movedTo === goalIdx) {
+        if (this.isPactSummitBlocked(player)) {
+          movedTo = goalIdx - 1;
+          stoppedBy = 'pact_gate';
+          this.addLog(
+            `${player.name} 冲至终点门前，但因签署了【神鬼契约】失去直登优先权，被挡在第 ${goalIdx} 格！`,
+            'night',
+            'ZHANBO',
+          );
+        }
+        break;
+      }
+    }
+
+    player.position = movedTo;
+    if (player.isAlive) {
+      this.checkPositionQuests(player);
+    }
+    return { startPos, endPos: movedTo, stoppedBy, dawnNotes };
   }
 
   private handleDayRollD20(player: ServerPlayerState): EngineActionResult {
@@ -1476,9 +1792,11 @@ export class GameRoomEngine {
     const rawRoll = Math.floor(this.rng() * 20) + 1;
     const wasCursed = player.isCursedDice;
     const wasTipsy = player.isTipsy;
-    const outcome = mapD20Result(rawRoll, player.roleId, wasTipsy, wasCursed);
+    const appliedDicePenalty = player.dicePenalty;
+    const outcome = mapD20Result(rawRoll, player.roleId, wasTipsy, wasCursed, appliedDicePenalty);
     player.isTipsy = false;
     player.isCursedDice = false;
+    player.dicePenalty = 0;
 
     this.state.lastDiceRoll = {
       playerId: player.id,
@@ -1520,11 +1838,13 @@ export class GameRoomEngine {
       player.gold += outcome.bonusGold;
     }
 
-    const modNote = wasCursed
-      ? '（被降维成 0/1/2 异种骰！）'
-      : wasTipsy
-        ? '（受冰锐微醺影响点数 -3）'
-        : '';
+    const modParts: string[] = [];
+    if (wasCursed) modParts.push('被降维成 0/1/2 异种骰');
+    else {
+      if (wasTipsy) modParts.push('受冰锐微醺点数 -3');
+      if (appliedDicePenalty > 0) modParts.push(`受幽灵鬼火点数 -${appliedDicePenalty}`);
+    }
+    const modNote = modParts.length > 0 ? `（${modParts.join('，')}！）` : '';
     this.addLog(
       `${player.name} 掷出 ${wasCursed ? '异种骰' : 'D20'}=${outcome.rawRoll}${modNote}，向前推进 ${outcome.steps} 格！${
         outcome.bonusGold ? '（幸运6点彩蛋 +1 元宝）' : ''
@@ -1534,79 +1854,8 @@ export class GameRoomEngine {
     );
 
     const goalIdx = this.getGoalTileIndex();
-    const startPos = player.position;
-    let movedTo = player.position;
-    let stoppedBy: 'none' | 'maze' | 'dark_rift' | 'pact_gate' = 'none';
-    for (let s = 1; s <= outcome.steps; s++) {
-      const nextPos = Math.min(goalIdx, movedTo + 1);
-      const dyn = this.state.tiles[nextPos];
-      movedTo = nextPos;
+    const { startPos, endPos: movedTo, stoppedBy } = this.movePlayer(player, outcome.steps, 'walk');
 
-      if (dyn?.ghostPrankBy) {
-        const ghostName = dyn.ghostPrankBy;
-        dyn.ghostPrankBy = null;
-        if (this.rng() < 0.5) {
-          if (player.gold > 0) {
-            player.gold -= 1;
-            this.addLog(
-              `👻 ${player.name} 踩中幽灵 ${ghostName} 的恶作剧鬼火，吓得手抖掉落 1 个金元宝！`,
-              'info',
-              'ZHANBO',
-            );
-          } else {
-            player.isTipsy = true;
-            this.addLog(
-              `👻 ${player.name} 踩中幽灵 ${ghostName} 的恶作剧鬼火，被吓到微醺（下回合点数 -3）！`,
-              'info',
-              'ZHANBO',
-            );
-          }
-        } else {
-          player.hand.push(...this.drawCards(1));
-          this.addLog(
-            `👻 ${player.name} 识破了幽灵 ${ghostName} 的鬼脸恶作剧，反手吸取灵气白摸 1 张牌！`,
-            'gold',
-            'ZHANBO',
-          );
-        }
-      }
-
-      if (dyn?.hasMazeWall) {
-        dyn.hasMazeWall = false;
-        stoppedBy = 'maze';
-        this.addLog(`${player.name} 一头撞上第 ${nextPos + 1} 格的乐高迷宫高墙，被迫停步！`, 'danger', 'ZHANBO');
-        if (player.hand.length > 0) {
-          const lost = player.hand.pop()!;
-          this.state.discard.push(lost);
-        }
-        break;
-      }
-
-      if (dyn?.hasDarkRift) {
-        dyn.hasDarkRift = false;
-        stoppedBy = 'dark_rift';
-        player.position = movedTo;
-        // Log stepping onto Dark Rift FIRST so any subsequent lethal death log remains on top!
-        this.addLog(`${player.name} 踩中第 ${nextPos + 1} 格的【暗黑裂隙】，被迫停步并遭到裂隙噬咬！`, 'danger', 'ZHANBO');
-        this.applyDamage(player, 1, '踩中魔王暗黑裂隙');
-        break;
-      }
-
-      if (movedTo === goalIdx) {
-        if (this.isPactSummitBlocked(player)) {
-          movedTo = goalIdx - 1;
-          stoppedBy = 'pact_gate';
-          this.addLog(
-            `${player.name} 冲至终点门前，但因签署了【神鬼契约】失去直登优先权，被挡在第 ${goalIdx} 格！`,
-            'night',
-            'ZHANBO',
-          );
-        }
-        break;
-      }
-    }
-
-    player.position = movedTo;
     this.logger.logMatchAudit?.(this.state.roomCode, 'GAME:MOVE', {
       r: this.state.round,
       player: player.name,
@@ -1627,8 +1876,6 @@ export class GameRoomEngine {
       return { ok: true };
     }
 
-    this.checkPositionQuests(player);
-
     // Reaching the goal tile immediately triggers summit victory & skips negative landing tiles (e.g. Lesson 3 tile 29 hazard!)
     if (player.position >= goalIdx) {
       if (this.checkVictory()) return { ok: true };
@@ -1636,6 +1883,10 @@ export class GameRoomEngine {
 
     this.resolveLandingTile(player);
     this.checkPositionQuests(player);
+    if (!player.isAlive) {
+      if (!this.checkVictory()) this.advanceDayTurn();
+      return { ok: true };
+    }
     if (this.checkVictory()) return { ok: true };
 
     if (outcome.isCrit) {
@@ -1707,25 +1958,54 @@ export class GameRoomEngine {
       case 'rent': {
         if (!dyn.ownerPlayerId) {
           if (player.gold >= 2) {
-            player.gold -= 2;
-            dyn.ownerPlayerId = player.id;
-            this.addLog(`${player.name} 花 2 元宝买下第 ${tile.stepNumber} 格成为公寓房东！`, 'gold', 'SYSTEM');
+            this.state.pendingTileChoice = {
+              playerId: player.id,
+              playerName: player.name,
+              tileIndex: tile.index,
+              stepNumber: tile.stepNumber,
+              tileType: 'rent',
+              cost: 2,
+              buyLabel: '花 2 元宝买下关隘',
+              buyDescription: '成为该格房东，后续存活对手路过需向你交租 1 元宝',
+              skipLabel: '跳过保留元宝',
+              skipDescription: '不购买该地皮，保留当前元宝',
+            };
+            if (player.isBot || !player.isConnected) {
+              this.autoResolveTileChoiceForBot(player);
+            }
           }
         } else if (dyn.ownerPlayerId !== player.id) {
           const landlord = this.state.players.find((p) => p.id === dyn.ownerPlayerId);
-          if (landlord && player.gold >= 1) {
-            player.gold -= 1;
-            landlord.gold += 1;
-            this.addLog(`${player.name} 路过 ${landlord.name} 的地盘，含泪交租 1 元宝！`, 'info', 'SYSTEM');
+          if (landlord && landlord.isAlive) {
+            if (player.gold >= 1) {
+              player.gold -= 1;
+              landlord.gold += 1;
+              if (landlord.roleId === 'thief' && landlord.gold >= 6) this.incrementQuest(landlord, 1);
+              this.addLog(`${player.name} 路过 ${landlord.name} 的地盘，含泪交租 1 元宝！`, 'info', 'SYSTEM');
+            }
+          } else {
+            this.addLog(`${player.name} 路过已阵亡房东的荒废关隘，免租通过！`, 'info', 'SYSTEM');
           }
         }
         break;
       }
       case 'shop': {
         if (player.gold >= 2 && !player.hasShield) {
-          player.gold -= 2;
-          player.hasShield = true;
-          this.addLog(`${player.name} 在【点卡杂货铺】花 2 元宝购入一件圣衣护盾！`, 'info', 'SYSTEM');
+          this.state.pendingTileChoice = {
+            playerId: player.id,
+            playerName: player.name,
+            tileIndex: tile.index,
+            stepNumber: tile.stepNumber,
+            tileType: 'shop',
+            cost: 2,
+            buyLabel: '花 2 元宝购买护盾',
+            buyDescription: '购入 1 层圣衣护盾（格挡下次攻击，或大幅削弱 5 元宝大冒险）',
+            skipLabel: '跳过（免费摸 1 锦囊）',
+            skipDescription: '保留元宝，顺手摸取 1 张精选锦囊',
+          };
+          if (player.isBot || !player.isConnected) {
+            this.autoResolveTileChoiceForBot(player);
+          }
         } else {
           player.hand.push(...this.drawCards(1, true));
           this.addLog(`${player.name} 逛了逛【点卡杂货铺】，顺走 1 张精选锦囊。`, 'info', 'SYSTEM');
@@ -1749,7 +2029,7 @@ export class GameRoomEngine {
           player.gold += 2;
           this.addLog(`展博事件：曾小贤电台抽奖！${player.name} 意外获得 +2 金元宝！`, 'gold', 'ZHANBO');
         } else if (roll === 1) {
-          player.position = Math.min(this.getGoalTileIndex() - 1, player.position + 2);
+          this.movePlayer(player, 2, 'walk', { capBeforeGoal: true });
           this.addLog(`展博事件：胡一菲一脚弹一闪把 ${player.name} 踹飞向前 2 格！`, 'info', 'ZHANBO');
         } else {
           player.hand.push(...this.drawCards(1));
@@ -1762,7 +2042,7 @@ export class GameRoomEngine {
           player.position = Math.max(0, player.position - 1);
           this.addLog(`山腰落石！${player.name} 脚下一滑后退了 1 格！`, 'danger', 'ZHANBO');
         } else {
-          player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 2);
+          this.movePlayer(player, 2, 'walk');
           this.addLog(`山腰顺风！${player.name} 借助上升气流猛冲 2 格！`, 'gold', 'ZHANBO');
         }
         break;
@@ -1774,6 +2054,95 @@ export class GameRoomEngine {
       default:
         break;
     }
+  }
+
+  private autoResolveTileChoiceForBot(bot: ServerPlayerState): void {
+    const prompt = this.state.pendingTileChoice;
+    if (!prompt || prompt.playerId !== bot.id) return;
+    const goalIdx = this.getGoalTileIndex();
+    if (prompt.tileType === 'rent') {
+      const hasRivalsBehind = this.state.players.some(
+        (p) => p.isAlive && p.id !== bot.id && p.position < prompt.tileIndex,
+      );
+      const shouldBuy =
+        bot.gold >= 3 && prompt.tileIndex <= Math.floor(goalIdx * 0.72) && hasRivalsBehind;
+      this.handleTileChoice(bot, shouldBuy ? 'buy' : 'skip');
+      return;
+    }
+    const shouldBuyShield =
+      !bot.hasShield && (bot.hp <= 3 || bot.gold >= 4 || bot.position >= Math.floor(goalIdx * 0.5));
+    this.handleTileChoice(bot, shouldBuyShield ? 'buy' : 'skip');
+  }
+
+  private handleTileChoice(player: ServerPlayerState, choice: 'buy' | 'skip'): EngineActionResult {
+    const prompt = this.state.pendingTileChoice;
+    if (!prompt || prompt.playerId !== player.id) {
+      return { ok: false, error: '当前没有待处理的落点购买选择' };
+    }
+    const dyn = this.state.tiles[prompt.tileIndex];
+    if (choice === 'buy') {
+      if (player.gold < prompt.cost) {
+        return { ok: false, error: `元宝不足（需 ${prompt.cost} 元宝）` };
+      }
+      if (prompt.tileType === 'rent') {
+        if (!dyn || dyn.ownerPlayerId) {
+          this.state.pendingTileChoice = null;
+          return { ok: false, error: '该地皮已被占领' };
+        }
+        player.gold -= prompt.cost;
+        dyn.ownerPlayerId = player.id;
+        this.state.pendingTileChoice = null;
+        this.addLog(`${player.name} 花 ${prompt.cost} 元宝买下第 ${prompt.stepNumber} 格成为公寓房东！`, 'gold', 'SYSTEM');
+        return { ok: true };
+      }
+      if (player.hasShield) {
+        this.state.pendingTileChoice = null;
+        return { ok: false, error: '你已拥有圣衣护盾' };
+      }
+      player.gold -= prompt.cost;
+      player.hasShield = true;
+      this.state.pendingTileChoice = null;
+      this.addLog(`${player.name} 在【点卡杂货铺】花 ${prompt.cost} 元宝购入一件圣衣护盾！`, 'info', 'SYSTEM');
+      return { ok: true };
+    }
+
+    this.state.pendingTileChoice = null;
+    if (prompt.tileType === 'shop') {
+      player.hand.push(...this.drawCards(1, true));
+      this.addLog(`${player.name} 跳过购买护盾，顺手从【点卡杂货铺】摸走 1 张精选锦囊。`, 'info', 'SYSTEM');
+    } else {
+      this.addLog(`${player.name} 选择跳过购买第 ${prompt.stepNumber} 格关隘，保留元宝。`, 'info', 'SYSTEM');
+    }
+    return { ok: true };
+  }
+
+  private handleDiscardHandCard(player: ServerPlayerState, cardUids: string[]): EngineActionResult {
+    const max = this.getMaxHandSize(player);
+    const excess = player.hand.length - max;
+    if (excess <= 0) {
+      return { ok: false, error: `当前手牌未超过上限（${max} 张），无需弃牌` };
+    }
+    const uniqueUids = [...new Set(cardUids)];
+    if (uniqueUids.length !== cardUids.length) {
+      return { ok: false, error: '不能重复选择同一张手牌' };
+    }
+    if (uniqueUids.length > excess) {
+      return { ok: false, error: `最多只需弃置 ${excess} 张多余手牌` };
+    }
+    for (const uid of uniqueUids) {
+      if (!player.hand.some((c) => c.uid === uid)) {
+        return { ok: false, error: '手牌中找不到指定卡牌' };
+      }
+    }
+    for (const uid of uniqueUids) {
+      const idx = player.hand.findIndex((c) => c.uid === uid);
+      if (idx >= 0) {
+        const [removed] = player.hand.splice(idx, 1);
+        this.state.discard.push(removed);
+      }
+    }
+    this.addLog(`${player.name} 主动整理手牌，弃置了 ${uniqueUids.length} 张多余手牌。`, 'info', 'SYSTEM');
+    return { ok: true };
   }
 
   private handleDayDraw(player: ServerPlayerState): EngineActionResult {
@@ -1994,7 +2363,7 @@ export class GameRoomEngine {
       }
       case 'stratagem_divert': {
         target!.position = Math.max(0, target!.position - 3);
-        player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 1);
+        this.movePlayer(player, 1, 'walk');
         const movedBack = toTileBefore - target!.position;
         const movedFwd = player.position - fromTileBefore;
         this.recordActionBeam({
@@ -2021,8 +2390,11 @@ export class GameRoomEngine {
           'info',
           'SYSTEM',
         );
-        this.checkPositionQuests(player);
-        this.checkVictory();
+        if (!player.isAlive) {
+          if (!this.checkVictory()) this.advanceDayTurn();
+        } else {
+          this.checkVictory();
+        }
         break;
       }
       case 'stratagem_deceive': {
@@ -2196,7 +2568,7 @@ export class GameRoomEngine {
       }
       case 'chaos_treasure': {
         player.gold += 2;
-        player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 2);
+        this.movePlayer(player, 2, 'walk');
         const moved = player.position - fromTileBefore;
         this.recordActionBeam({
           from: player,
@@ -2213,9 +2585,12 @@ export class GameRoomEngine {
           effectSummary: `+2 金元宝 · 直冲前进 ${moved} 格`,
           detailText: `${player.name} 打开展博藏起来的圣衣宝箱，获得 +2 金元宝并一路推进至第 ${player.position + 1} 格！`,
         });
-        this.addLog(`${player.name} 开启【圣衣宝箱】！获得 +2 元宝并冲刺 2 格！`, 'gold', 'ZHANBO');
-        this.checkPositionQuests(player);
-        this.checkVictory();
+        this.addLog(`${player.name} 开启【圣衣宝箱】！获得 +2 元宝并冲刺 ${moved} 格！`, 'gold', 'ZHANBO');
+        if (!player.isAlive) {
+          if (!this.checkVictory()) this.advanceDayTurn();
+        } else {
+          this.checkVictory();
+        }
         break;
       }
     }
@@ -2560,7 +2935,7 @@ export class GameRoomEngine {
 
     const fromTileBefore = player.position;
     if (mode === 'BOOST_SELF') {
-      player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 4);
+      this.movePlayer(player, 4, 'walk');
       player.hand.push(...this.drawCards(1, true));
       this.recordActionBeam({
         from: player,
@@ -2576,7 +2951,7 @@ export class GameRoomEngine {
         effectSummary: `怒冲前进 ${player.position - fromTileBefore} 格 · 摸 1 张精选神卡`,
         detailText: `${player.name} 消耗 3 点点卡能量，强行推进至第 ${player.position + 1} 格并摸取 1 张精选牌！`,
       });
-      this.addLog(`${ZHANBO_LINES.kunlunCash} ${player.name} 怒冲 4 格并摸取 1 张神卡！`, 'gold', 'ZHANBO');
+      this.addLog(`${ZHANBO_LINES.kunlunCash} ${player.name} 怒冲 ${player.position - fromTileBefore} 格并摸取 1 张神卡！`, 'gold', 'ZHANBO');
     } else {
       const leader = this.pickLeadingOpponent(player.id);
       if (leader) {
@@ -2611,6 +2986,9 @@ export class GameRoomEngine {
     targetPlayerId: string,
     dareId?: DareContractId,
   ): EngineActionResult {
+    if (player.daredThisTurn) {
+      return { ok: false, error: '每回合最多只能发动 1 次强制大冒险' };
+    }
     const cost = player.roleId === 'thief' ? 4 : 5;
     if (player.gold < cost) {
       return { ok: false, error: `发动强制大冒险需要 ${cost} 个金元宝` };
@@ -2620,13 +2998,16 @@ export class GameRoomEngine {
     );
     if (!target) return { ok: false, error: '请选择有效的目标玩家' };
 
-    const pickedId: DareContractId =
-      dareId && DARE_CONTRACTS[dareId] ? dareId : this.state.availableDares[0] ?? 'heavy_burden';
+    if (dareId !== undefined && !this.state.availableDares.includes(dareId)) {
+      return { ok: false, error: '本轮未开放该大冒险合约，请从当前 3 选 1 合约中选择' };
+    }
+    const pickedId: DareContractId = dareId ?? this.state.availableDares[0] ?? 'heavy_burden';
     const dare = DARE_CONTRACTS[pickedId];
 
     const fromTileBefore = player.position;
     const toTileBefore = target.position;
     player.gold -= cost;
+    player.daredThisTurn = true;
     if (player.roleId === 'thief') this.incrementQuest(player, 1);
 
     this.addLog(
@@ -2639,57 +3020,72 @@ export class GameRoomEngine {
       target.activePartyPrompt = `${dare.partyPrompt}`;
     }
 
-    if (target.hasShield) {
+    // 2-gold shield breaks and halves the 5-gold dare impact rather than nullifying it completely!
+    const shielded = target.hasShield;
+    if (shielded) {
       target.hasShield = false;
-      this.recordActionBeam({
-        from: player,
-        to: target,
-        targetScope: 'player',
-        fromTileIndex: fromTileBefore,
-        toTileIndex: toTileBefore,
-        label: `大冒险·${dare.name}`,
-        sourceType: 'dare',
-        vfx: 'gold_dare',
-        icon: '🔥',
-        accentHex: '#f59e0b',
-        actionVerb: '下达大冒险',
-        effectSummary: `${target.name} 护盾碎裂，硬扛下大冒险`,
-        detailText: `${target.name} 消耗护盾抵消了【${dare.name}】的惩罚！`,
-        blockedBy: 'shield',
-      });
-      this.addLog(`${target.name} 消耗护盾硬扛下了【${dare.name}】！`, 'info', 'SYSTEM');
-      return { ok: true };
     }
 
     let dareSummary = dare.name;
     let dareDetail = dare.description;
     switch (pickedId) {
       case 'heavy_burden': {
-        target.position = Math.max(0, target.position - 2);
-        target.isCursedDice = true;
-        dareSummary = `后退 ${toTileBefore - target.position} 格 · 改掷【0/1/2 异种骰】`;
-        dareDetail = `${target.name} 接下【负重前行】，从第 ${toTileBefore + 1} 格退至第 ${target.position + 1} 格且下回合改掷异种骰！`;
-        this.addLog(`${target.name} 接下【负重前行】：后退 2 格且下回合只能掷 0/1/2 异种骰！`, 'danger', 'SYSTEM');
+        if (shielded) {
+          target.position = Math.max(0, target.position - 1);
+          dareSummary = `护盾碎裂减半：后退 ${toTileBefore - target.position} 格（免除异种骰）`;
+          dareDetail = `${target.name} 的护盾在【负重前行】冲击下碎裂，减半承受效果：后退至第 ${target.position + 1} 格，免除异种骰！`;
+          this.addLog(`${target.name} 的护盾碎裂并减半承受【负重前行】：后退 1 格（免除异种骰）！`, 'info', 'SYSTEM');
+        } else {
+          target.position = Math.max(0, target.position - 2);
+          target.isCursedDice = true;
+          dareSummary = `后退 ${toTileBefore - target.position} 格 · 改掷【0/1/2 异种骰】`;
+          dareDetail = `${target.name} 接下【负重前行】，从第 ${toTileBefore + 1} 格退至第 ${target.position + 1} 格且下回合改掷异种骰！`;
+          this.addLog(`${target.name} 接下【负重前行】：后退 2 格且下回合只能掷 0/1/2 异种骰！`, 'danger', 'SYSTEM');
+        }
         break;
       }
       case 'open_hand': {
-        for (const c of target.hand) {
-          c.revealedUntilRound = this.state.round + 2;
+        if (shielded) {
+          for (const c of target.hand) {
+            c.revealedUntilRound = this.state.round + 1;
+          }
+          dareSummary = '护盾碎裂减半：全手牌公开 1 轮（免伤）';
+          dareDetail = `${target.name} 的护盾碎裂抵消了精神伤害，但仍被迫公开全部手牌 1 轮！`;
+          this.addLog(`${target.name} 的护盾碎裂减半承受【明牌裸奔】：手牌公开 1 轮（免除扣血）！`, 'info', 'SYSTEM');
+        } else {
+          for (const c of target.hand) {
+            c.revealedUntilRound = this.state.round + 2;
+          }
+          this.applyDamage(target, 1, '大冒险·明牌裸奔', player);
+          dareSummary = '全手牌公开 2 轮 · HP -1';
+          dareDetail = `${target.name} 接下【明牌裸奔】，全部手牌向全场公开 2 轮并承受 1 点伤害！`;
+          this.addLog(`${target.name} 接下【明牌裸奔】：全部手牌向全场公开 2 轮且 HP -1！`, 'danger', 'SYSTEM');
         }
-        this.applyDamage(target, 1, '大冒险·明牌裸奔', player);
-        dareSummary = '全手牌公开 2 轮 · HP -1';
-        dareDetail = `${target.name} 接下【明牌裸奔】，全部手牌向全场公开 2 轮并承受 1 点伤害！`;
-        this.addLog(`${target.name} 接下【明牌裸奔】：全部手牌向全场公开 2 轮且 HP -1！`, 'danger', 'SYSTEM');
         break;
       }
       case 'duel_showdown': {
         const pScore = Math.floor(this.rng() * 13) + 1;
         const tScore = Math.floor(this.rng() * 13) + 1;
+        // Ties favor initiator (pScore >= tScore); if target wins (tScore > pScore), target simply dodges without draining +2 gold!
         if (tScore > pScore) {
-          target.gold += 2;
-          dareSummary = `${target.name}(${tScore}点) 反杀 ${player.name}(${pScore}点) · 反赢 +2 元宝`;
-          dareDetail = `背水单挑大逆转！${target.name} 点数胜出，反赢 +2 颗金元宝！`;
-          this.addLog(`【背水单挑】${target.name}(${tScore}点) 反杀 ${player.name}(${pScore}点)！反赢 +2 金元宝！`, 'gold', 'ZHANBO');
+          dareSummary = shielded
+            ? `护盾碎裂 · ${target.name}(${tScore}点) 险胜 ${player.name}(${pScore}点) 避险免罚`
+            : `${target.name}(${tScore}点) 胜过 ${player.name}(${pScore}点) · 成功避险免罚`;
+          dareDetail = `背水单挑！${target.name}(${tScore}点) 高于 ${player.name}(${pScore}点)，惊险避开惩罚！`;
+          this.addLog(
+            `【背水单挑】${target.name}(${tScore}点) 险胜 ${player.name}(${pScore}点)${shielded ? '（护盾已碎）' : ''}，成功避险免受惩罚！`,
+            'info',
+            'ZHANBO',
+          );
+        } else if (shielded) {
+          target.position = Math.max(0, target.position - 2);
+          dareSummary = `护盾碎裂减半：${player.name}(${pScore}点) 胜出 · 退 ${toTileBefore - target.position} 格（免伤免弃牌）`;
+          dareDetail = `背水单挑落败，但护盾碎裂替 ${target.name}(${tScore}点) 挡下扣血与弃牌，仅退至第 ${target.position + 1} 格！`;
+          this.addLog(
+            `【背水单挑】${player.name}(${pScore}点) 胜过 ${target.name}(${tScore}点)！护盾碎裂减半惩罚，仅后退 2 格！`,
+            'info',
+            'ZHANBO',
+          );
         } else {
           target.position = Math.max(0, target.position - 3);
           if (target.hand.length > 0) this.state.discard.push(target.hand.pop()!);
@@ -2701,14 +3097,22 @@ export class GameRoomEngine {
         break;
       }
       case 'vow_of_silence': {
-        target.isTipsy = true;
-        target.isSilencedCards = true;
-        for (let i = 0; i < 2 && target.hand.length > 0; i++) {
-          this.state.discard.push(target.hand.pop()!);
+        if (shielded) {
+          target.isTipsy = true;
+          if (target.hand.length > 0) this.state.discard.push(target.hand.pop()!);
+          dareSummary = '护盾碎裂减半：弃 1 牌 · 微醺（免除禁牌）';
+          dareDetail = `${target.name} 的护盾碎裂减半承受【沉默誓言】，仅弃 1 牌并陷入微醺（下回合仍可出牌）！`;
+          this.addLog(`${target.name} 的护盾碎裂减半承受【沉默誓言】：仅弃 1 牌并微醺（免除禁牌）！`, 'info', 'SYSTEM');
+        } else {
+          target.isTipsy = true;
+          target.isSilencedCards = true;
+          for (let i = 0; i < 2 && target.hand.length > 0; i++) {
+            this.state.discard.push(target.hand.pop()!);
+          }
+          dareSummary = '弃 2 牌 · 微醺 · 下回合禁止出牌';
+          dareDetail = `${target.name} 接下【沉默誓言】，丢弃最多 2 张手牌、陷入微醺且下回合禁牌！`;
+          this.addLog(`${target.name} 接下【沉默誓言】：弃 2 牌、微醺且下回合禁止出牌！`, 'danger', 'SYSTEM');
         }
-        dareSummary = '弃 2 牌 · 微醺 · 下回合禁止出牌';
-        dareDetail = `${target.name} 接下【沉默誓言】，丢弃最多 2 张手牌、陷入微醺且下回合禁牌！`;
-        this.addLog(`${target.name} 接下【沉默誓言】：弃 2 牌、微醺且下回合禁止出牌！`, 'danger', 'SYSTEM');
         break;
       }
     }
@@ -2727,6 +3131,7 @@ export class GameRoomEngine {
       actionVerb: '下达大冒险',
       effectSummary: dareSummary,
       detailText: dareDetail,
+      ...(shielded ? { blockedBy: 'shield' as const } : {}),
       durationMs: 5600,
     });
 
@@ -2764,14 +3169,17 @@ export class GameRoomEngine {
     }
     const goalIdx = this.getGoalTileIndex();
     let chosenIdx: number | null = null;
-    if (
-      targetTileIndex !== undefined &&
-      targetTileIndex >= 1 &&
-      targetTileIndex < goalIdx &&
-      this.state.tiles[targetTileIndex] &&
-      !this.state.tiles[targetTileIndex].hasMazeWall &&
-      !this.state.tiles[targetTileIndex].hasDarkRift
-    ) {
+    if (targetTileIndex !== undefined) {
+      if (targetTileIndex < 1 || targetTileIndex >= goalIdx || !this.state.tiles[targetTileIndex]) {
+        return { ok: false, error: `幽灵鬼火只能投放在第 2 格至第 ${goalIdx} 格之间` };
+      }
+      const targetTile = this.state.tiles[targetTileIndex];
+      if (targetTile.ghostPrankBy) {
+        return { ok: false, error: '该格已有其他幽灵埋下的鬼火，禁止覆盖！' };
+      }
+      if (targetTile.hasMazeWall || targetTile.hasDarkRift) {
+        return { ok: false, error: '该格已有高墙或暗黑裂隙，请选择其他空格投放鬼火' };
+      }
       chosenIdx = targetTileIndex;
     } else {
       const leader = this.state.players
@@ -2787,7 +3195,16 @@ export class GameRoomEngine {
         }
       }
       if (chosenIdx === null) {
-        chosenIdx = Math.min(goalIdx - 1, Math.max(1, base + 2));
+        for (let idx = 1; idx < goalIdx; idx++) {
+          const tile = this.state.tiles[idx];
+          if (tile && !tile.hasMazeWall && !tile.hasDarkRift && !tile.ghostPrankBy) {
+            chosenIdx = idx;
+            break;
+          }
+        }
+      }
+      if (chosenIdx === null) {
+        return { ok: false, error: '当前棋盘没有可投放鬼火的空位' };
       }
     }
 
@@ -2818,23 +3235,34 @@ export class GameRoomEngine {
     player.gold -= ACCUSATION_COST;
     player.accusedThisTurn = true;
     if (target.roleId === role) {
-      const wasMarked = player.hasSummitMark;
       player.inspectedRoles[target.id] = role;
+      if (player.hasSummitMark) {
+        // Already holds Summit Mark: immediately reward +3 gold & draw 1 card instead of useless fragments!
+        player.gold += 3;
+        player.hand.push(...this.drawCards(1));
+        if (player.roleId === 'thief' && player.gold >= 6) this.incrementQuest(player, 1);
+        this.addLog(
+          `${player.name} 已持有【登顶印记】，再次精准指认了 ${target.name}，立刻获得 +3 元宝并摸取 1 张牌！`,
+          'gold',
+        );
+        return { ok: true };
+      }
       player.markFragments = Math.min(FRAGMENTS_PER_MARK, player.markFragments + 1);
       if (player.markFragments === FRAGMENTS_PER_MARK) {
         player.hasSummitMark = true;
-        if (!wasMarked) {
-          player.hasShield = true;
-          player.hand.push(...this.drawCards(1, true));
-          this.trimHandToMax(player);
-          this.addLog(
-            `${player.name} 成功指认了 ${target.name} 并合成【登顶印记】，立刻获得护盾与 1 张精选锦囊！`,
-            'gold',
-          );
-          return { ok: true };
-        }
+        player.hasShield = true;
+        // Allow temporary hand overflow mid-turn so newly rewarded stratagem card is never instantly discarded!
+        player.hand.push(...this.drawCards(1, true));
+        this.addLog(
+          `${player.name} 成功指认了 ${target.name} 并合成【登顶印记】，立刻获得护盾与 1 张精选锦囊！`,
+          'gold',
+        );
+        return { ok: true };
       }
-      this.addLog(`${player.name} 成功指认了 ${target.name}，身份仅指认者可见。`, 'gold');
+      this.addLog(
+        `${player.name} 成功指认了 ${target.name}（身份仅指认者可见，印记碎片 ${player.markFragments}/${FRAGMENTS_PER_MARK}）。`,
+        'gold',
+      );
     } else {
       const truth = this.discloseTruth(player);
       this.addLog(`${player.name} 指认失误，公开自己的情报！${truth.summary}`, 'danger');
@@ -2850,10 +3278,10 @@ export class GameRoomEngine {
     hits: number,
     retreatOnResolve?: number,
   ): 'pact_reflect' | 'shield' | 'pending' {
-    // Pact Reflect check!
+    // Pact Reflect check! Pass isBacklash=true so passive reflect kill NEVER falsely exposes Assassin!
     if (defender.hasPactReflect) {
       defender.hasPactReflect = false;
-      this.applyDamage(attacker, 2, '契约反噬反弹', defender);
+      this.applyDamage(attacker, 2, '契约反噬反弹', defender, { isBacklash: true });
       this.addLog(
         `💥 ${defender.name} 触发【契约反噬】！免疫【${sourceLabel}】并反弹 ${attacker.name} 2 点血量！`,
         'alarm',
@@ -2874,11 +3302,13 @@ export class GameRoomEngine {
       : undefined;
 
     const now = Date.now();
-    this.state.pausedTurnRemainingMs = null;
+    this.state.pausedTurnRemainingMs =
+      this.state.phaseDeadlineMs !== null ? Math.max(5_000, this.state.phaseDeadlineMs - now) : null;
     if (this.state.config.botSpeed !== 'fast') {
       this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
 
+    const intrDeadline = this.computeDeadline(now);
     this.state.phase = 'INTERRUPT_RESPONSE';
     this.state.activeInterrupt = {
       kind: 'DEFEND_CHOICE',
@@ -2887,18 +3317,19 @@ export class GameRoomEngine {
       sourceLabel,
       damage,
       remainingHits: hits,
-      deadlineMs: null,
+      deadlineMs: intrDeadline,
       resumePhase: 'DAY_TURN_MAIN',
       retreatOnResolve,
       partyTruthQuestion: partyQuestion,
     };
-    this.state.phaseDeadlineMs = null;
+    this.state.phaseDeadlineMs = intrDeadline;
     return 'pending';
   }
 
   private resolveDefendChoice(
     player: ServerPlayerState,
     choice: 'DISCARD_ALL' | 'TRUTH' | 'FAKE_TRUTH',
+    now: number = Date.now(),
   ): EngineActionResult {
     const intr = this.state.activeInterrupt;
     if (!intr || intr.kind !== 'DEFEND_CHOICE') {
@@ -2935,7 +3366,8 @@ export class GameRoomEngine {
       this.state.discard.push(used);
       // Draw 1 replacement card immediately so public handCount stays indistinguishable from real Truth!
       player.hand.push(...this.drawCards(1));
-      player.gold += 2;
+      const goldReward = computeTruthGoldReward(player.truthDisclosures, player.roleExposedPublicly);
+      if (goldReward > 0) player.gold += goldReward;
       if (player.roleId === 'mage') this.incrementQuest(player, 1);
 
       const { disclosure: fakeDisclosure, fakeRevealedCards } = buildFakeTruthWithCards({
@@ -2956,21 +3388,24 @@ export class GameRoomEngine {
         });
       }
       // Notice: log & outcomeText look IDENTICAL to a real Truth disclosure so nobody knows they bluffed!
-      outcomeText = `${player.name} 说出真心话（+2 元宝）· ${fakeDisclosure.summary}`;
-      outcomeTone = 'gold';
+      const rewardLabel = goldReward > 0 ? `+${goldReward} 元宝` : '情报已满/身份公开，+0 元宝';
+      outcomeText = `${player.name} 说出真心话（${rewardLabel}）· ${fakeDisclosure.summary}`;
+      outcomeTone = goldReward > 0 ? 'gold' : 'info';
       this.addLog(
-        `${player.name} 选择说出真心话（免伤 +2 金元宝）！${fakeDisclosure.summary}`,
-        'gold',
+        `${player.name} 选择说出真心话（免伤，${rewardLabel}）！${fakeDisclosure.summary}`,
+        goldReward > 0 ? 'gold' : 'info',
         'ZHANBO',
       );
     } else {
-      player.gold += 2;
+      const goldReward = computeTruthGoldReward(player.truthDisclosures, player.roleExposedPublicly);
+      if (goldReward > 0) player.gold += goldReward;
       const disclosure = this.discloseTruth(player);
-      outcomeText = `${player.name} 说出真心话（+2 元宝）· ${disclosure.summary}`;
-      outcomeTone = 'gold';
+      const rewardLabel = goldReward > 0 ? `+${goldReward} 元宝` : '情报已满/身份公开，+0 元宝';
+      outcomeText = `${player.name} 说出真心话（${rewardLabel}）· ${disclosure.summary}`;
+      outcomeTone = goldReward > 0 ? 'gold' : 'info';
       this.addLog(
-        `${player.name} 选择说出真心话（免伤 +2 金元宝）！${disclosure.summary}`,
-        'gold',
+        `${player.name} 选择说出真心话（免伤，${rewardLabel}）！${disclosure.summary}`,
+        goldReward > 0 ? 'gold' : 'info',
         'ZHANBO',
       );
     }
@@ -2988,24 +3423,27 @@ export class GameRoomEngine {
 
     if (intr.remainingHits > 1 && player.isAlive) {
       intr.remainingHits -= 1;
-      intr.deadlineMs = null;
-      this.state.phaseDeadlineMs = null;
+      intr.deadlineMs = this.computeDeadline(now);
+      this.state.phaseDeadlineMs = intr.deadlineMs;
       this.addLog(`暴击连击尚未结束！${player.name} 必须继续应对第 2 发攻击！`, 'danger', 'ZHANBO');
       return { ok: true };
     }
 
     const resumePhase = intr.resumePhase;
+    const restoredRemaining = this.state.pausedTurnRemainingMs;
     this.state.activeInterrupt = null;
     this.state.phase = resumePhase;
     this.state.pausedTurnRemainingMs = null;
-    this.state.phaseDeadlineMs = null;
+    this.state.phaseDeadlineMs =
+      restoredRemaining !== null ? now + restoredRemaining : this.computeDeadline(now);
     this.checkVictory();
     return { ok: true };
   }
 
   private startWhyQteInterrupt(attacker: ServerPlayerState, target: ServerPlayerState): void {
     const now = Date.now();
-    this.state.pausedTurnRemainingMs = null;
+    this.state.pausedTurnRemainingMs =
+      this.state.phaseDeadlineMs !== null ? Math.max(5_000, this.state.phaseDeadlineMs - now) : null;
     if (this.state.config.botSpeed !== 'fast') {
       this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
@@ -3020,6 +3458,7 @@ export class GameRoomEngine {
     );
 
     const trapOpt = rawOptions.find((o) => o.isTrap)!;
+    const intrDeadline = this.computeDeadline(now);
 
     this.state.phase = 'INTERRUPT_RESPONSE';
     this.state.activeInterrupt = {
@@ -3029,10 +3468,10 @@ export class GameRoomEngine {
       prompt: template.prompt,
       options: rawOptions.map((o) => ({ id: o.id, text: o.text })),
       trapOptionId: trapOpt.id,
-      deadlineMs: null,
+      deadlineMs: intrDeadline,
       resumePhase: 'DAY_TURN_MAIN',
     };
-    this.state.phaseDeadlineMs = null;
+    this.state.phaseDeadlineMs = intrDeadline;
     this.addLog(
       `${attacker.name} 对 ${target.name} 打出【灵魂拷问】！千万别手滑点到“为什么”！`,
       'alarm',
@@ -3040,17 +3479,19 @@ export class GameRoomEngine {
     );
   }
 
-  private resolveWhyQte(player: ServerPlayerState, optionId: string): EngineActionResult {
+  private resolveWhyQte(player: ServerPlayerState, optionId: string, now: number = Date.now()): EngineActionResult {
     const intr = this.state.activeInterrupt;
     if (!intr || intr.kind !== 'WHY_QTE') return { ok: false, error: '当前没有灵魂拷问' };
     if (intr.targetId !== player.id) return { ok: false, error: '不是你被拷问' };
 
     const hitTrap = optionId === intr.trapOptionId;
     const resumePhase = intr.resumePhase;
+    const restoredRemaining = this.state.pausedTurnRemainingMs;
     this.state.activeInterrupt = null;
     this.state.phase = resumePhase;
     this.state.pausedTurnRemainingMs = null;
-    this.state.phaseDeadlineMs = null;
+    this.state.phaseDeadlineMs =
+      restoredRemaining !== null ? now + restoredRemaining : this.computeDeadline(now);
 
     if (hitTrap) {
       this.triggerWhyAlarm(player, '手滑点中灵魂拷问里的“为什么”');
@@ -3080,6 +3521,16 @@ export class GameRoomEngine {
       !isEmojiOnly
     ) {
       return { ok: false, error: '【昆仑奴哑巴铁律】对局中无法发送文字，只能发送表情符号！' };
+    }
+
+    if (
+      this.state.phase !== 'LOBBY' &&
+      this.state.phase !== 'GAME_OVER' &&
+      player.isAlive &&
+      player.chatMutedUntilRound >= this.state.round &&
+      !isEmojiOnly
+    ) {
+      return { ok: false, error: '👻 你踩中了幽灵鬼火的封口咒，1 轮内仅可发送表情符号！' };
     }
 
     const hitTaboo =
@@ -3139,8 +3590,14 @@ export class GameRoomEngine {
     }
   }
 
-  private recordHpEvent(target: ServerPlayerState, prevHp: number, newHp: number, source: string): void {
-    if (prevHp === newHp) return;
+  private recordHpEvent(
+    target: ServerPlayerState,
+    prevHp: number,
+    newHp: number,
+    source: string,
+    forceRecord = false,
+  ): void {
+    if (!forceRecord && prevHp === newHp) return;
     target.hpHistory.push({
       id: `hp_${Date.now()}_${target.hpHistory.length + 1}`,
       prevHp,
@@ -3180,6 +3637,7 @@ export class GameRoomEngine {
     amount: number,
     source: string,
     attacker?: ServerPlayerState,
+    opts?: { isBacklash?: boolean },
   ): void {
     if (!target.isAlive) {
       this.logger.logMatchAudit?.(this.state.roomCode, 'GAME:ANOMALY', {
@@ -3219,24 +3677,25 @@ export class GameRoomEngine {
     target.hp = Math.max(0, prevHp - amount);
 
     if (target.hp === 0 && target.isAlive) {
-      // Demon-God Pact lethal immunity!
+      // Demon-God Pact lethal immunity: lock HP at 1 + grant shield instead of healing 1 -> 2 HP!
       if (target.hasPactRevive) {
         target.hasPactRevive = false;
-        target.hp = 2;
-        this.recordHpEvent(target, prevHp, 2, `${source}（触发神鬼契约免死庇护）`);
+        target.hp = 1;
+        target.hasShield = true;
+        this.recordHpEvent(target, prevHp, 1, `${source}（触发神鬼契约免死庇护：锁血 1 HP + 护盾）`, true);
         this.logger.logMatchAudit?.(this.state.roomCode, 'GAME:HP', {
           r: this.state.round,
           phase: this.state.phase,
           player: target.name,
           role: target.roleId,
-          hp: `${prevHp}->2`,
-          delta: 2 - prevHp,
+          hp: `${prevHp}->1`,
+          delta: 1 - prevHp,
           pos: target.position + 1,
           src: `${source}[契约免死]`,
           alive: true,
         });
         this.addLog(
-          `⛩️ ${target.name} 濒死之际触发【神鬼契约·上帝庇护】！免于阵亡并恢复元气！`,
+          `⛩️ ${target.name} 濒死之际触发【神鬼契约·上帝庇护】！锁血至 1 HP 并展开一层免伤护盾！`,
           'night',
           'ZHANBO',
         );
@@ -3265,8 +3724,14 @@ export class GameRoomEngine {
         alive: false,
       });
 
-      // Assassin daytime kill rule: exposes assassin identity!
-      if (attacker && attacker.roleId === 'assassin' && this.state.timeOfDay === 'DAY') {
+      // Assassin daytime kill rule: exposes assassin identity ONLY on proactive daytime kills (never passive backlash!)
+      if (
+        attacker &&
+        attacker.id !== target.id &&
+        attacker.roleId === 'assassin' &&
+        this.state.timeOfDay === 'DAY' &&
+        !opts?.isBacklash
+      ) {
         attacker.roleExposedPublicly = true;
         this.addLog(
           `⚠️ ${attacker.name} 违反【白天禁杀铁律】，其【杀手】身份已向全场曝光！`,
@@ -3365,6 +3830,41 @@ export class GameRoomEngine {
     return { ok: false, error: '未知沙盒指令' };
   }
 
+  private handleSandboxJumpTile(player: ServerPlayerState, tileIndex: number): EngineActionResult {
+    if (!player.isAlive) return { ok: false, error: '阵亡玩家无法跳转格子' };
+    const goalIdx = this.getGoalTileIndex();
+    if (tileIndex < 0 || tileIndex > goalIdx) {
+      return { ok: false, error: `沙盒跳格索引必须在 0..${goalIdx} 之间` };
+    }
+    player.position = tileIndex;
+    this.state.pendingTileChoice = null;
+    this.checkPositionQuests(player);
+    this.addLog(`🛠️ 沙盒测试：${player.name} 瞬移至第 ${tileIndex + 1} 格！`, 'gold', 'SYSTEM');
+    this.checkVictory();
+    return { ok: true };
+  }
+
+  private handleSandboxSwitchRole(player: ServerPlayerState, roleId: RoleId): EngineActionResult {
+    if (this.state.phase === 'LOBBY') {
+      return { ok: false, error: '请先开始游戏后再使用沙盒职业切换' };
+    }
+    player.roleId = roleId;
+    player.nightArmorReady = roleId === 'demon_lord';
+    player.kunlunEnergy = roleId === 'kunlun_slave' ? Math.max(player.kunlunEnergy, 1) : 0;
+    player.elderThunderCooldown = 0;
+    player.rangerNightSkillCooldown = 0;
+    if (!player.questCompleted) {
+      player.questProgress = 0;
+      this.checkPositionQuests(player);
+    }
+    this.addLog(
+      `🛠️ 沙盒测试：${player.name} 切换当前测试职业为【${ROLE_DEFINITIONS[roleId].name}】！`,
+      'gold',
+      'SYSTEM',
+    );
+    return { ok: true };
+  }
+
   public triggerChuangjieFinale(summitLeaderId: string | null, reason: string): boolean {
     const alive = this.state.players.filter((p) => p.isAlive);
     if (alive.length <= 1) return false;
@@ -3396,7 +3896,19 @@ export class GameRoomEngine {
     this.state.finale = session;
     this.state.phase = 'FINALE_MINIGAME';
     this.state.activeInterrupt = null;
+    this.state.pendingTileChoice = null;
     this.state.phaseDeadlineMs = null;
+
+    // Ensure human ghosts get a fair reaction window (auto-slow fast AI to normal + >=8s grace window)
+    const hasHumanGhost = ghosts.some((g) => !g.isBot);
+    if (hasHumanGhost) {
+      if (this.state.config.botSpeed === 'fast') {
+        this.state.config.botSpeed = 'normal';
+      }
+      this.state.finaleGhostWindowUntilMs = Date.now() + 8000;
+    } else {
+      this.state.finaleGhostWindowUntilMs = null;
+    }
 
     const names = finalists.map((f) => f.name).join('、');
     this.logger.logOps?.('GAME:FINALE_START', {
@@ -3407,7 +3919,9 @@ export class GameRoomEngine {
       ghosts: ghosts.length,
     });
     this.addLog(
-      `🏔️ ${reason}！画风突变——【飞跃创界山】跨界终局开启！晋级决赛圈：${names}；其余 ${ghosts.length} 人化作场外捣乱幽灵！`,
+      `🏔️ ${reason}！画风突变——【飞跃创界山】跨界终局开启！晋级决赛圈：${names}；其余 ${ghosts.length} 人化作场外捣乱幽灵！${
+        hasHumanGhost ? '（检测到真人幽灵，已放缓 AI 至标准速度并开启 8 秒幽灵出卡窗口！）' : ''
+      }`,
       'victory',
       'ZHANBO',
     );
@@ -3518,6 +4032,16 @@ export class GameRoomEngine {
 
     // 0. Finale Minigame tick
     if (this.state.phase === 'FINALE_MINIGAME' && this.state.finale) {
+      if (this.state.finaleGhostWindowUntilMs !== null) {
+        const anyHumanGhostHasCard = this.state.players.some(
+          (p) => !p.isBot && p.isGhost && (this.state.finale?.ghostHands[p.id]?.length ?? 0) > 0,
+        );
+        if (!anyHumanGhostHasCard || now >= this.state.finaleGhostWindowUntilMs) {
+          this.state.finaleGhostWindowUntilMs = null;
+        } else {
+          return this.checkFinaleCompletion(now);
+        }
+      }
       if (this.state.config.botSpeed === 'paused' || !this.canRunBotStep(now)) {
         return this.checkFinaleCompletion(now);
       }
@@ -3536,14 +4060,19 @@ export class GameRoomEngine {
         if (defender && (defender.isBot || !defender.isConnected)) {
           if (!this.canRunBotStep(now, !defender.isConnected)) return false;
           if (defender.hand.some((c) => c.kind === 'stratagem_deceive') && this.rng() < 0.7) {
-            this.resolveDefendChoice(defender, 'FAKE_TRUTH');
+            this.resolveDefendChoice(defender, 'FAKE_TRUTH', now);
           } else {
             const preferTruth =
               !canDiscardAllToDefend(defender.hand.length) ||
               defender.truthDisclosures.length < 2 ||
               defender.hand.length >= 4;
-            this.resolveDefendChoice(defender, preferTruth ? 'TRUTH' : 'DISCARD_ALL');
+            this.resolveDefendChoice(defender, preferTruth ? 'TRUTH' : 'DISCARD_ALL', now);
           }
+          return true;
+        }
+        if (defender && intr.deadlineMs !== null && now >= intr.deadlineMs) {
+          this.addLog(`⏰ ${defender.name} 防御抉择超时，系统自动选择【说出真心话】！`, 'info', 'SYSTEM');
+          this.resolveDefendChoice(defender, 'TRUTH', now);
           return true;
         }
       } else if (intr.kind === 'WHY_QTE') {
@@ -3554,39 +4083,59 @@ export class GameRoomEngine {
           const picked = hitTrap
             ? intr.trapOptionId
             : intr.options.find((o) => o.id !== intr.trapOptionId)!.id;
-          this.resolveWhyQte(target, picked);
+          this.resolveWhyQte(target, picked, now);
+          return true;
+        }
+        if (target && intr.deadlineMs !== null && now >= intr.deadlineMs) {
+          this.addLog(`⏰ ${target.name} 灵魂拷问超时未作答，触发红警报！`, 'alarm', 'SYSTEM');
+          this.resolveWhyQte(target, intr.trapOptionId, now);
           return true;
         }
       }
       return false;
     }
 
-    // 2. Bribe & Pact Window (simultaneous hidden chamber — resolve bots immediately like NIGHT_ACTION so paused AI never soft-locks the modal)
+    // 2. Bribe & Pact Window (simultaneous hidden chamber — bots act & explicitly conclude via SKIP_WINDOW)
     if (this.state.phase === 'BRIBE_AND_PACT_WINDOW') {
       let changed = false;
       for (const p of this.state.players) {
         if (!p.isAlive || p.hasSkippedWindow) continue;
         if (p.isBot || !p.isConnected) {
-          if (!p.hasPact && (p.hp <= 2 || (p.hasVisitedAltar && this.rng() < 0.35))) {
+          if (
+            !p.hasPact &&
+            !p.hasSubmittedPact &&
+            this.canPlayerOpenPact(p) &&
+            (p.hp <= 2 || (p.hasVisitedAltar && this.rng() < 0.35))
+          ) {
             this.handleOpenPactAltar(p);
             if (p.pendingPactChoices && p.pendingPactChoices.length >= 2) {
               this.handleSignPactPick(p, [p.pendingPactChoices[0], p.pendingPactChoices[1]]);
               changed = true;
-              if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
-              continue;
             }
           }
-          if (p.gold >= 4 && this.rng() < 0.35) {
+          if (!p.hasSubmittedBribe && p.gold >= 4 && this.rng() < 0.35) {
             const demands: BribeDemand[] = ['CONTROL_MAZE', 'PEEK_NEXT_PHASE', 'RIG_DRAW'];
             const d = demands[Math.floor(this.rng() * demands.length)];
             this.handleBribeBid(p, Math.min(3, Math.floor(p.gold / 2)), d, this.pickLeadingOpponent(p.id)?.id);
             changed = true;
-            if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
-            continue;
           }
-          this.handleSkipWindow(p);
+          this.handleSkipWindow(p, now);
           changed = true;
           if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
+        }
+      }
+      if (
+        this.state.phase === 'BRIBE_AND_PACT_WINDOW' &&
+        this.state.phaseDeadlineMs !== null &&
+        now >= this.state.phaseDeadlineMs
+      ) {
+        for (const p of this.state.players) {
+          if (p.isAlive && !p.hasSkippedWindow) {
+            this.addLog(`⏰ ${p.name} 密室决策超时，系统自动结束其密室操作。`, 'info', 'SYSTEM');
+            this.handleSkipWindow(p, now);
+            changed = true;
+            if (this.state.phase !== 'BRIBE_AND_PACT_WINDOW') return true;
+          }
         }
       }
       return changed;
@@ -3599,7 +4148,7 @@ export class GameRoomEngine {
         if (!p.isAlive || p.nightSubmission) continue;
         if (p.isBot || !p.isConnected) {
           const target = this.pickLeadingOpponent(p.id);
-          let actionType: 'PRIMARY' | 'SECONDARY' = 'PRIMARY';
+          let actionType: 'PRIMARY' | 'SECONDARY' | 'SKIP' = 'PRIMARY';
           let pickedTarget = target?.id;
           if (p.roleId === 'mage') {
             if (p.hasShield) {
@@ -3609,20 +4158,42 @@ export class GameRoomEngine {
               actionType = 'PRIMARY';
               pickedTarget = p.id;
             }
+          } else if (p.roleId === 'demon_ranger') {
+            if (p.rangerNightSkillCooldown > 0) {
+              actionType = 'SKIP';
+              pickedTarget = undefined;
+            }
           } else if (p.roleId === 'immortal_elder') {
-            const knownVillain = Object.entries(p.inspectedRoles).find(([id, r]) => {
-              if (r !== 'assassin' && r !== 'demon_lord') return false;
-              const pl = this.state.players.find((x) => x.id === id && x.isAlive);
-              return Boolean(pl && (pl.hp <= ELDER_THUNDER_DAMAGE || this.state.round >= 5));
-            });
+            const knownVillain =
+              p.elderThunderCooldown === 0
+                ? Object.entries(p.inspectedRoles).find(([id, r]) => {
+                    if (ROLE_DEFINITIONS[r].alignment !== 'evil') return false;
+                    const pl = this.state.players.find((x) => x.id === id && x.isAlive);
+                    return Boolean(pl && (pl.hp <= ELDER_THUNDER_DAMAGE || this.state.round >= 5));
+                  })
+                : undefined;
             if (knownVillain) {
               actionType = 'SECONDARY';
               pickedTarget = knownVillain[0];
             }
           }
-          this.submitNightSkill(p, actionType, pickedTarget);
+          this.submitNightSkill(p, actionType, pickedTarget, undefined, now);
           changed = true;
           if (this.state.phase !== 'NIGHT_ACTION') return true;
+        }
+      }
+      if (
+        this.state.phase === 'NIGHT_ACTION' &&
+        this.state.phaseDeadlineMs !== null &&
+        now >= this.state.phaseDeadlineMs
+      ) {
+        for (const p of this.state.players) {
+          if (p.isAlive && !p.nightSubmission) {
+            this.addLog(`⏰ ${p.name} 夜间行动超时，系统自动选择蛰伏。`, 'info', 'SYSTEM');
+            this.submitNightSkill(p, 'SKIP', undefined, undefined, now);
+            changed = true;
+            if (this.state.phase !== 'NIGHT_ACTION') return true;
+          }
         }
       }
       return changed;
@@ -3632,13 +4203,33 @@ export class GameRoomEngine {
     if (this.state.phase === 'DAY_TURN_MAIN') {
       const active = this.state.players[this.state.activePlayerIndex];
       if (!active || !active.isAlive) {
-        this.advanceDayTurn();
+        this.advanceDayTurn(now);
         return true;
       }
 
       if (active.isBot || !active.isConnected) {
         if (!this.canRunBotStep(now, !active.isConnected)) return false;
+        if (this.state.pendingTileChoice?.playerId === active.id) {
+          this.autoResolveTileChoiceForBot(active);
+          return true;
+        }
         return this.executeBotDayStep(active);
+      }
+
+      // Soft turn timeout for connected human players (when host configures 45s/60s)
+      if (this.state.phaseDeadlineMs !== null && now >= this.state.phaseDeadlineMs) {
+        if (this.state.pendingTileChoice?.playerId === active.id) {
+          this.handleTileChoice(active, 'skip');
+        }
+        if (!active.dayHasActedPrimary) {
+          active.hand.push(...this.drawCards(2));
+          active.dayHasActedPrimary = true;
+          this.addLog(`⏰ ${active.name} 回合超时，系统自动摸取 2 张牌并结束回合。`, 'info', 'SYSTEM');
+        } else {
+          this.addLog(`⏰ ${active.name} 回合超时，系统自动结束回合。`, 'info', 'SYSTEM');
+        }
+        this.advanceDayTurn(now);
+        return true;
       }
     }
 
@@ -3664,9 +4255,9 @@ export class GameRoomEngine {
       }
     }
 
-    // 3. Trigger Gold Dare if affordable
+    // 3. Trigger Gold Dare if affordable (max 1 per turn)
     const dareCost = bot.roleId === 'thief' ? 4 : 5;
-    if (bot.gold >= dareCost && rival && this.rng() < 0.7) {
+    if (!bot.daredThisTurn && bot.gold >= dareCost && rival && this.rng() < 0.7) {
       const dareId = this.state.availableDares[Math.floor(this.rng() * this.state.availableDares.length)];
       this.handleTriggerGoldDare(bot, rival.id, dareId);
       return true;

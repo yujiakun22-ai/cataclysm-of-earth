@@ -4,10 +4,12 @@ import {
   buildFakeTruthWithCards,
   buildNextTruthDisclosure,
   canDiscardAllToDefend,
+  computeTruthGoldReward,
   detectTabooWhy,
   determineNextTimeOfDay,
   mapD20Result,
 } from './engineRules.js';
+import { GameActionSchema, RoomConfigUpdateSchema } from '../types/protocol.js';
 import { createStarterDeck } from '../data/cards.js';
 import { BOARD_TILES, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
 import { formatRoleQuestDesc, getMidwayQuestTileIndex } from '../data/roles.js';
@@ -31,10 +33,61 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     expect(mutant.steps).toBeLessThanOrEqual(2);
   });
 
-  it('enforces day/night anti-streak guarantees', () => {
+  it('enforces day/night anti-streak guarantees and 0.34 base night probability (Phase 2)', () => {
     expect(determineNextTimeOfDay(1, 0, 0)).toBe('DAY');
     expect(determineNextTimeOfDay(4, 2, 0, () => 0.99)).toBe('NIGHT');
+    // Strictly forbids consecutive nights (consecutiveNights >= 1 MUST return DAY)
+    expect(determineNextTimeOfDay(5, 0, 1, () => 0.01)).toBe('DAY');
     expect(determineNextTimeOfDay(5, 0, 2, () => 0.01)).toBe('DAY');
+    // Lowered base night probability from 0.45 to 0.34
+    expect(determineNextTimeOfDay(4, 1, 0, () => 0.33)).toBe('NIGHT');
+    expect(determineNextTimeOfDay(4, 1, 0, () => 0.34)).toBe('DAY');
+    expect(determineNextTimeOfDay(4, 1, 0, () => 0.40)).toBe('DAY');
+  });
+
+  it('applies ghost wisp dicePenalty (-2) and gates truth gold reward on new unexposed tiers (Phase 2)', () => {
+    // Normal roll 7 -> 4 steps; with dicePenalty 2 -> effective 5 -> 2 steps
+    expect(mapD20Result(7, 'mage', false, false, 0)).toMatchObject({ steps: 4, isCrit: false });
+    expect(mapD20Result(7, 'mage', false, false, 2)).toMatchObject({ steps: 2, isCrit: false });
+    // Roll 20 with dicePenalty 2 -> effective 18 -> 6 steps, NO crit
+    expect(mapD20Result(20, 'mage', false, false, 2)).toMatchObject({ steps: 6, isCrit: false });
+
+    // Truth anti-inflation reward
+    expect(computeTruthGoldReward([], false)).toBe(2);
+    expect(computeTruthGoldReward([{ id: '1', tier: 3, round: 2, summary: 'x' }], false)).toBe(2);
+    expect(computeTruthGoldReward([{ id: '1', tier: 4, round: 2, summary: 'x' }], false)).toBe(0);
+    expect(computeTruthGoldReward([], true)).toBe(0);
+
+    // Protocol schemas validate Phase 2 config & actions + Wave 2 FINALE_ACTION additions
+    expect(RoomConfigUpdateSchema.safeParse({ turnTimeoutSec: 0 }).success).toBe(true);
+    expect(RoomConfigUpdateSchema.safeParse({ turnTimeoutSec: 45 }).success).toBe(true);
+    expect(RoomConfigUpdateSchema.safeParse({ turnTimeoutSec: 60 }).success).toBe(true);
+    expect(RoomConfigUpdateSchema.safeParse({ turnTimeoutSec: 30 }).success).toBe(false);
+    expect(GameActionSchema.safeParse({ type: 'TILE_CHOICE', choice: 'buy' }).success).toBe(true);
+    expect(GameActionSchema.safeParse({ type: 'DISCARD_HAND_CARD', cardUids: ['c1'] }).success).toBe(true);
+    expect(GameActionSchema.safeParse({ type: 'SANDBOX_JUMP_TILE', tileIndex: 25 }).success).toBe(true);
+    expect(GameActionSchema.safeParse({ type: 'SANDBOX_SWITCH_ROLE', roleId: 'demon_lord' }).success).toBe(true);
+    expect(
+      GameActionSchema.safeParse({
+        type: 'FINALE_ACTION',
+        action: 'SHOWDOWN_PEEK',
+        targetPlayerId: 'p_1',
+      }).success,
+    ).toBe(true);
+    expect(
+      GameActionSchema.safeParse({
+        type: 'FINALE_ACTION',
+        action: 'UNO_GOLD_DEFUSE',
+        chosenColor: 'blue',
+      }).success,
+    ).toBe(true);
+    expect(
+      GameActionSchema.safeParse({
+        type: 'FINALE_ACTION',
+        action: 'BACARDI_SEAL_BOTTLE',
+        bottleId: 2,
+      }).success,
+    ).toBe(true);
   });
 
   it('detects forbidden "为什么" and variants in chat messages', () => {

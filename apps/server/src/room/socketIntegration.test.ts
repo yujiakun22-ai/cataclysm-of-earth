@@ -256,4 +256,62 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     const health = (await healthResp.json()) as { activeRooms: number };
     expect(health.activeRooms).toBe(0);
   });
+
+  it('syncs turnTimeoutSec, roleComposition, and sandbox jump/role actions over Socket.IO (Phase 2)', async () => {
+    const { fastify } = await createAppServer();
+    await fastify.listen({ port: 0, host: '127.0.0.1' });
+    const addr = fastify.server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 3001;
+    const url = `http://127.0.0.1:${port}`;
+    cleanups.push(async () => {
+      await fastify.close();
+    });
+
+    const hostSock = ioClient(url, { transports: ['websocket'] });
+    cleanups.push(async () => {
+      hostSock.disconnect();
+    });
+    await new Promise<void>((r) => hostSock.once('connect', r));
+
+    const created = await emitAck<{ ok: boolean; roomCode: string }>(hostSock, 'room:create', {
+      playerName: '沙盒测试员',
+    });
+    expect(created.ok).toBe(true);
+
+    const cfgRes = await emitAck<{ ok: boolean }>(hostSock, 'room:config', {
+      maxPlayers: 8,
+      enableSandbox: true,
+      turnTimeoutSec: 60,
+    });
+    expect(cfgRes.ok).toBe(true);
+    await emitAck(hostSock, 'room:fill_bots');
+
+    const startSnapPromise = waitForSnapshot(hostSock, (v) => v.phase === 'DAY_TURN_MAIN');
+    expect((await emitAck<{ ok: boolean }>(hostSock, 'room:start')).ok).toBe(true);
+    const startSnap = await startSnapPromise;
+
+    expect(startSnap.config.turnTimeoutSec).toBe(60);
+    expect(startSnap.phaseTimeoutSec).toBe(60);
+    expect(startSnap.phaseDeadlineMs).not.toBeNull();
+    expect(startSnap.roleComposition.find((r) => r.roleId === 'assassin')?.count).toBe(2);
+
+    const jumpedSnapPromise = waitForSnapshot(hostSock, (v) => v.players[0]?.position === 18);
+    expect(
+      (await emitAck<{ ok: boolean }>(hostSock, 'game:action', { type: 'SANDBOX_JUMP_TILE', tileIndex: 18 })).ok,
+    ).toBe(true);
+    const jumped = await jumpedSnapPromise;
+    expect(jumped.players[0].position).toBe(18);
+
+    const roleSnapPromise = waitForSnapshot(hostSock, (v) => v.me?.roleId === 'demon_lord');
+    expect(
+      (
+        await emitAck<{ ok: boolean }>(hostSock, 'game:action', {
+          type: 'SANDBOX_SWITCH_ROLE',
+          roleId: 'demon_lord',
+        })
+      ).ok,
+    ).toBe(true);
+    const switched = await roleSnapPromise;
+    expect(switched.me?.roleId).toBe('demon_lord');
+  });
 });
