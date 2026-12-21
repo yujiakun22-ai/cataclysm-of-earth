@@ -214,16 +214,22 @@ export function CardTargetTray({
             </span>
             <span className="text-xs font-black text-amber-100">
               {hoveredPlayer ? (
-                <span className="inline-flex items-center gap-1 text-amber-300">
-                  <Crosshair className="h-3.5 w-3.5" />
+                <span className="inline-flex flex-wrap items-center gap-1 text-amber-300">
+                  <Crosshair className="h-3.5 w-3.5 shrink-0" />
                   已锁定【{hoveredPlayer.name}】
                   {hoveredEntry?.rank ? `（第 ${hoveredEntry.rank} 名 · 第 ${hoveredPlayer.position + 1} 格）` : ''}
                   — {isDragging ? '松手立即释放！' : '点击立即释放！'}
                 </span>
               ) : isDragging ? (
-                '按当前攀登排名排序 · 拖到目标卡片、左侧榜单或棋子上松手'
+                <>
+                  <span className="hidden lg:inline">按当前攀登排名排序 · 拖到目标卡片、左侧榜单或棋子上松手</span>
+                  <span className="lg:hidden">拖到下方目标卡片或棋盘棋子上松手</span>
+                </>
               ) : (
-                '按当前攀登排名排序 · 点击下方目标、棋子或左侧榜单（也可拖拽卡牌）'
+                <>
+                  <span className="hidden lg:inline">按当前攀登排名排序 · 点击下方目标、棋子或左侧榜单（也可拖拽卡牌）</span>
+                  <span className="lg:hidden">点击下方目标卡片或棋盘棋子释放</span>
+                </>
               )}
             </span>
           </div>
@@ -243,7 +249,7 @@ export function CardTargetTray({
                 <X className="h-3 w-3" /> 取消
               </button>
             ) : (
-              <span className="hidden shrink-0 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-stone-300 sm:inline-block">
+              <span className="hidden shrink-0 rounded-full border border-white/15 bg-black/40 px-2 py-0.5 text-[10px] font-bold text-stone-300 lg:inline-block">
                 空白处松手保留选牌 · 右键或 Esc 取消
               </span>
             )}
@@ -348,24 +354,24 @@ export function CardTargetTray({
                   )}
 
                   {/* Prominent Live Climbing Rank Banner */}
-                  <div className={`flex items-center justify-between gap-1.5 rounded-t-[10px] px-2.5 py-1 text-[11px] font-black ${rankBannerCls}`}>
-                    <span className="truncate">{rankLabel}</span>
+                  <div className={`flex min-w-0 items-center justify-between gap-1 rounded-t-[10px] px-2 py-1 text-[10.5px] font-black sm:gap-1.5 sm:px-2.5 sm:text-[11px] ${rankBannerCls}`}>
+                    <span className="min-w-0 truncate">{rankLabel}</span>
                     <span
-                      className={`shrink-0 rounded px-1.5 py-[1px] font-mono text-[11px] font-black ${
+                      className={`shrink-0 whitespace-nowrap rounded px-1 py-[1px] font-mono text-[10px] font-black sm:px-1.5 sm:text-[11px] ${
                         rank === 1 && isLeader
                           ? 'bg-stone-950/85 text-yellow-200'
                           : 'bg-black/40 text-sky-200'
                       }`}
                     >
-                      第 {opp.position + 1} 格
+                      第{opp.position + 1}格
                     </span>
                   </div>
 
-                  <div className="flex flex-1 flex-col justify-between gap-1.5 px-2.5 py-2">
+                  <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-2">
                     {/* Avatar + Name + Hearts + Hand count */}
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
                       <span
-                        className="avatar relative h-9 w-9 shrink-0"
+                        className="avatar relative h-8 w-8 shrink-0 sm:h-9 sm:w-9"
                         style={{ backgroundColor: opp.colorHex }}
                         aria-hidden="true"
                       >
@@ -378,14 +384,14 @@ export function CardTargetTray({
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="truncate text-xs font-black text-white">{opp.name}</span>
+                        <div className="flex min-w-0 items-center justify-between gap-1">
+                          <span className="min-w-0 truncate text-[11.5px] font-black text-white sm:text-xs">{opp.name}</span>
                           <span className="shrink-0 font-mono text-[10px] font-bold text-slate-300">
                             🃏{opp.handCount}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center gap-1.5">
-                          <HealthHearts hp={opp.hp} maxHp={opp.maxHp} health={opp.health} size="xs" />
+                        <div className="mt-1 flex items-center gap-1">
+                          <HealthHearts hp={opp.hp} maxHp={opp.maxHp} health={opp.health} size="2xs" />
                         </div>
                       </div>
                     </div>

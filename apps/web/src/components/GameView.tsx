@@ -3,6 +3,7 @@ import {
   BellRing,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Dice5,
   Flame,
   Ghost,
@@ -54,7 +55,7 @@ import { useGameStore } from '../stores/gameStore';
 import { formatOperatorNames, getTurnHighlight } from './turnStatus';
 import { GoldIngotIcon, HealthHearts, rankPlayersByProgress } from './playerIndicators';
 
-import { Feed, Roster, TableMenu } from './TablePanels';
+import { Feed, MobileFeedDrawer, Roster, TableMenu } from './TablePanels';
 
 interface GameViewProps {
   view: ClientGameView;
@@ -108,9 +109,12 @@ export function GameView({ view }: GameViewProps) {
   } = useGameStore();
 
   const [showRoleCard, setShowRoleCard] = useState(true);
-  const [sandboxBarOpen, setSandboxBarOpen] = useState(true);
+  const [sandboxBarOpen, setSandboxBarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
   const [sandboxJumpInput, setSandboxJumpInput] = useState('');
   const [showRolePoolPopover, setShowRolePoolPopover] = useState(false);
+  const [mobileDrawerTab, setMobileDrawerTab] = useState<'none' | 'role' | 'coach' | 'powers'>('none');
   const [discardMode, setDiscardMode] = useState(false);
   const [discardUids, setDiscardUids] = useState<string[]>([]);
   const [inspectedPower, setInspectedPower] = useState<InspectedPowerInfo | null>(null);
@@ -591,6 +595,7 @@ export function GameView({ view }: GameViewProps) {
       if (ev.key === 'Escape') {
         setInspectedPower(null);
         setShowRolePoolPopover(false);
+        setMobileDrawerTab('none');
         setDiscardMode(false);
         setDiscardUids([]);
         cancelAllTargeting();
@@ -657,6 +662,8 @@ export function GameView({ view }: GameViewProps) {
   useEffect(() => {
     if (!needsPlayerPick && !isDraggingCard) {
       updateHoveredTarget(null);
+    } else {
+      setMobileDrawerTab('none');
     }
   }, [needsPlayerPick, isDraggingCard, updateHoveredTarget]);
 
@@ -666,6 +673,7 @@ export function GameView({ view }: GameViewProps) {
     if (view.phase === 'LOBBY' || view.phase === 'GAME_OVER') {
       setInspectedPower(null);
       setShowRolePoolPopover(false);
+      setMobileDrawerTab('none');
       setDiscardMode(false);
       setDiscardUids([]);
     }
@@ -862,17 +870,17 @@ export function GameView({ view }: GameViewProps) {
     }
     if (selectingGoldDare) {
       return selectedDareId
-        ? `🔥 已选大冒险【${DARE_CONTRACTS[selectedDareId].name}】，现在点击左侧列表里的任意一名对手即可发动！`
-        : '🔥 先从棋盘下方挑选 1 份大冒险合约，再点左侧对手目标！';
+        ? `🔥 已选大冒险【${DARE_CONTRACTS[selectedDareId].name}】，现在点击对手目标或棋盘棋子即可发动！`
+        : '🔥 先挑选 1 份大冒险合约，再点对手目标！';
     }
     if (activeCard && activeCard.requiresTarget) {
-      return `🎯 已拿起【${activeCard.name}】，直接拖到弹出托盘里的目标、棋盘棋子或左侧头像上松手即可打出（按 Esc 取消）！`;
+      return `🎯 已拿起【${activeCard.name}】，点选弹出托盘里的目标，或拖至棋盘棋子/头像松手打出！`;
     }
     if (isDraggingCard && activeCard && !activeCard.requiresTarget) {
       return `✨ 向上拖到棋盘松手即可释放【${activeCard.name}】，拖回手牌区取消！`;
     }
     if (selectedHiddenDef && selectedHiddenDef.requiresTarget) {
-      return `🌑 已选中神鬼隐藏攻击【${selectedHiddenDef.name}】，现在点击左侧对手目标即可释放！`;
+      return `🌑 已选中神鬼隐藏攻击【${selectedHiddenDef.name}】，现在点击对手目标即可释放！`;
     }
     if (!me?.dayHasActedPrimary) {
       if (myPublic?.isRooted) {
@@ -883,27 +891,156 @@ export function GameView({ view }: GameViewProps) {
     if (canAffordDare) {
       return `💰 你攒够 ${dareCost} 颗金元宝了！可以点【${dareCost}元宝大冒险】强行惩罚领跑对手，或者继续出牌 / 点【结束回合】。`;
     }
-    return '✅ 本回合跑图/摸牌已完成！按住下方手牌向上拖拽或点击即可出牌（每回合最多出 2 张），不想出就点右下角【结束回合】。';
+    return '✅ 本回合跑图/摸牌已完成！点击或向上拖拽手牌即可出牌（每回合最多出 2 张），不想出就点【结束回合】。';
   })();
+
+  const hasMobilePowers = Boolean(
+    (me?.hiddenAttacks.length ?? 0) > 0 ||
+      me?.roleId === 'kunlun_slave' ||
+      (myPublic && !myPublic.isAlive),
+  );
+  const mobilePowersUrgent = Boolean(
+    (isMyDayTurn && (me?.hiddenAttacks.length ?? 0) > 0) ||
+      (isMyDayTurn && me?.roleId === 'kunlun_slave' && (me?.kunlunEnergy ?? 0) >= 3) ||
+      (myPublic && !myPublic.isAlive && me?.canPlaceGhostPrank),
+  );
 
   return (
     <div
-      className={`game-table relative flex min-h-screen flex-col ${
+      className={`game-table relative flex flex-col ${
         isAlarmFlashing ? 'alarm-strobe-overlay' : ''
       }`}
     >
-      {/* TOP FORGED-IRON & ALPINE BRONZE HEADER BAR */}
-      <header className="wood-panel flex flex-wrap items-center justify-between gap-3 border-x-0 border-t-0 px-4 py-2">
-        <div className="flex items-center gap-2.5">
-          <div className="rounded-lg border border-[#b8925e]/55 bg-gradient-to-b from-[#243140]/85 to-[#0f1620]/95 px-2.5 py-1 font-mono text-xs font-black text-[#efd8b0] shadow-inner">
+      {/* MOBILE COMPACT SINGLE-ROW HEADER (< lg / 390×844) */}
+      <header className="wood-panel flex h-11 shrink-0 items-center justify-between gap-1.5 border-x-0 border-t-0 px-2 py-1 lg:hidden">
+        <span
+          className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10.5px] font-black ${
+            view.timeOfDay === 'NIGHT'
+              ? 'border-sky-400/50 bg-indigo-950/90 text-sky-100'
+              : 'border-[#d8b06c]/60 bg-[#2b1f12]/90 text-[#f3dfb8]'
+          }`}
+          title={view.timeOfDay === 'NIGHT' ? '黑桃黑夜' : '红桃白天'}
+        >
+          {view.timeOfDay === 'NIGHT' ? (
+            <Moon className="h-3 w-3 shrink-0 text-sky-300" />
+          ) : (
+            <Sun className="h-3 w-3 shrink-0 text-amber-300" />
+          )}
+          <span className="font-mono">
+            {view.maxRounds > 0 ? `${view.round}/${view.maxRounds}` : `R${view.round}`}
+          </span>
+        </span>
+
+        <div
+          key={`m-${turnHighlight.transitionKey}`}
+          role="status"
+          aria-live="polite"
+          className={`turn-pill-pop flex min-w-0 flex-1 items-center gap-1 rounded-full border px-2 py-0.5 transition-all ${
+            turnHighlight.isMyActionRequired
+              ? 'turn-pill-me border-yellow-200 text-stone-950'
+              : 'bg-slate-950/85 text-amber-50'
+          }`}
+          style={
+            turnHighlight.isMyActionRequired
+              ? undefined
+              : {
+                  borderColor: turnHighlight.accentHex,
+                  boxShadow: `0 0 10px ${turnHighlight.accentHex}55`,
+                }
+          }
+        >
+          {turnHighlight.primaryOperator && spotlightPawnStyle ? (
+            <span
+              className="grid h-5 w-5 shrink-0 place-items-center rounded-full border"
+              style={{
+                backgroundColor: turnHighlight.primaryOperator.colorHex,
+                borderColor: turnHighlight.isMyActionRequired ? '#422006' : '#fef08a',
+              }}
+              aria-hidden="true"
+            >
+              <PawnPortraitSvg
+                styleId={spotlightPawnStyle.id}
+                colorHex={turnHighlight.primaryOperator.colorHex}
+                avatarUrl={turnHighlight.primaryOperator.avatarUrl}
+                className="h-[88%] w-[88%]"
+              />
+            </span>
+          ) : (
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: turnHighlight.accentHex }}
+              aria-hidden="true"
+            />
+          )}
+          <span className="min-w-0 flex-1 truncate text-[11px] font-black leading-tight">
+            {turnHighlight.headerTitle}
+          </span>
+          {remainingTimeoutSec !== null && (
+            <span
+              aria-label={`剩余 ${remainingTimeoutSec} 秒`}
+              className={`shrink-0 whitespace-nowrap rounded-full px-1.5 py-[0.5px] font-mono text-[9.5px] font-black ${
+                remainingTimeoutSec <= 10
+                  ? 'animate-pulse bg-rose-600 text-white'
+                  : turnHighlight.isMyActionRequired
+                    ? 'bg-stone-950/90 text-amber-300'
+                    : 'bg-sky-500/25 text-sky-200'
+              }`}
+            >
+              {remainingTimeoutSec}s
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {!view.isSpectator && myPublic && (
+            <div
+              data-testid="my-gold-vault-mobile"
+              title={`我的金元宝：${myPublic.gold}（大冒险需 ${dareCost}）`}
+              className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border px-1.5 py-0.5 font-mono text-[11px] font-black tabular-nums ${
+                myPublic.gold >= dareCost
+                  ? 'border-yellow-300 bg-amber-500/30 text-yellow-200'
+                  : 'border-amber-400/65 bg-amber-950/75 text-yellow-200'
+              }`}
+            >
+              <GoldIngotIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>{myPublic.gold}</span>
+            </div>
+          )}
+
+          <div
+            className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+              isAlarmFlashing
+                ? 'animate-pulse bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.9)]'
+                : 'border border-red-500/45 bg-red-950/60 text-red-200'
+            }`}
+            title="游戏全程禁止说出“为什么”，违者红警报响起并罚喝冰锐！"
+          >
+            <BellRing className="h-3 w-3 shrink-0" />
+            <span>{isAlarmFlashing ? '警报!' : '🚫为什么'}</span>
+          </div>
+
+          <TableMenu
+            view={view}
+            compact
+            muted={muted}
+            onToggleMute={() => setMuted(soundEngine.toggleMute())}
+            onLeaveRoom={leaveRoom}
+          />
+        </div>
+      </header>
+
+      {/* DESKTOP FORGED-IRON & ALPINE BRONZE HEADER BAR (>= lg, fixed 58px height to prevent 3D resize jitter) */}
+      <header className="wood-panel hidden h-[58px] shrink-0 flex-nowrap items-center justify-between gap-2.5 border-x-0 border-t-0 px-4 py-1.5 lg:flex">
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="shrink-0 whitespace-nowrap rounded-lg border border-[#b8925e]/55 bg-gradient-to-b from-[#243140]/85 to-[#0f1620]/95 px-2.5 py-1 font-mono text-xs font-black text-[#efd8b0] shadow-inner">
             房号 {view.roomCode}
           </div>
 
           {/* Forged Day/Night Dial */}
-          <div className="flex items-center gap-2 rounded-full border border-[#b8925e]/40 bg-[#0b1018]/75 px-2.5 py-1 shadow-inner">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[#b8925e]/40 bg-[#0b1018]/75 px-2.5 py-1 shadow-inner">
             <div className="flex items-center gap-1 rounded-full bg-black/50 p-0.5 text-[11px] font-black">
               <span
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                className={`flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 transition ${
                   view.timeOfDay === 'DAY'
                     ? 'bg-gradient-to-r from-[#d8b06c] to-[#9f6f32] text-slate-950 shadow'
                     : 'text-slate-500'
@@ -912,7 +1049,7 @@ export function GameView({ view }: GameViewProps) {
                 <Sun className="h-3 w-3" /> 红桃白天
               </span>
               <span
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
+                className={`flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 transition ${
                   view.timeOfDay === 'NIGHT'
                     ? 'bg-gradient-to-r from-sky-700 to-indigo-800 text-sky-50 shadow'
                     : 'text-slate-500'
@@ -922,7 +1059,7 @@ export function GameView({ view }: GameViewProps) {
               </span>
             </div>
             <span
-              className={`pr-1 text-xs font-black ${
+              className={`whitespace-nowrap pr-1 text-xs font-black ${
                 view.maxRounds > 0 && view.round >= view.maxRounds
                   ? 'text-amber-300'
                   : 'text-[#e6cca0]'
@@ -939,7 +1076,7 @@ export function GameView({ view }: GameViewProps) {
             </span>
           </div>
 
-          <div className="hidden items-center gap-1.5 rounded-full border border-slate-500/25 bg-[#0b1018]/65 px-3 py-1 text-xs text-slate-300 xl:flex">
+          <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-500/25 bg-[#0b1018]/65 px-3 py-1 text-xs text-slate-300 xl:flex">
             <span>牌堆 {view.deckCount}</span>
             <span>·</span>
             <span>{view.turnDirection === 1 ? '↻ 顺时针' : '↺ 逆时针'}</span>
@@ -947,16 +1084,16 @@ export function GameView({ view }: GameViewProps) {
 
           {/* Exact Role Composition Summary Pill & Popover (e.g., highlights 杀手 ×2 in 8-player matches) */}
           {view.roleComposition.length > 0 && (
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setShowRolePoolPopover((v) => !v)}
                 aria-expanded={showRolePoolPopover}
                 title="点击查看本局精确职业配置表"
-                className="flex items-center gap-1 rounded-full border border-[#b8925e]/45 bg-[#121a24]/90 px-2.5 py-1 text-[11px] font-bold text-[#efd8b0] transition hover:border-amber-300 hover:bg-[#1a2534]"
+                className="flex items-center gap-1 whitespace-nowrap rounded-full border border-[#b8925e]/45 bg-[#121a24]/90 px-2.5 py-1 text-[11px] font-bold text-[#efd8b0] transition hover:border-amber-300 hover:bg-[#1a2534]"
               >
-                <Users className="h-3 w-3 text-amber-300" />
-                <span className="hidden sm:inline">职业池</span>
+                <Users className="h-3 w-3 shrink-0 text-amber-300" />
+                <span>职业池</span>
                 {view.roleComposition
                   .filter((e) => e.count > 1)
                   .map((e) => (
@@ -1013,12 +1150,12 @@ export function GameView({ view }: GameViewProps) {
           )}
         </div>
 
-        {/* Active Operator Spotlight Pill (replaces countdown timer) */}
+        {/* Active Operator Spotlight Pill */}
         <div
           key={turnHighlight.transitionKey}
           role="status"
           aria-live="polite"
-          className={`turn-pill-pop flex min-w-0 max-w-[min(92vw,460px)] items-center gap-2.5 rounded-full border-2 px-3 py-1 transition-all ${
+          className={`turn-pill-pop flex min-w-0 max-w-[440px] items-center gap-2.5 rounded-full border-2 px-3 py-1 transition-all ${
             turnHighlight.isMyActionRequired
               ? 'turn-pill-me border-yellow-200 text-stone-950'
               : 'bg-slate-950/85 text-amber-50'
@@ -1077,7 +1214,7 @@ export function GameView({ view }: GameViewProps) {
               {remainingTimeoutSec !== null ? (
                 <span
                   aria-label={`剩余 ${remainingTimeoutSec} 秒`}
-                  className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-[1px] font-mono text-[10.5px] font-black ${
+                  className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-2 py-[1px] font-mono text-[10.5px] font-black ${
                     remainingTimeoutSec <= 10
                       ? 'animate-pulse bg-rose-600 text-white shadow-[0_0_12px_rgba(244,63,94,0.8)]'
                       : turnHighlight.isMyActionRequired
@@ -1091,7 +1228,7 @@ export function GameView({ view }: GameViewProps) {
               ) : (
                 turnHighlight.headerChip && (
                   <span
-                    className={`shrink-0 rounded-full px-2 py-[1px] text-[10px] font-black ${
+                    className={`shrink-0 whitespace-nowrap rounded-full px-2 py-[1px] text-[10px] font-black ${
                       turnHighlight.isMyActionRequired
                         ? 'bg-stone-950/90 text-amber-300'
                         : turnHighlight.isPausedAi
@@ -1115,12 +1252,13 @@ export function GameView({ view }: GameViewProps) {
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex shrink-0 items-center gap-2">
           {!view.isSpectator && myPublic && (
             <div
               data-testid="my-gold-vault"
               title={`你当前拥有 ${myPublic.gold} 颗金元宝（攒满 ${dareCost} 颗可发动【大冒险】强行惩罚对手，指认身份需 2 颗）`}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full border-2 px-3 py-1 shadow-lg transition ${
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border-2 px-3 py-1 shadow-lg transition ${
                 myPublic.gold >= dareCost
                   ? 'border-yellow-300 bg-gradient-to-r from-amber-500/35 via-yellow-500/25 to-amber-900/60 shadow-[0_0_18px_rgba(251,191,36,0.45)]'
                   : 'border-amber-400/75 bg-gradient-to-r from-amber-500/22 via-amber-900/45 to-[#161108]/95 shadow-[0_0_12px_rgba(245,158,11,0.24)]'
@@ -1134,7 +1272,7 @@ export function GameView({ view }: GameViewProps) {
                 </span>
               </div>
               <span
-                className={`hidden rounded-full px-1.5 py-[2px] text-[10px] font-black xl:inline-block ${
+                className={`hidden whitespace-nowrap rounded-full px-1.5 py-[2px] text-[10px] font-black xl:inline-block ${
                   myPublic.gold >= dareCost
                     ? 'bg-yellow-300 text-stone-950'
                     : 'border border-amber-300/35 bg-black/45 text-amber-200/85'
@@ -1146,28 +1284,30 @@ export function GameView({ view }: GameViewProps) {
           )}
           <TableMenu view={view} />
           <div
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-black transition ${
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-black transition ${
               isAlarmFlashing
                 ? 'animate-pulse bg-red-600 text-white shadow-[0_0_20px_rgba(239,68,68,0.9)]'
                 : 'border border-red-500/40 bg-red-950/50 text-red-300'
             }`}
             title="游戏全程禁止说出“为什么”，违者红警报响起并罚喝冰锐！"
           >
-            <BellRing className="h-3.5 w-3.5" />
-            {isAlarmFlashing ? '警报拉响!!' : '禁“为什么”'}
+            <BellRing className="h-3.5 w-3.5 shrink-0" />
+            <span>{isAlarmFlashing ? '警报拉响!!' : '禁“为什么”'}</span>
           </div>
 
           <button
+            type="button"
             onClick={() => setMuted(soundEngine.toggleMute())}
-            className="rounded-lg border border-slate-500/45 bg-[#121a24] p-1.5 text-[#e6cca0] hover:border-[#d8b47c] hover:bg-[#1c2735]"
+            className="shrink-0 rounded-lg border border-slate-500/45 bg-[#121a24] p-1.5 text-[#e6cca0] hover:border-[#d8b47c] hover:bg-[#1c2735]"
             title={muted ? '开启桌游音效' : '静音'}
           >
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
 
           <button
+            type="button"
             onClick={leaveRoom}
-            className="rounded-lg border border-slate-500/45 bg-[#121a24] p-1.5 text-slate-300 hover:border-slate-300 hover:bg-[#1c2735]"
+            className="shrink-0 rounded-lg border border-slate-500/45 bg-[#121a24] p-1.5 text-slate-300 hover:border-slate-300 hover:bg-[#1c2735]"
             title="退出房间"
           >
             <LogOut className="h-4 w-4" />
@@ -1177,13 +1317,13 @@ export function GameView({ view }: GameViewProps) {
 
       {/* Personal Ghost Death Summary Banner (Self-only) */}
       {myPublic && !myPublic.isAlive && me?.deathSummary && (
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-rose-400/40 bg-rose-950/85 px-4 py-1.5 text-xs text-rose-100">
+        <div className="flex shrink-0 items-center gap-x-3 gap-y-1 overflow-x-auto whitespace-nowrap border-b border-rose-400/40 bg-rose-950/85 px-2.5 py-1 text-[11px] text-rose-100 lg:flex-wrap lg:justify-center lg:whitespace-normal lg:px-4 lg:py-1.5 lg:text-xs">
           <span className="font-black text-rose-200">
             💀 你已在第 {me.deathSummary.round} 轮阵亡化作场外幽灵 · 致命一击：{me.deathSummary.source}（HP{' '}
             {me.deathSummary.prevHp} → 0）
           </span>
           {me.recentHpEvents.length > 0 && (
-            <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-rose-200/90">
+            <span className="flex items-center gap-1.5 text-[10.5px] text-rose-200/90 lg:flex-wrap lg:text-[11px]">
               <span className="opacity-75">生命轨迹：</span>
               {me.recentHpEvents.map((ev) => (
                 <span
@@ -1202,7 +1342,7 @@ export function GameView({ view }: GameViewProps) {
       {((me?.peekedForecast && me.peekedForecast.length > 0) ||
         me?.peekedNextTimeOfDay ||
         me?.activePartyPrompt) && (
-        <div className="flex flex-wrap items-center justify-center gap-4 border-b border-purple-400/30 bg-purple-950/70 px-4 py-1.5 text-xs font-bold text-purple-100">
+        <div className="flex shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-purple-400/30 bg-purple-950/70 px-2.5 py-1 text-[11px] font-bold text-purple-100 lg:flex-wrap lg:justify-center lg:gap-4 lg:whitespace-normal lg:px-4 lg:py-1.5 lg:text-xs">
           {me?.peekedForecast && me.peekedForecast.length > 0 ? (
             <span>
               🤫 天机密报：展博悄悄透露未来天象 ➔{' '}
@@ -1252,7 +1392,7 @@ export function GameView({ view }: GameViewProps) {
           }
         />
         <main
-          className={`relative min-w-0 transition-shadow ${
+          className={`relative min-h-0 min-w-0 flex-1 transition-shadow ${
             isDamageFlashing ? 'ring-2 ring-inset ring-rose-500/80' : ''
           }`}
         >
@@ -1265,6 +1405,12 @@ export function GameView({ view }: GameViewProps) {
             hoveredTargetId={hoveredTargetId}
             activeFx={activeFx}
             onPickPlayer={handlePlayerCardClick}
+          />
+
+          {/* Mobile Floating Corner Feed/Chat Drawer Button & Bottom Sheet (< lg only) */}
+          <MobileFeedDrawer
+            view={view}
+            hidden={showTargetTray || (selectingGoldDare && isMyDayTurn)}
           />
 
           {view.phase === 'NIGHT_ACTION' && me && !me.canActNight && (
@@ -1299,9 +1445,9 @@ export function GameView({ view }: GameViewProps) {
             Boolean(myPublic?.isHost) &&
             !showTargetTray &&
             !(selectingGoldDare && isMyDayTurn) && (
-              <div className="absolute bottom-10 left-3 z-20 max-w-[calc(100%-24px)]">
+              <div className="absolute bottom-2 left-2 z-20 max-w-[calc(100%-16px)] lg:bottom-10 lg:left-3 lg:max-w-[calc(100%-24px)]">
                 {sandboxBarOpen ? (
-                  <div className="ornate-panel flex flex-col gap-1.5 rounded-xl border-cyan-400/50 bg-[#0b1622]/94 px-2.5 py-2 text-[11px] shadow-2xl backdrop-blur-md">
+                  <div className="ornate-panel flex max-h-[42dvh] flex-col gap-1.5 overflow-y-auto rounded-xl border-cyan-400/50 bg-[#0b1622]/94 px-2.5 py-2 text-[11px] shadow-2xl backdrop-blur-md lg:max-h-none lg:overflow-visible">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
@@ -1506,7 +1652,7 @@ export function GameView({ view }: GameViewProps) {
           {selectingGoldDare && isMyDayTurn && !selectedDareId && (
             <div className="wood-panel fixed inset-x-2.5 bottom-3 z-[55] max-h-[65dvh] overflow-y-auto rounded-2xl border-2 border-amber-400 p-3 shadow-2xl lg:absolute lg:inset-x-3 lg:bottom-3 lg:z-30 lg:max-h-none lg:overflow-visible">
               <div className="mb-2 flex items-center justify-between text-xs font-black text-amber-200">
-                <span>🔥 第 1 步：挑选 1 份大冒险合约（消耗 {dareCost} 元宝），再点击左侧对手目标！</span>
+                <span>🔥 第 1 步：挑选 1 份大冒险合约（消耗 {dareCost} 元宝），再点对手目标！</span>
                 <button
                   onClick={() => setSelectingGoldDare(false)}
                   className="text-stone-400 hover:text-white"
@@ -1543,36 +1689,436 @@ export function GameView({ view }: GameViewProps) {
 
       {/* BOTTOM DOCK */}
       <footer
-        className={`wood-panel border-x-0 border-b-0 px-4 pb-2 pt-1.5 transition-shadow ${
+        className={`wood-panel relative shrink-0 border-x-0 border-b-0 px-2 pb-1.5 pt-1 transition-shadow lg:min-h-[222px] lg:px-4 lg:pb-2 lg:pt-1.5 ${
           turnHighlight.isMyActionRequired && isMyDayTurn ? 'dock-my-turn' : ''
         }`}
       >
         {view.isSpectator ? (
-          <div className="py-2 text-center text-sm font-bold text-amber-200">
+          <div className="py-2 text-center text-xs font-bold text-amber-200 lg:text-sm">
             👀 你当前处于【观战模式】，已自动隐藏所有玩家私密手牌、暗拍与暗身份防作弊。
           </div>
         ) : (
-          <div className="mx-auto flex max-w-[1600px] flex-col gap-2.5">
-            {/* Live Context-Aware Coach Hint Bar */}
+          <div className="mx-auto flex max-w-[1600px] flex-col gap-1.5 lg:gap-2">
+            {/* MOBILE COLLAPSIBLE IDENTITY / POWERS / COACH UPWARD POPOVER SHEET (< lg) */}
+            {mobileDrawerTab !== 'none' && (
+              <div
+                role="dialog"
+                aria-label={
+                  mobileDrawerTab === 'role'
+                    ? '我的秘密身份'
+                    : mobileDrawerTab === 'coach'
+                      ? '展博新手教练'
+                      : '暗牌与特殊能力'
+                }
+                className="ornate-panel absolute inset-x-2 bottom-full z-[35] mb-1.5 max-h-[54dvh] overflow-y-auto rounded-2xl border-amber-400/55 bg-[#0d1521]/98 p-3 text-xs shadow-2xl backdrop-blur-md lg:hidden"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                  <span className="font-black text-amber-200">
+                    {mobileDrawerTab === 'role'
+                      ? '🎭 我的秘密身份与任务'
+                      : mobileDrawerTab === 'coach'
+                        ? '💡 展博教练实时指引'
+                        : '🌑 暗牌与专属技能'}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="收起面板"
+                    onClick={() => setMobileDrawerTab('none')}
+                    className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {mobileDrawerTab === 'role' && me && myRole && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="rounded-md px-2 py-0.5 text-xs font-black text-white"
+                          style={{ backgroundColor: showRoleCard ? myRole.badgeColor : '#334155' }}
+                        >
+                          {showRoleCard ? myRole.name : '已隐藏身份'}
+                        </span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-200/90">
+                          {showRoleCard ? myRole.archetypeLabel : '***'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowRoleCard((v) => !v)}
+                        className="rounded-lg border border-white/15 px-2 py-1 text-[11px] font-bold text-stone-200"
+                      >
+                        {showRoleCard ? '遮挡防窥' : '查看底牌'}
+                      </button>
+                    </div>
+                    {myPublic && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-black/35 px-2.5 py-1.5">
+                        <HealthHearts
+                          hp={myPublic.hp}
+                          maxHp={myPublic.maxHp}
+                          health={myPublic.health}
+                          size="xs"
+                          showNumeric
+                        />
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/65 bg-amber-500/20 px-2 py-[1px] font-mono text-[11px] font-black text-yellow-200">
+                          <GoldIngotIcon className="h-3.5 w-3.5" />
+                          {myPublic.gold} 元宝
+                        </span>
+                      </div>
+                    )}
+                    {showRoleCard && (
+                      <div className="space-y-1 text-[11px] text-stone-200">
+                        <div>
+                          <span className="text-amber-300">秘密任务：</span>
+                          {formatRoleQuestDesc(me.roleId, view.config.goalTileIndex)} ({me.questProgress}/{me.questTarget})
+                          {me.questCompleted && <span className="ml-1 text-emerald-400">✔ 已完成</span>}
+                        </div>
+                        <div className="text-[10.5px] text-stone-400">{myRole.dayPassiveDesc}</div>
+                        <div className="text-amber-200">
+                          {myPublic?.hasSummitMark ? '◆ 已获登顶印记' : `◇ 印记碎片 ${me.markFragments}/2`}
+                          {me.nightArmorReady && ' · 夜袭减伤可用'}
+                          {isMyDayTurn && ` · 剩余出牌 ${2 - me.cardsPlayedThisTurn}`}
+                        </div>
+                        {(me.elderThunderCooldown > 0 ||
+                          me.rangerNightSkillCooldown > 0 ||
+                          me.dicePenalty > 0 ||
+                          me.isChatMuted) && (
+                          <div className="flex flex-wrap gap-1 pt-0.5 text-[10px]">
+                            {me.elderThunderCooldown > 0 && (
+                              <span className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-[0.5px] font-bold text-amber-200">
+                                ⚡ 天雷冷却 {me.elderThunderCooldown} 夜
+                              </span>
+                            )}
+                            {me.rangerNightSkillCooldown > 0 && (
+                              <span className="rounded border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-[0.5px] font-bold text-emerald-200">
+                                💨 潜行/换位冷却 {me.rangerNightSkillCooldown} 夜
+                              </span>
+                            )}
+                            {me.dicePenalty > 0 && (
+                              <span className="rounded border border-violet-400/50 bg-violet-500/20 px-1.5 py-[0.5px] font-bold text-violet-200">
+                                👻 鬼火减益 · 下次掷骰 -{me.dicePenalty}
+                              </span>
+                            )}
+                            {me.isChatMuted && (
+                              <span className="rounded border border-fuchsia-400/50 bg-fuchsia-500/20 px-1.5 py-[0.5px] font-bold text-fuchsia-200">
+                                🔇 本轮鬼火封口禁言
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {mobileDrawerTab === 'coach' && (
+                  <div className="flex items-start gap-2 leading-relaxed text-slate-100">
+                    <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-[#d8b47c]" />
+                    <p>{coachTip}</p>
+                  </div>
+                )}
+
+                {mobileDrawerTab === 'powers' && me && (
+                  <div className="space-y-2.5">
+                    {me.hiddenAttacks.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-black text-purple-200">🌑 神鬼暗牌（不占出牌上限）</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {me.hiddenAttacks.map((atkId) => {
+                            const def = HIDDEN_ATTACK_POOL[atkId];
+                            const active = selectedHiddenAttack === atkId;
+                            const subtitle = HIDDEN_ATTACK_SUBTITLES[atkId] ?? def.description;
+                            return (
+                              <div
+                                key={atkId}
+                                className={`inline-flex items-stretch overflow-hidden rounded-lg border ${
+                                  active
+                                    ? 'border-fuchsia-300 bg-fuchsia-600 text-white'
+                                    : isMyDayTurn
+                                      ? 'border-purple-400/60 bg-purple-900/75 text-purple-100'
+                                      : 'border-purple-400/35 bg-purple-950/60 text-purple-100/80'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  aria-disabled={!isMyDayTurn}
+                                  onClick={() => {
+                                    handleHiddenAttackClick(atkId);
+                                    if (isMyDayTurn) setMobileDrawerTab('none');
+                                  }}
+                                  className="flex flex-col items-start px-2.5 py-1.5 text-left leading-tight"
+                                >
+                                  <span className="text-[11px] font-black">
+                                    [{def.code}] {def.name} {def.requiresTarget ? '🎯' : '🌐'}
+                                  </span>
+                                  <span className="text-[9.5px] font-semibold text-purple-200/90">
+                                    {subtitle}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`查看${def.name}详细说明`}
+                                  onClick={() =>
+                                    toggleInspectedPower({
+                                      key: `hidden:${atkId}`,
+                                      title: `[${def.code}] ${def.name}`,
+                                      badge: def.requiresTarget ? '指定目标暗牌' : '全场/自身暗牌',
+                                      desc: def.description,
+                                      statusNote: isMyDayTurn
+                                        ? '✅ 当前是你的白天回合，点击胶囊即可免费释放。'
+                                        : '⏳ 轮到你的白天回合即可免费释放。',
+                                    })
+                                  }
+                                  className="flex items-center border-l border-white/15 px-2 text-purple-200"
+                                >
+                                  <Info className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {me.roleId === 'kunlun_slave' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-black text-cyan-200">
+                          <span>💳 昆仑奴点卡能量：{me.kunlunEnergy}/3</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleInspectedPower({
+                                key: 'kunlun:overview',
+                                title: '💳 昆仑奴 · 100 元点卡钞能力',
+                                badge: `能量 ${me.kunlunEnergy}/3`,
+                                desc: '开局自带 1 点能量，每次黑夜静修 +2 元宝与 +1 能量。满 3 点可在白天二选一爆发：【冲 4 格+摸 1 牌】或【击退头名 4 格并破盾】！',
+                                statusNote:
+                                  me.kunlunEnergy >= 3
+                                    ? '⚡ 能量已满！轮到你的白天回合即可发动。'
+                                    : `还差 ${3 - me.kunlunEnergy} 次黑夜静修即可充能完毕。`,
+                              })
+                            }
+                            className="inline-flex items-center gap-0.5 text-[10.5px] text-cyan-300"
+                          >
+                            <Info className="h-3 w-3" /> 说明
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            aria-disabled={!isMyDayTurn || me.kunlunEnergy < 3}
+                            onClick={() => {
+                              handleKunlunPowerClick('BOOST_SELF');
+                              if (isMyDayTurn && me.kunlunEnergy >= 3) setMobileDrawerTab('none');
+                            }}
+                            className={`flex min-h-[42px] flex-col items-start justify-center rounded-xl px-2.5 py-1.5 text-left leading-tight ${
+                              isMyDayTurn && me.kunlunEnergy >= 3
+                                ? 'bg-cyan-400 text-slate-950'
+                                : 'border border-cyan-400/35 bg-cyan-950/60 text-cyan-200/75'
+                            }`}
+                          >
+                            <span className="text-[11px] font-black">⚡ 钞能力冲4格</span>
+                            <span className="text-[9.5px] opacity-85">耗3能量·进4摸1</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-disabled={!isMyDayTurn || me.kunlunEnergy < 3}
+                            onClick={() => {
+                              handleKunlunPowerClick('KNOCK_LEADER');
+                              if (isMyDayTurn && me.kunlunEnergy >= 3) setMobileDrawerTab('none');
+                            }}
+                            className={`flex min-h-[42px] flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left leading-tight ${
+                              isMyDayTurn && me.kunlunEnergy >= 3
+                                ? 'border-cyan-300 bg-cyan-900/90 text-cyan-50'
+                                : 'border-cyan-400/30 bg-cyan-950/55 text-cyan-200/75'
+                            }`}
+                          >
+                            <span className="text-[11px] font-black">💥 击退头名4格</span>
+                            <span className="text-[9.5px] opacity-85">耗3能量·退4破盾</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {myPublic && !myPublic.isAlive && (
+                      <div className="rounded-xl border border-purple-400/45 bg-purple-950/55 p-2.5">
+                        <div className="mb-1.5 flex items-center gap-1.5 font-black text-purple-200">
+                          <Ghost className="h-3.5 w-3.5" /> 场外幽灵鬼火恶作剧
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!me.canPlaceGhostPrank}
+                          onClick={() => {
+                            void sendAction({ type: 'GHOST_PLACE_PRANK' });
+                            setMobileDrawerTab('none');
+                          }}
+                          className="min-h-[40px] w-full rounded-lg bg-gradient-to-r from-purple-500 to-fuchsia-500 px-3 py-1.5 font-black text-white disabled:opacity-40"
+                        >
+                          {me.canPlaceGhostPrank ? '👻 投放幽灵恶作剧格（本轮1次）' : '本轮已投放，等待下轮'}
+                        </button>
+                      </div>
+                    )}
+
+                    {inspectedPower && (
+                      <div className="rounded-xl border border-purple-300/50 bg-black/50 p-2.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-amber-200">{inspectedPower.title}</span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectedPower(null)}
+                            className="text-slate-400"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p className="mt-1 leading-relaxed text-slate-100">{inspectedPower.desc}</p>
+                        <p className="mt-1 text-[10.5px] text-amber-200/90">{inspectedPower.statusNote}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* MOBILE COMPACT 1-LINE COLLAPSIBLE CAPSULE BAR (Identity & Coach collapsed by default on < lg) */}
+            {me && myRole && (
+              <div className="flex h-8 items-center gap-1.5 lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerTab((t) => (t === 'role' ? 'none' : 'role'))}
+                  aria-expanded={mobileDrawerTab === 'role'}
+                  className={`flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition ${
+                    mobileDrawerTab === 'role'
+                      ? 'border-amber-300 bg-amber-500/20 text-amber-100'
+                      : 'border-[#b8925e]/40 bg-[#0c131d]/90 text-slate-100'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: showRoleCard ? myRole.badgeColor : '#64748b' }}
+                  />
+                  <span className="truncate font-black">
+                    {showRoleCard ? myRole.name : '隐藏身份'}
+                  </span>
+                  {myPublic && typeof myPublic.hp === 'number' && (
+                    <span className="shrink-0 whitespace-nowrap font-mono text-[10px] font-black text-rose-300">
+                      ♥{myPublic.hp}/{myPublic.maxHp}
+                    </span>
+                  )}
+                  <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-amber-200/90">
+                    {me.questCompleted ? '✔任务' : `${me.questProgress}/${me.questTarget}`}
+                  </span>
+                  {mobileDrawerTab === 'role' ? (
+                    <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  ) : (
+                    <ChevronUp className="ml-auto h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  )}
+                </button>
+
+                {hasMobilePowers && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerTab((t) => (t === 'powers' ? 'none' : 'powers'))}
+                    aria-expanded={mobileDrawerTab === 'powers'}
+                    className={`inline-flex h-full shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[10.5px] font-black transition ${
+                      mobileDrawerTab === 'powers'
+                        ? 'border-fuchsia-300 bg-fuchsia-600/35 text-white'
+                        : mobilePowersUrgent
+                          ? 'border-purple-300/80 bg-purple-800/75 text-purple-50 shadow-[0_0_10px_rgba(192,132,252,0.45)]'
+                          : 'border-purple-400/40 bg-purple-950/65 text-purple-200'
+                    }`}
+                  >
+                    {me.hiddenAttacks.length > 0
+                      ? `🌑暗牌×${me.hiddenAttacks.length}`
+                      : me.roleId === 'kunlun_slave'
+                        ? `💳${me.kunlunEnergy}/3`
+                        : '👻鬼火'}
+                  </button>
+                )}
+
+                {hasExcessHand && !discardMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelAllTargeting();
+                      setMobileDrawerTab('none');
+                      setDiscardMode(true);
+                      setDiscardUids([]);
+                    }}
+                    className="inline-flex h-full shrink-0 items-center gap-0.5 whitespace-nowrap rounded-xl border border-amber-300/70 bg-amber-500/25 px-2 text-[10.5px] font-black text-amber-100"
+                  >
+                    <Trash2 className="h-3 w-3" /> 弃{me.excessHandCount}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerTab((t) => (t === 'coach' ? 'none' : 'coach'))}
+                  aria-expanded={mobileDrawerTab === 'coach'}
+                  className={`inline-flex h-full shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[10.5px] font-bold transition ${
+                    mobileDrawerTab === 'coach'
+                      ? 'border-sky-300 bg-sky-500/25 text-sky-100'
+                      : 'border-sky-400/30 bg-[#101c28]/85 text-sky-200'
+                  }`}
+                >
+                  <Lightbulb className="h-3 w-3 text-[#d8b47c]" />
+                  <span>教练</span>
+                </button>
+              </div>
+            )}
+
+            {/* MOBILE INLINE DISCARD CONFIRMATION STRIP (< lg, only when discardMode active) */}
+            {hasExcessHand && discardMode && me && (
+              <div className="flex items-center justify-between gap-1.5 rounded-xl border border-amber-400/60 bg-amber-950/65 px-2.5 py-1 text-[11px] text-amber-100 lg:hidden">
+                <span className="truncate font-bold">
+                  点选多余手牌（{discardUids.length}/{me.excessHandCount}）
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={discardUids.length === 0}
+                    onClick={() => void handleConfirmDiscard()}
+                    className="rounded-lg bg-rose-500 px-2 py-0.5 text-[10.5px] font-black text-white disabled:opacity-40"
+                  >
+                    确认弃置
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscardMode(false);
+                      setDiscardUids([]);
+                    }}
+                    className="rounded-lg border border-white/20 px-2 py-0.5 text-[10.5px] font-bold text-stone-200"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* DESKTOP Live Context-Aware Coach Hint Bar (>= lg, fixed single-line height to prevent 3D resize jitter) */}
             {showCoach ? (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-[#101c28]/80 px-3 py-1.5 text-xs text-slate-200">
-                <div className="flex items-center gap-2">
+              <div className="hidden h-8 items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-[#101c28]/80 px-3 text-xs text-slate-200 lg:flex">
+                <div className="flex min-w-0 items-center gap-2" title={coachTip}>
                   <Lightbulb className="h-4 w-4 shrink-0 text-[#d8b47c]" />
-                  <span>
+                  <span className="min-w-0 truncate">
                     <strong className="text-[#e8c688]">展博教练：</strong>
                     {coachTip}
                   </span>
                 </div>
                 <button
+                  type="button"
                   onClick={toggleCoach}
-                  className="shrink-0 text-[10px] text-sky-300/75 hover:text-white"
+                  className="shrink-0 whitespace-nowrap text-[10px] text-sky-300/75 hover:text-white"
                 >
                   收起指引
                 </button>
               </div>
             ) : (
-              <div className="flex justify-end">
+              <div className="hidden justify-end lg:flex">
                 <button
+                  type="button"
                   onClick={toggleCoach}
                   className="flex items-center gap-1 text-[10px] text-sky-300/80 hover:text-sky-100"
                 >
@@ -1581,9 +2127,9 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
-            {/* Hidden Attack Slots & Kunlun Cash Power Bar */}
+            {/* DESKTOP Hidden Attack Slots & Kunlun Cash Power Bar (>= lg) */}
             {((me?.hiddenAttacks.length ?? 0) > 0 || me?.roleId === 'kunlun_slave') && (
-              <div className="relative flex flex-wrap items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/35 px-3 py-1.5 text-xs">
+              <div className="relative hidden flex-wrap items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/35 px-3 py-1.5 text-xs lg:flex">
                 {/* Lightweight Explanation Popover (anchors right-0 for right-aligned Kunlun buttons, left-0 for hidden attacks) */}
                 {inspectedPower && (
                   <div
@@ -1735,9 +2281,9 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
-            {/* Regular-Phase Ghost Prank Bar for Eliminated Players */}
+            {/* DESKTOP Regular-Phase Ghost Prank Bar for Eliminated Players (>= lg) */}
             {myPublic && !myPublic.isAlive && me && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-400/45 bg-purple-950/55 px-3 py-2 text-xs text-purple-100">
+              <div className="hidden flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-400/45 bg-purple-950/55 px-3 py-2 text-xs text-purple-100 lg:flex">
                 <div className="flex items-center gap-2">
                   <Ghost className="h-4 w-4 text-purple-300" />
                   <span>
@@ -1754,9 +2300,9 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
-            {/* Mid-turn Hand Overflow Interactive Discard Bar (when me.excessHandCount > 0) */}
+            {/* DESKTOP Mid-turn Hand Overflow Interactive Discard Bar (>= lg) */}
             {hasExcessHand && me && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/55 bg-amber-950/50 px-3 py-1.5 text-xs text-amber-100">
+              <div className="hidden flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/55 bg-amber-950/50 px-3 py-1.5 text-xs text-amber-100 lg:flex">
                 <div className="flex items-center gap-2">
                   <Trash2 className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                   {discardMode ? (
@@ -1810,10 +2356,10 @@ export function GameView({ view }: GameViewProps) {
               </div>
             )}
 
-            <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-              {/* Secret Identity Mini Card (Forged-Iron Medallion) */}
+            <div className="flex min-w-0 flex-col gap-1.5 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
+              {/* DESKTOP Secret Identity Mini Card (Forged-Iron Medallion, >= lg only; mobile uses collapsible capsule above) */}
               {me && myRole && (
-                <div className="w-full shrink-0 rounded-2xl border border-[#b8925e]/40 bg-[#0c131d]/85 p-3 shadow-inner lg:w-56 xl:w-72">
+                <div className="hidden w-full shrink-0 rounded-2xl border border-[#b8925e]/40 bg-[#0c131d]/85 p-3 shadow-inner lg:block lg:w-56 xl:w-72">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <span
@@ -1861,7 +2407,7 @@ export function GameView({ view }: GameViewProps) {
                       <div className="text-[10px] text-stone-400">
                         {myRole.dayPassiveDesc}
                       </div>
-                      <div className="text-amber-200">
+                      <div className="truncate text-amber-200">
                         {myPublic?.hasSummitMark ? '◆ 已获登顶印记' : `◇ 印记碎片 ${me.markFragments}/2`}
                         {me.nightArmorReady && ' · 夜袭减伤可用'}
                         {isMyDayTurn && ` · 剩余出牌 ${2 - me.cardsPlayedThisTurn}`}
@@ -1898,9 +2444,9 @@ export function GameView({ view }: GameViewProps) {
                 </div>
               )}
 
-              {/* Fanned 3D Category-Themed Mixed Hand Cards */}
+              {/* Fanned 3D Category-Themed Mixed Hand Cards (shared single ref across mobile & desktop) */}
               <div ref={handDockRef} className="hand-fan-container min-w-0 flex-1 overflow-x-auto">
-                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2.5 px-3 pb-1.5 pt-3.5">
+                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2 px-2 pb-1 pt-1.5 lg:gap-2.5 lg:px-3 lg:pb-1.5 lg:pt-3.5">
                   {me && me.hand.length === 0 && (
                     <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
                   )}
@@ -1930,8 +2476,72 @@ export function GameView({ view }: GameViewProps) {
                 </div>
               </div>
 
-              {/* 2-Step Guided Physical 2.5D Action Controls */}
-              <div className="flex shrink-0 flex-col items-stretch gap-2">
+              {/* MOBILE 2x2 Touch-Friendly Primary Action Buttons (< lg, all >= 44px height) */}
+              <div className="grid shrink-0 grid-cols-2 gap-1.5 lg:hidden">
+                <button
+                  type="button"
+                  disabled={!isMyDayTurn || me?.dayHasActedPrimary || myPublic?.isRooted}
+                  onClick={() => sendAction({ type: 'DAY_ROLL_D20' })}
+                  className={`btn-tactile btn-tactile-cyan flex min-h-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-xs font-black disabled:opacity-35 ${
+                    isMyDayTurn && !me?.dayHasActedPrimary && !myPublic?.isRooted
+                      ? 'ring-2 ring-amber-300 ring-offset-1 ring-offset-stone-950'
+                      : ''
+                  }`}
+                >
+                  <Dice5 className="h-4 w-4 shrink-0" />
+                  <span>
+                    {isMyDayTurn && !me?.dayHasActedPrimary ? '① ' : ''}
+                    {myPublic?.isCursedDice ? '掷0/1/2异骰' : '掷 D20 跑图'}
+                  </span>
+                  {me && me.dicePenalty > 0 && (
+                    <span className="rounded bg-violet-950/85 px-1 font-mono text-[10px] text-violet-200">
+                      -{me.dicePenalty}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={!isMyDayTurn || me?.dayHasActedPrimary}
+                  onClick={() => sendAction({ type: 'DAY_DRAW_AND_PASS' })}
+                  className="btn-tactile btn-tactile-amber flex min-h-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-xs font-black disabled:opacity-35"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" /> 摸 2 牌
+                </button>
+                <button
+                  type="button"
+                  disabled={!canAffordDare}
+                  onClick={() => setSelectingGoldDare(!selectingGoldDare)}
+                  className={`btn-tactile flex min-h-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-xs font-black disabled:opacity-45 ${
+                    selectingGoldDare
+                      ? 'btn-tactile-rose'
+                      : canAffordDare
+                        ? 'btn-tactile-amber ring-2 ring-yellow-300/90'
+                        : 'btn-tactile-amber'
+                  }`}
+                >
+                  <Flame className="h-3.5 w-3.5 shrink-0" />
+                  <span>{me?.daredThisTurn ? '已大冒险' : '大冒险'}</span>
+                  <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200/40 bg-black/35 px-1.5 py-[0.5px] font-mono text-[10px] font-black text-yellow-200">
+                    {me?.daredThisTurn ? '1/1' : `${myPublic?.gold ?? 0}/${dareCost}`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isMyDayTurn}
+                  onClick={() => sendAction({ type: 'END_DAY_TURN' })}
+                  className={`btn-tactile flex min-h-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-xs font-black disabled:opacity-35 ${
+                    shouldHighlightEndTurn
+                      ? 'btn-tactile-emerald ring-2 ring-emerald-200'
+                      : 'btn-tactile-slate'
+                  }`}
+                >
+                  <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                  <span>{isMyDayTurn && me?.dayHasActedPrimary ? '② 结束回合' : '结束回合'}</span>
+                </button>
+              </div>
+
+              {/* DESKTOP 2-Step Guided Physical 2.5D Action Controls (>= lg) */}
+              <div className="hidden shrink-0 flex-col items-stretch gap-2 lg:flex">
                 <div className="flex gap-2">
                   <button
                     disabled={!isMyDayTurn || me?.dayHasActedPrimary || myPublic?.isRooted}

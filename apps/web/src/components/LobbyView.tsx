@@ -166,13 +166,13 @@ export function LobbyView() {
   // Entry Screen (No Room Yet)
   if (!view) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-8">
-        <div className="mb-6 text-center">
-          <div className="mb-2.5 inline-flex items-center gap-2 rounded-full border border-[#b8925e]/50 bg-[#142030]/80 px-4 py-1 text-xs font-semibold text-[#e8c688] shadow">
-            <Sparkles className="h-3.5 w-3.5 text-sky-300" />
-            凛冬铁峰 · 60 格五重史诗创界山 · 4–8 人在线策略派对桌游
+      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col items-center justify-center overflow-x-hidden px-3 py-6 sm:px-4 sm:py-8">
+        <div className="mb-5 w-full text-center sm:mb-6">
+          <div className="mb-2.5 inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#b8925e]/50 bg-[#142030]/80 px-3 py-1 text-[11px] font-semibold text-[#e8c688] shadow sm:px-4 sm:text-xs">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+            <span>凛冬铁峰 · 60 格五重史诗创界山 · 4–8 人在线策略派对桌游</span>
           </div>
-          <h1 className="bg-gradient-to-r from-sky-100 via-[#edd3a4] to-[#c4924c] bg-clip-text text-4xl font-black tracking-tight text-transparent drop-shadow sm:text-5xl">
+          <h1 className="bg-gradient-to-r from-sky-100 via-[#edd3a4] to-[#c4924c] bg-clip-text text-3xl font-black tracking-tight text-transparent drop-shadow sm:text-5xl">
             开天辟地之大地的裂变
           </h1>
           <p className="mx-auto mt-2.5 max-w-2xl text-xs text-slate-300 sm:text-sm">
@@ -254,9 +254,9 @@ export function LobbyView() {
           </div>
         </div>
 
-        <div className="grid w-full max-w-4xl gap-5 md:grid-cols-2">
+        <div className="grid w-full max-w-4xl min-w-0 gap-5 md:grid-cols-2">
           {/* Create Room Card */}
-          <div className="wood-panel rounded-2xl p-6">
+          <div className="wood-panel min-w-0 rounded-2xl p-4 sm:p-6">
             <h2 className="flex items-center gap-2 text-lg font-bold text-amber-200">
               <Crown className="h-5 w-5 text-amber-400" />
               开设客厅牌局
@@ -360,7 +360,7 @@ export function LobbyView() {
           </div>
 
           {/* Join Room Card */}
-          <div className="wood-panel rounded-2xl p-6">
+          <div className="wood-panel min-w-0 rounded-2xl p-4 sm:p-6">
             <h2 className="flex items-center gap-2 text-lg font-bold text-amber-200">
               <UserPlus className="h-5 w-5 text-emerald-400" />
               加入好友房间
@@ -415,7 +415,7 @@ export function LobbyView() {
           </div>
         </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[#b8925e]/30 bg-[#0d141e]/85 px-4 py-2.5 text-xs text-amber-100/75 shadow-lg">
+        <div className="mt-6 flex w-full max-w-4xl flex-wrap items-center justify-center gap-2.5 rounded-2xl border border-[#b8925e]/30 bg-[#0d141e]/85 px-3 py-2.5 text-center text-xs text-amber-100/75 shadow-lg sm:gap-3 sm:px-4">
           <span className="inline-flex items-center gap-1.5">
             <span>连接状态：</span>
             {transportMode === 'p2p' ? (
@@ -496,8 +496,8 @@ export function LobbyView() {
   };
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-6xl flex-col justify-center px-3 py-3 sm:px-4 sm:py-4">
-      <div className="wood-panel rounded-3xl p-4 sm:p-5">
+    <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col justify-center overflow-x-hidden px-2.5 py-3 sm:px-4 sm:py-4">
+      <div className="wood-panel w-full min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5">
         {/* Compact Waiting Room Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/20 pb-3">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -554,7 +554,7 @@ export function LobbyView() {
         {/* Balanced 2-Column Workspace (Zero Dead Void, Fits 1280x768 & 1440x900 Above the Fold) */}
         <div className="mt-3.5 grid items-stretch gap-4 lg:grid-cols-12">
           {/* Left: Player Roster + Finale Minigame Selector */}
-          <div className="flex flex-col justify-between gap-3 lg:col-span-7">
+          <div className="flex min-w-0 flex-col justify-between gap-3 lg:col-span-7">
             <div>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-1.5 text-xs font-black text-amber-200 sm:text-sm">
@@ -765,7 +765,7 @@ export function LobbyView() {
           </div>
 
           {/* Right: Compact Room Rules Config with 2x2 Checkbox Grid */}
-          <div className="flex flex-col justify-between rounded-2xl border border-amber-500/20 bg-black/30 p-3.5 lg:col-span-5">
+          <div className="flex min-w-0 flex-col justify-between rounded-2xl border border-amber-500/20 bg-black/30 p-3.5 lg:col-span-5">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-amber-200">房间规则设定</h3>
