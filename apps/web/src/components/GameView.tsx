@@ -1584,12 +1584,14 @@ export function GameView({ view }: GameViewProps) {
             {/* Hidden Attack Slots & Kunlun Cash Power Bar */}
             {((me?.hiddenAttacks.length ?? 0) > 0 || me?.roleId === 'kunlun_slave') && (
               <div className="relative flex flex-wrap items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-950/35 px-3 py-1.5 text-xs">
-                {/* Lightweight Explanation Popover (works off-turn, when energy < 3, and on touch devices) */}
+                {/* Lightweight Explanation Popover (anchors right-0 for right-aligned Kunlun buttons, left-0 for hidden attacks) */}
                 {inspectedPower && (
                   <div
                     role="dialog"
                     aria-label={inspectedPower.title}
-                    className="ornate-panel absolute bottom-full left-0 z-40 mb-2 w-full max-w-md rounded-2xl border-purple-300/60 bg-[#121626]/98 p-3 text-xs shadow-2xl backdrop-blur-md"
+                    className={`ornate-panel absolute bottom-full z-40 mb-2 w-full max-w-md rounded-2xl border-purple-300/60 bg-[#121626]/98 p-3 text-xs shadow-2xl backdrop-blur-md ${
+                      inspectedPower.key.startsWith('kunlun:') ? 'right-0' : 'left-0'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1898,7 +1900,7 @@ export function GameView({ view }: GameViewProps) {
 
               {/* Fanned 3D Category-Themed Mixed Hand Cards */}
               <div ref={handDockRef} className="hand-fan-container min-w-0 flex-1 overflow-x-auto">
-                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2.5 px-3 pb-2.5 pt-5">
+                <div className="mx-auto flex w-fit min-w-full items-end justify-center gap-2.5 px-3 pb-1.5 pt-3.5">
                   {me && me.hand.length === 0 && (
                     <div className="w-full py-6 text-center text-xs text-stone-400">当前手牌为空</div>
                   )}

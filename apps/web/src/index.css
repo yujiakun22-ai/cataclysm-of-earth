@@ -852,17 +852,22 @@
   .table-layout {
     flex: 1 1 0;
     min-height: 376px;
-    grid-template-columns: minmax(0, 16fr) minmax(0, 65fr) minmax(0, 19fr);
+    padding: 8px 12px;
+    gap: 10px;
+    grid-template-columns: minmax(228px, 18fr) minmax(0, 63fr) minmax(224px, 19fr);
     grid-template-rows: minmax(0, 1fr);
   }
   .seat { min-width: 0; }
 }
 
 @media (min-width: 1280px) {
-  .seat { padding: 9px 10px; font-size: 13px; }
-  .seat .avatar { width: 36px; height: 36px; }
-  .seat.seat-compact { padding: 5px 8px; font-size: 12px; }
-  .seat.seat-compact .avatar { width: 30px; height: 30px; }
+  .table-layout {
+    grid-template-columns: minmax(254px, 18.5fr) minmax(0, 62.5fr) minmax(240px, 19fr);
+  }
+  .seat { padding: 8px 8px; font-size: 12.5px; }
+  .seat .avatar { width: 34px; height: 34px; }
+  .seat.seat-compact { padding: 4px 6px; font-size: 11.5px; }
+  .seat.seat-compact .avatar { width: 26px; height: 26px; }
   .feed p, .feed-heading { font-size: 13px; }
   .feed-heading { padding-block: 9px; }
   .game-table footer .tactile-card {

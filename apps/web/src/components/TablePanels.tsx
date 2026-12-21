@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Camera, ChevronDown, ChevronRight, ChevronUp, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, Trash2, X, Zap } from 'lucide-react';
+import { BookOpen, Camera, ChevronDown, ChevronUp, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, Trash2, X, Zap } from 'lucide-react';
 import {
   ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS, SUMMIT_TILE_INDEX,
   type ClientGameView, type GameLogEntry, type PlayerPublicView, type RoleId,
@@ -281,8 +281,8 @@ export function Roster({
   }, [primaryId]);
 
   return (
-    <aside className="roster wood-panel flex min-w-0 flex-col rounded-2xl p-2">
-      <div className="hidden shrink-0 items-center justify-between border-b border-[#b8925e]/25 px-1.5 pb-1.5 text-xs font-black text-[#e6cca0] lg:flex">
+    <aside className={`roster wood-panel flex min-w-0 flex-col rounded-2xl ${isCompact ? 'p-1.5' : 'p-2'}`}>
+      <div className={`hidden shrink-0 items-center justify-between border-b border-[#b8925e]/25 px-1.5 text-xs font-black text-[#e6cca0] lg:flex ${isCompact ? 'pb-1' : 'pb-1.5'}`}>
         <span className="inline-flex items-center gap-1.5">
           <span>攀登榜 · {view.players.filter(p => p.isAlive).length}/{view.players.length}</span>
           <span className="rounded bg-[#b8925e]/20 px-1.5 py-[1px] text-[10px] font-bold text-[#d8b47c]">
@@ -293,7 +293,9 @@ export function Roster({
       </div>
       {/* Fixed-height selection hint / idle tip bar so starting a card drag NEVER shifts seat cards vertically */}
       <div
-        className={`mt-1.5 hidden h-7 shrink-0 items-center rounded-lg border px-2 text-[11px] transition-colors lg:flex ${
+        className={`hidden shrink-0 items-center rounded-lg border px-2 transition-colors lg:flex ${
+          isCompact ? 'mt-1 h-6 text-[10.5px]' : 'mt-1.5 h-7 text-[11px]'
+        } ${
           prompt
             ? 'border-rose-300/65 bg-rose-950/95 font-black text-rose-100 shadow-inner'
             : 'border-[#b8925e]/20 bg-black/25 font-medium text-stone-400'
@@ -314,8 +316,8 @@ export function Roster({
         </div>
       )}
       <div
-        className={`flex min-h-0 flex-1 gap-2 overflow-x-auto pb-0.5 lg:mt-1.5 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pr-0.5 ${
-          isCompact ? 'lg:gap-1.5' : 'lg:gap-2'
+        className={`flex min-h-0 flex-1 gap-2 overflow-x-auto pb-0.5 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pr-0.5 ${
+          isCompact ? 'lg:mt-1 lg:gap-1' : 'lg:mt-1.5 lg:gap-2'
         }`}
       >
       {rankedList.map(({ player: p, rank, isLeader }) => {
@@ -359,7 +361,9 @@ export function Roster({
           </span>
         ) : operating && opBadge ? (
           <span
-            className={`inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 py-[1px] text-[9.5px] font-black leading-tight shadow-sm ${
+            className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border px-1.5 py-[1px] font-black leading-none shadow-sm ${
+              isCompact ? 'text-[9px]' : 'text-[9.5px]'
+            } ${
               mine
                 ? 'border-stone-950/60 bg-gradient-to-r from-yellow-200 to-amber-400 text-stone-950'
                 : opBadge === '防御中' || opBadge === '作答中'
@@ -371,8 +375,7 @@ export function Roster({
                       : 'border-amber-100/80 bg-amber-400 text-stone-950'
             }`}
           >
-            <span className="operator-ping inline-block h-1.5 w-1.5 rounded-full bg-current" />
-            {opIcon ?? <Zap className="h-2.5 w-2.5 fill-current" />}
+            {opIcon ?? <Zap className="h-2.5 w-2.5 shrink-0 fill-current" />}
             <span>{opBadge}</span>
           </span>
         ) : null;
@@ -393,7 +396,7 @@ export function Roster({
             onMouseEnter={() => { if (eligible && !isDraggingCard) onHoverTarget?.(p.id); }}
             onMouseLeave={() => { if (!isDraggingCard && hoveredTargetId === p.id) onHoverTarget?.(null); }}
             className={`seat relative flex shrink-0 items-center rounded-xl border text-left text-xs transition ${
-              isCompact ? 'seat-compact gap-1.5 px-2 py-1.5' : 'gap-2 p-2'
+              isCompact ? 'seat-compact gap-1.5 px-1.5 py-1' : 'gap-2 p-2'
             } ${
               isLocked
                 ? 'border-amber-300 bg-rose-700/80 ring-2 ring-amber-300 shadow-[0_0_16px_rgba(250,204,21,0.5)]'
@@ -431,41 +434,51 @@ export function Roster({
             </span>
             <span className="min-w-0 flex-1">
               {/* Row 1: Rank + Name + Inline Operating/Turn Pill (kept strictly INSIDE card bounds!) */}
-              <span className="flex items-center gap-1">
+              <span className="flex min-w-0 items-center gap-1">
                 <RankBadge rank={rank} isAlive={p.isAlive} isLeader={isLeader} />
-                <span className={`min-w-0 flex-1 truncate font-bold text-stone-100 ${isCompact ? 'text-[11.5px] leading-tight' : 'text-xs'}`}>
-                  {p.name}{mine ? ' · 我' : p.isBot && !p.name.startsWith('AI') ? ' · AI' : ''}
+                <span className={`min-w-0 flex-1 truncate font-bold text-stone-100 ${isCompact ? 'text-[11px] leading-none' : 'text-xs leading-tight'}`}>
+                  {p.name}
+                  {mine
+                    ? operating
+                      ? ''
+                      : ' · 我'
+                    : p.isBot && !p.name.startsWith('AI')
+                      ? ' · AI'
+                      : ''}
                 </span>
                 {inlinePill}
               </span>
-              {/* Row 2: Hearts + Self Gold (compact) + Dynamic Step Progress */}
-              <span className={`flex items-center justify-between gap-1 ${isCompact ? 'mt-1' : 'mt-1.5'}`}>
-                <span className="flex min-w-0 items-center gap-1">
-                  <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size={isCompact ? 'xs' : 'sm'} />
+              {/* Row 2: Hearts + Self Gold (compact) + Dynamic Step Progress (guaranteed non-overlapping on 4p & 6-8p) */}
+              <span className={`flex min-w-0 items-center justify-between gap-1 ${isCompact ? 'mt-1' : 'mt-1.5'}`}>
+                <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+                  <HealthHearts hp={p.hp} maxHp={p.maxHp} health={p.health} size={isCompact ? '2xs' : 'xs'} />
                   {isCompact && mine && (
                     <span
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300/65 bg-amber-400/20 px-1.5 py-[0.5px] font-mono text-[10px] font-black text-yellow-200"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300/65 bg-amber-400/20 px-1 py-[0.5px] font-mono text-[9.5px] font-black leading-none text-yellow-200"
                       title={`你当前拥有 ${p.gold} 颗金元宝`}
                     >
-                      <GoldIngotIcon className="h-3 w-3" />
+                      <GoldIngotIcon className="h-2.5 w-2.5" />
                       {p.gold}
                     </span>
                   )}
                 </span>
                 <span
-                  className={`shrink-0 rounded-md border px-1.5 py-[1px] font-mono text-[10.5px] font-black leading-tight ${
+                  title={`第 ${p.position + 1}/${goalSteps} 格`}
+                  className={`shrink-0 whitespace-nowrap rounded-md border font-mono font-black leading-tight ${
+                    isCompact ? 'px-1 py-[0.5px] text-[10px]' : 'px-1.5 py-[0.5px] text-[10px]'
+                  } ${
                     isLeader
                       ? 'border-amber-300/75 bg-amber-400/20 text-yellow-200'
                       : 'border-sky-300/35 bg-sky-950/60 text-sky-200'
                   }`}
                 >
-                  第 {p.position + 1}/{goalSteps} 格
+                  第{p.position + 1}/{goalSteps}格
                 </span>
               </span>
               {/* Row 3: Compact single-line intel/status or spacious non-compact footer */}
               {isCompact ? (
                 (knownRole || excludedCount > 0 || statusText) && (
-                  <span className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] leading-tight">
+                  <span className="mt-0.5 flex items-center gap-1 truncate text-[9.5px] leading-none">
                     {!mine && knownRole && (
                       <span className="shrink-0 font-bold text-teal-300">✓{ROLE_DEFINITIONS[knownRole].name}</span>
                     )}
@@ -499,7 +512,6 @@ export function Roster({
                 </>
               )}
             </span>
-            <ChevronRight size={isCompact ? 12 : 13} className="shrink-0 text-stone-400"/>
           </button>
         );
       })}

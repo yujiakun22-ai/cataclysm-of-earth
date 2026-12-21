@@ -244,7 +244,7 @@ interface HealthHeartsProps {
   hp?: number;
   maxHp?: number;
   health: HealthStatus;
-  size?: 'xs' | 'sm' | 'md';
+  size?: '2xs' | 'xs' | 'sm' | 'md';
   showNumeric?: boolean;
   className?: string;
 }
@@ -264,8 +264,14 @@ export function HealthHearts({
   const clipBaseId = useId();
   const state = resolveHeartsState(hp, maxHp, health);
   const pxClass =
-    size === 'xs' ? 'h-3 w-3' : size === 'md' ? 'h-4 w-4' : 'h-3.5 w-3.5';
-  const gapClass = size === 'xs' ? 'gap-[2px]' : 'gap-[2.5px]';
+    size === '2xs'
+      ? 'h-2.5 w-2.5'
+      : size === 'xs'
+        ? 'h-3 w-3'
+        : size === 'md'
+          ? 'h-4 w-4'
+          : 'h-3.5 w-3.5';
+  const gapClass = size === '2xs' ? 'gap-[1px]' : size === 'xs' ? 'gap-[2px]' : 'gap-[2.5px]';
 
   return (
     <span
