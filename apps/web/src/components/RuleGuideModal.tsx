@@ -7,6 +7,7 @@ import {
   ROLE_DEFINITIONS,
   SUMMIT_TILE_INDEX,
   TOTAL_BOARD_TILES,
+  type RoleAlignment,
   type RoleId,
 } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
@@ -19,6 +20,12 @@ interface RuleGuideModalProps {
 
 type GuideTab = 'quick' | 'roles' | 'mechanics' | 'finale';
 
+const ALIGNMENT_BADGE: Record<RoleAlignment, { label: string; className: string }> = {
+  righteous: { label: '正道', className: 'border-sky-400/50 bg-sky-500/20 text-sky-200' },
+  neutral: { label: '中立灰道', className: 'border-purple-400/50 bg-purple-500/20 text-purple-200' },
+  evil: { label: '邪道', className: 'border-rose-400/50 bg-rose-500/20 text-rose-200' },
+};
+
 const ROLE_EXTRA_SKILLS: Partial<
   Record<RoleId, { icon: string; badge: string; name: string; desc: string }>
 > = {
@@ -26,7 +33,7 @@ const ROLE_EXTRA_SKILLS: Partial<
     icon: '⚡',
     badge: '夜间二选一',
     name: '疾风换位',
-    desc: '黑夜可不发动【侠影潜行】，改为与任意 1 名存活对手互换棋盘位置（同时结算双方格数对应的秘密任务判定）。',
+    desc: '黑夜可不发动【侠影潜行】（+2 格，会被迷宫墙阻挡并触发暗黑裂隙），改为越墙与任意 1 名存活对手互换棋盘位置（同时更新双方格数秘密任务）；两项夜间身法共享 1 个黑夜冷却。',
   },
   mage: {
     icon: '🔮',
@@ -154,7 +161,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
                     </>
                   ) : (
                     <>
-                      通过白天掷 20 面骰攀登 {goalSteps} 格凛冬史诗【创界山】（黑松苔谷 ➔ 峭壁古堡 ➔ 黑曜熔隙 ➔ 寒霜冰脊 ➔ 凛冬雪巅），率先登顶（或达到房主自设的回合上限）就会触发<strong>【飞跃创界山】跨界决胜小游戏</strong>，赢下决赛即可加冕冠军！默认不限制轮数，可安心跑到终点！
+                      通过白天掷 20 面骰攀登 {goalSteps} 格凛冬史诗【创界山】（黑松苔谷 ➔ 峭壁古堡 ➔ 黑曜熔隙 ➔ 寒霜冰脊 ➔ 凛冬雪巅），率先登顶（或达到房主自设的回合上限）就会触发<strong>【飞跃创界山】跨界决胜小游戏</strong>，赢下决赛即可加冕冠军！默认不限制轮数，多人房还可在大厅开启<strong>可选软超时（不限时 / 45秒 / 60秒）</strong>防挂机卡局！
                     </>
                   )}
                 </p>
@@ -162,28 +169,28 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
 
               <div className="rounded-2xl border border-teal-300/25 bg-teal-950/40 p-4">
                 <h3 className="font-black text-teal-200">身份指认 · 点对手头像查看情报</h3>
-                <p className="mt-1">所有职业开局 5 血、4 张起手牌（不再区分种族）。正式局采用<strong>萌新友好渐进节奏</strong>：前 2 轮固定白天热身，第 3 轮开启首个黑桃黑夜，第 4 轮起每 3 轮开启 1 次轮间密室。</p>
-                <p className="mt-1">每个白天自己的回合可花 2 元宝点对手头像指认身份（系统会根据公开真心话自动标灰已排除项）。猜对后仅你确认并获 1 枚碎片，两枚合成【登顶印记 + 护盾 + 精选牌】。猜错则公开你下一层真实情报。</p>
-                <p className="mt-1">印记在终局依然生效：梭哈增加 10 筹码与 2 次换牌，UNO 起手 4 张，冰锐盲猜可偷看 2 次。</p>
+                <p className="mt-1">所有职业开局 5 血、4 张起手牌（不再区分种族）。正式局采用<strong>萌新友好渐进节奏</strong>：前 2 轮固定白天热身，第 3 轮开启首个黑桃黑夜，第 4 轮起每 3 轮开启 1 次轮间密室；热身期后基础黑夜概率下调至 <strong>34%</strong>，且强制<strong>黑夜后必接白天</strong>（杜绝连续双黑夜拖沓）。</p>
+                <p className="mt-1">每个白天自己的回合可花 2 元宝点对手头像指认身份（系统会根据公开真心话自动标灰已排除项）。猜对后仅你确认并获 1 枚碎片，两枚合成【登顶印记 + 护盾 + 精选牌】；<strong>已持有登顶印记后再指认正确，立即转为 +3 元宝 + 摸 1 牌</strong>！猜错则公开你下一层真实情报。</p>
+                <p className="mt-1">印记与【登顶先手】在终局<strong>完全叠加</strong>（不再互相覆盖），结余元宝也能在三款终局小游戏中兑现筹码、拆弹/减牌与偷看/防鬼封条！</p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-2xl border border-cyan-500/30 bg-black/35 p-3.5">
                   <div className="text-sm font-black text-cyan-300">第 1 步 · 白天行动</div>
                   <p className="mt-1 text-stone-300">
-                    轮到你时，先选<strong>【掷 D20 跑图】</strong>（摇出 20 点暴击连击！）或<strong>【摸 2 牌】</strong>，再最多打出 2 张混装手牌坑人，最后点<strong>【结束回合】</strong>。
+                    每轮白天<strong>顺时针轮转先手</strong>！轮到你时先选<strong>【掷 D20 跑图】</strong>（摇出 20 点暴击连击！）或<strong>【摸 2 牌】</strong>，再最多打出 2 张混装手牌坑人；踩中关隘/补给铺可<strong>自由选择买或跳过</strong>。回合中允许短暂超手牌上限，仅在<strong>结束回合</strong>时整理弃牌（自动修剪优先保留新奖励牌）。
                   </p>
                 </div>
                 <div className="rounded-2xl border border-indigo-500/30 bg-black/35 p-3.5">
                   <div className="text-sm font-black text-indigo-300">第 2 步 · 黑桃黑夜</div>
                   <p className="mt-1 text-stone-300">
-                    翻到黑桃进入停电黑夜！所有存活玩家暗箱发动<strong>各自职业专属夜间技能</strong>（如杀手暗杀、长老查验、妖侠潜行），完成还能白拿 +2 张手牌。
+                    基础概率 <strong>34%</strong> 且绝不连夜！翻到黑桃进入停电黑夜，存活玩家暗箱发动<strong>职业夜间技能</strong>（长老天雷与妖侠潜行/换位均设 1 个黑夜冷却），完成夜间行动天亮后额外奖励 +2 张手牌。
                   </p>
                 </div>
                 <div className="rounded-2xl border border-purple-500/30 bg-black/35 p-3.5">
                   <div className="text-sm font-black text-purple-300">第 3 步 · 轮间密室</div>
                   <p className="mt-1 text-stone-300">
-                    每轮结束开启轮间密室（不限时，全员就绪后推进）：可花元宝<strong>暗拍贿赂 AI 展博</strong>走后门，或逆风时在祭坛签署<strong>【神鬼契约】</strong>拿免死庇护与 2 张隐藏暗牌！
+                    轮间密室支持<strong>暗拍贿赂与神鬼契约同时操作</strong>（互不排斥）：先出价贿赂 AI 展博、需要时再签神鬼契约，全部完成后点击右上角【完成密室】推进下轮！
                   </p>
                 </div>
               </div>
@@ -192,13 +199,13 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
                 <div className="font-black text-amber-200">🧩 棋盘常见图标与状态速查</div>
                 <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
                   <span>❤️ 血量（归0变场外幽灵）</span>
-                  <span>💰 金元宝（5个发动大冒险）</span>
-                  <span>🛡️ 护盾（抵消1次伤害）</span>
+                  <span>💰 金元宝（5个大冒险/终局兑现）</span>
+                  <span>🛡️ 护盾（抵消1次伤害/大冒险减半）</span>
                   <span>🍾 微醺（下次掷骰点数-3）</span>
                   <span>🎲 异种骰（下次只能走0/1/2）</span>
-                  <span>🧱 迷宫高墙（撞墙停步弃1牌）</span>
-                  <span>🕳️ 暗黑裂隙（踩中扣1血停步）</span>
-                  <span>⛩️ 神鬼契约（免死+2暗牌）</span>
+                  <span>🧱 迷宫高墙（步行/潜行撞墙停步）</span>
+                  <span>🕳️ 暗黑裂隙（他人踩中-1血停步，魔王免疫）</span>
+                  <span>⛩️ 神鬼契约（锁1血+盾免死 & 2暗牌）</span>
                   <span>🏔️ 第{goalSteps}格（{isShortMap ? '本局终点开启决赛' : '凛冬雪巅开启决赛'}）</span>
                 </div>
               </div>
@@ -210,18 +217,26 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
               {roleList.map((rid) => {
                 const r = ROLE_DEFINITIONS[rid];
                 const extraSkill = ROLE_EXTRA_SKILLS[rid];
+                const alignBadge = ALIGNMENT_BADGE[r.alignment];
                 return (
                   <div
                     key={rid}
                     className="rounded-2xl border border-amber-500/20 bg-black/35 p-3.5"
                   >
-                    <div className="flex items-center justify-between">
-                      <span
-                        className="rounded-md px-2 py-0.5 text-xs font-black text-white"
-                        style={{ backgroundColor: r.badgeColor }}
-                      >
-                        {r.name} · {r.title}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="rounded-md px-2 py-0.5 text-xs font-black text-white"
+                          style={{ backgroundColor: r.badgeColor }}
+                        >
+                          {r.name} · {r.title}
+                        </span>
+                        <span
+                          className={`rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${alignBadge.className}`}
+                        >
+                          {alignBadge.label}
+                        </span>
+                      </div>
                       <span className="text-[11px] font-bold text-rose-300">
                         初始 ❤️{r.initialHp} · 黑夜顺位 #{r.nightOrder}
                       </span>
@@ -258,26 +273,26 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
             <div className="space-y-3">
               <div className="rounded-2xl border border-rose-500/35 bg-rose-950/30 p-3.5">
                 <div className="flex items-center gap-1.5 text-sm font-black text-rose-300">
-                  <ShieldAlert className="h-4 w-4" aria-hidden="true" /> 1. 受击防御二选一（+ 瞒天过海彩蛋）
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" /> 1. 受击防御二选一（+ 真心话防通胀 & 瞒天过海）
                 </div>
                 <p className="mt-1">
-                  被扑克/UNO炸弹/暴击攻击时只能二选一：<strong>① 弃光全部手牌</strong>（需 ≥2 张牌）保秘密；或 <strong>② 说出真心话</strong>免伤并拿 <strong>+2 元宝</strong>，逐层公开你的职业系别（暗夜奇袭系/控场破局系）、底牌、排除职业等真实情报！若手里有<strong>【瞒天过海】</strong>，还能发动第 3 隐藏项<strong>伪造假真心话骗过全场</strong>！
+                  被扑克/UNO炸弹/暴击攻击时只能二选一：<strong>① 弃光全部手牌</strong>（需 ≥2 张牌）保秘密；或 <strong>② 说出真心话</strong>免疫伤害，逐层公开你的职业系别、底牌、排除职业等真实情报——<strong>仅当揭露了全新层级且身份尚未公开时才获得 +2 元宝</strong>，满层或身份已曝光时仍可免伤但不再刷元宝！若持有<strong>【瞒天过海】</strong>，可发动第 3 隐藏项伪造假真心话（元宝奖励口径与真心话完全一致，不留破绽）。
                 </p>
               </div>
 
               <div className="rounded-2xl border border-red-500/40 bg-red-950/35 p-3.5">
-                <div className="text-sm font-black text-red-300">🚨 2. “不准说为什么”红警报灯</div>
+                <div className="text-sm font-black text-red-300">🚨 2. “不准说为什么”红警报灯 & 可选地皮/商店</div>
                 <p className="mt-1">
-                  聊天室发出<strong>「为什么 / 为啥 / 凭什么 / why」</strong>，或在对手打出【灵魂拷问】QTE 时手滑点错，立刻拉响红警报并灌下百加得冰锐（扣 1 血 + 下轮微醺），同时场上的<strong>魔王自动回血摸牌</strong>！
+                  聊天室发出<strong>「为什么 / 为啥 / 凭什么 / why」</strong>，或在对手打出【灵魂拷问】QTE 时手滑点错，立刻拉响红警报并灌下百加得冰锐（扣 1 血 + 下轮微醺），同时场上的<strong>魔王自动回血摸牌</strong>！另外，踩中【关隘收租】或【营地补给铺】时改为<strong>可选买/跳过弹窗</strong>，不再强扣元宝，且已阵亡房东不再收租。
                 </p>
               </div>
 
               <div className="rounded-2xl border border-amber-500/35 bg-amber-950/30 p-3.5">
                 <div className="flex items-center gap-1.5 text-sm font-black text-amber-300">
-                  <Flame className="h-4 w-4" aria-hidden="true" /> 3. 5 元宝「3 选 1 强制大冒险」（盗贼仅需 4 元宝）
+                  <Flame className="h-4 w-4" aria-hidden="true" /> 3. 5 元宝「3 选 1 强制大冒险」（盗贼 4 元宝 · 每回合限 1 次）
                 </div>
                 <p className="mt-1 text-[11px] text-amber-100/85">
-                  合约池共收录 4 套惩罚合约，<strong>每轮从 4 套合约中随机抽取 3 套供 3 选 1</strong>（以下为全部 4 套合约效果一览）：
+                  合约池共收录 4 套惩罚合约，<strong>每轮从 4 套合约中随机抽取 3 套供 3 选 1</strong>（每回合限发动 1 次）。目标有护盾时会<strong>破盾并减半大冒险冲击</strong>（不再被 2 元宝护盾全额抵消）；【背水单挑】平手判发起者胜，目标胜出仅避险免罚、发起者不再倒贴元宝：
                 </p>
                 <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
                   {Object.values(DARE_CONTRACTS).map((d) => (
@@ -292,7 +307,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
               <div className="rounded-2xl border border-purple-500/35 bg-purple-950/30 p-3.5">
                 <div className="text-sm font-black text-purple-200">⛩️ 4. 暗拍贿赂 & 神鬼契约（第 4 轮起每 3 轮开启 1 次）</div>
                 <p className="mt-1">
-                  每 3 轮开启一次轮间密室（不限时，全员就绪后推进）：可出价 1–5 元宝贿赂 AI 展博（偷窥未来两轮昼夜 / 定向砸迷宫 / 下轮保底发锦囊，结算时统一扣款、流拍返一半元宝）；踩过祭坛或血量 ≤3 或第 3 轮起可签<strong>神鬼契约</strong>——放弃直登终点优先权，换取 <strong>1 次免死庇护 + 12 种传说隐藏攻击 4 选 2</strong>！
+                  暗拍与契约<strong>独立结算、可同时参与</strong>，全部操作后点击「完成/跳过」锁定就绪！暗拍可出价 1–5 元宝（盗贼享 7 折且流拍按实付返还一半，同价随机决胜；结算瞬间统一扣款不泄密）；踩过祭坛 / 血量 ≤3 / 第 3 轮起可签<strong>神鬼契约</strong>——放弃直登终点优先权，换取 <strong>1 次致死免死庇护（锁定 1 血 + 护盾，不反向回血）+ 12 种传说隐藏攻击 4 选 2</strong>！
                 </p>
               </div>
             </div>
@@ -302,32 +317,49 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
             <div className="space-y-3">
               <div className="rounded-2xl border border-amber-400/40 bg-amber-950/30 p-4">
                 <div className="flex items-center gap-1.5 text-sm font-black text-amber-200">
-                  <Mountain className="h-4 w-4" aria-hidden="true" /> 晋级规则与场外幽灵
+                  <Mountain className="h-4 w-4" aria-hidden="true" /> 晋级规则、先手/印记叠加与场外幽灵
                 </div>
                 <p className="mt-1">
                   首位未签契约者登上第 {goalSteps} 格
                   {isShortMap
                     ? `（本局终点，标准正式局为第 ${TOTAL_BOARD_TILES} 格【凛冬创界山巅】）`
                     : '【凛冬创界山巅】'}
-                  （若全员均已签约则自动解除门禁，或到达房主自设的回合上限）时，领跑的 2–4 名存活玩家晋级决赛圈；<strong>其余所有未晋级和前期阵亡玩家化作【场外捣乱幽灵】</strong>，每人手握专属捣乱卡实时搅局！
+                  （若全员均已签约则自动解除门禁，或到达房主自设的回合上限）时，领跑的 2–4 名存活玩家晋级决赛圈；<strong>【登顶先手】与【登顶印记】优势完全叠加</strong>，且所有结余元宝均可兑现为终局战力！
+                </p>
+                <p className="mt-1.5 text-[11px] text-amber-100/85">
+                  其余未晋级与阵亡玩家化作<strong>【场外捣乱幽灵】</strong>：终局每人限持 <strong>1 张</strong>高光捣乱卡（禁止篡改梭哈已锁牌选手、禁止 UNO 无炸弹时凭空加炸弹、禁止调包冰锐已锁定/贴封酒瓶）；有人类幽灵时系统自动将极速 AI 降回标准速度并预留 <strong>8 秒</strong>幽灵反应窗！常规期阵亡幽灵的【鬼火格】则改为纯轻度恶作剧（退 1 格 / 掉 1 元宝 / 下次掷骰 -2 / 禁言 1 轮，且不覆盖他人鬼火）。
                 </p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
-                {(['showdown', 'uno_bomb', 'bacardi_guess'] as const).map((fid) => (
-                  <div
-                    key={fid}
-                    className="rounded-2xl border border-amber-500/25 bg-black/40 p-3.5"
-                  >
-                    <div className="text-sm font-black text-amber-200">{FINALE_META[fid].name}</div>
-                    <p className="mt-1.5 text-[11px] text-stone-300">{FINALE_META[fid].tagline}</p>
-                  </div>
-                ))}
+                <div className="rounded-2xl border border-amber-500/25 bg-black/40 p-3.5">
+                  <div className="text-sm font-black text-amber-200">{FINALE_META.showdown.name}</div>
+                  <p className="mt-1.5 text-[11px] text-stone-300">{FINALE_META.showdown.tagline}</p>
+                  <p className="mt-1.5 text-[10px] text-amber-200/90">
+                    💰 <strong>元宝与叠加：</strong>每 3 元宝 = +10 初始筹码；先手 +15 筹码 +1 换牌、印记 +10 筹码 +1 换牌（完全叠加）；可花 15 筹码加注换牌，或花 20 筹码发动【鹰眼窥牌】暗看对手底牌（限 2 次）。
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-amber-500/25 bg-black/40 p-3.5">
+                  <div className="text-sm font-black text-amber-200">{FINALE_META.uno_bomb.name}</div>
+                  <p className="mt-1.5 text-[11px] text-stone-300">{FINALE_META.uno_bomb.tagline}</p>
+                  <p className="mt-1.5 text-[10px] text-amber-200/90">
+                    💰 <strong>元宝与叠加：</strong>先手 -1 牌且先出、印记 -1 牌、满 5 元宝再 -1 牌（最低 3 张，溢出自动转为额外拆弹）；每 5 元宝兑换 1 次【拆弹免伤/改色】（压顶时炸弹减半，无炸弹时改色且保留回合）。
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-amber-500/25 bg-black/40 p-3.5">
+                  <div className="text-sm font-black text-amber-200">{FINALE_META.bacardi_guess.name}</div>
+                  <p className="mt-1.5 text-[11px] text-stone-300">{FINALE_META.bacardi_guess.tagline}</p>
+                  <p className="mt-1.5 text-[10px] text-amber-200/90">
+                    💰 <strong>元宝与叠加：</strong>先手 +1 偷看、印记 +1 偷看，每 5 元宝再 +1 额外偷看（上限 +2）并获 1 张【防鬼手锁定封条】（上限 2 张，贴封后免疫幽灵调包）。
+                  </p>
+                </div>
               </div>
 
               <div className="flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-950/30 px-3.5 py-2.5 text-[11px] text-cyan-200">
                 <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-                提示：在【单人新手教学局】或开启【沙盒模式】后，点击顶部 🛠️ 沙盒栏里的按钮可以一键直达任意一款创界山终局小游戏提前练手！
+                提示：在【单人新手教学局】或开启【沙盒模式】后，点击棋盘上的 🛠️ 沙盒快捷条可以一键跳格、切换职业或直达任意终局小游戏提前练手！
               </div>
             </div>
           )}

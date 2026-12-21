@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bomb,
   ChevronDown,
   ChevronUp,
   Coins,
+  Eye,
   Ghost,
   HelpCircle,
   Lock,
   Play,
   RefreshCw,
+  Shield,
   Sparkles,
   Trophy,
   Wine,
@@ -84,6 +86,8 @@ const SHOWDOWN_HAND_RANKS: Array<{
 ];
 
 const DEFAULT_SHOWDOWN_REVEAL_MS = 5500;
+const DEFAULT_BACARDI_REVEAL_MS = 3500;
+const GHOST_GRACE_WINDOW_MS = 8000;
 
 /** Matches packages/shared/src/runtime/minigames/unoBombPlugin.ts `canPlayCard` exactly. */
 function isUnoCardPlayable(
@@ -142,43 +146,42 @@ function renderUnoCardFace(card: UnoBombCard) {
 export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
   const { sendAction } = useGameStore();
   const [pendingWildCardUid, setPendingWildCardUid] = useState<string | null>(null);
+  const [pendingDefuseColorPicker, setPendingDefuseColorPicker] = useState(false);
+  const [showShowdownPeekPicker, setShowShowdownPeekPicker] = useState(false);
   const [showRankGuide, setShowRankGuide] = useState(true);
   const [ghostUnoColor, setGhostUnoColor] = useState<UnoBombColor>('blue');
   const [ghostTargetId, setGhostTargetId] = useState('');
   const [ghostBottleA, setGhostBottleA] = useState(0);
   const [ghostBottleB, setGhostBottleB] = useState(2);
   const [bluffInput, setBluffInput] = useState('我刚偷看了，1 号瓶绝对是蓝莓真酿！');
-  const [revealNowMs, setRevealNowMs] = useState(() => Date.now());
-  const revealWindowRef = useRef<{ deadlineMs: number | null; totalMs: number }>({
-    deadlineMs: null,
-    totalMs: DEFAULT_SHOWDOWN_REVEAL_MS,
-  });
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isFinaleActive = view.phase === 'FINALE_MINIGAME' && Boolean(view.finale);
   const finale = isFinaleActive ? view.finale : null;
   const meId = view.me?.playerId ?? null;
 
-  const isShowdownReveal = finale?.id === 'showdown' && finale.stage === 'REVEAL';
-  const showdownRevealDeadline = isShowdownReveal ? finale.deadlineMs : null;
+  const showdownRevealEndsAt =
+    finale?.id === 'showdown' && finale.stage === 'REVEAL'
+      ? finale.revealEndsAt ?? finale.deadlineMs
+      : null;
+  const bacardiRevealEndsAt =
+    finale?.id === 'bacardi_guess' && finale.stage === 'REVEAL'
+      ? finale.revealEndsAt ?? finale.deadlineMs
+      : null;
+  const ghostGraceEndsAt = isFinaleActive ? view.finaleGhostWindowUntilMs : null;
+
+  const needsTicker = Boolean(
+    showdownRevealEndsAt || bacardiRevealEndsAt || ghostGraceEndsAt,
+  );
 
   useEffect(() => {
-    if (!isShowdownReveal || !showdownRevealDeadline) {
-      revealWindowRef.current = { deadlineMs: null, totalMs: DEFAULT_SHOWDOWN_REVEAL_MS };
-      return;
-    }
-    const now = Date.now();
-    if (revealWindowRef.current.deadlineMs !== showdownRevealDeadline) {
-      revealWindowRef.current = {
-        deadlineMs: showdownRevealDeadline,
-        totalMs: Math.max(DEFAULT_SHOWDOWN_REVEAL_MS, showdownRevealDeadline - now),
-      };
-    }
-    setRevealNowMs(now);
+    if (!needsTicker) return;
+    setNowMs(Date.now());
     const timer = window.setInterval(() => {
-      setRevealNowMs(Date.now());
+      setNowMs(Date.now());
     }, 80);
     return () => window.clearInterval(timer);
-  }, [isShowdownReveal, showdownRevealDeadline]);
+  }, [needsTicker, showdownRevealEndsAt, bacardiRevealEndsAt, ghostGraceEndsAt]);
 
   const unoMySlot =
     finale?.id === 'uno_bomb'
@@ -190,6 +193,8 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
       finale.activeFinalistId === meId &&
       !unoMySlot?.eliminated,
   );
+  const unoBombStack = finale?.id === 'uno_bomb' ? finale.bombStack : 0;
+  const unoDefuseCharges = unoMySlot?.defuseCharges ?? 0;
 
   useEffect(() => {
     if (!pendingWildCardUid) return;
@@ -198,9 +203,60 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
     }
   }, [isMyUnoTurn, pendingWildCardUid, unoMySlot?.myHand]);
 
+  useEffect(() => {
+    if (!pendingDefuseColorPicker) return;
+    if (!isMyUnoTurn || unoBombStack > 0 || unoDefuseCharges <= 0) {
+      setPendingDefuseColorPicker(false);
+    }
+  }, [isMyUnoTurn, pendingDefuseColorPicker, unoBombStack, unoDefuseCharges]);
+
+  useEffect(() => {
+    if (!showShowdownPeekPicker) return;
+    if (!finale || finale.id !== 'showdown' || finale.stage !== 'BET_AND_SWAP') {
+      setShowShowdownPeekPicker(false);
+    }
+  }, [finale, showShowdownPeekPicker]);
+
+  // Keep Bacardi ghost shuffle bottle selections pointed at valid unsealed/unclaimed bottles when possible
+  const bacardiEligibleIndicesKey = useMemo(() => {
+    if (!finale || finale.id !== 'bacardi_guess') return '';
+    return finale.bottles
+      .filter((b) => !b.claimedByPlayerId && !b.isSealed)
+      .map((b) => b.index)
+      .join(',');
+  }, [finale]);
+
+  useEffect(() => {
+    if (!finale || finale.id !== 'bacardi_guess' || !finale.isGhost) return;
+    const hasOnlyShuffle =
+      finale.myGhostCards.length > 0 &&
+      finale.myGhostCards.every((gc) => gc.kind === 'GHOST_SHUFFLE_TWO');
+    if (!hasOnlyShuffle) return;
+    const eligible = bacardiEligibleIndicesKey
+      ? bacardiEligibleIndicesKey.split(',').map(Number)
+      : [];
+    if (eligible.length < 2) return;
+    const aValid = eligible.includes(ghostBottleA);
+    const bValid = eligible.includes(ghostBottleB) && ghostBottleB !== ghostBottleA;
+    if (!aValid || !bValid) {
+      const nextA = aValid ? ghostBottleA : eligible[0];
+      const nextB =
+        bValid && ghostBottleB !== nextA
+          ? ghostBottleB
+          : eligible.find((idx) => idx !== nextA) ?? eligible[1];
+      setGhostBottleA(nextA);
+      setGhostBottleB(nextB);
+    }
+  }, [finale, bacardiEligibleIndicesKey, ghostBottleA, ghostBottleB]);
+
   const showdownRevealWinners = useMemo(() => {
     if (!finale || finale.id !== 'showdown' || finale.stage !== 'REVEAL') {
-      return { ids: new Set<string>(), topLabel: '', topNames: [] as string[] };
+      return {
+        ids: new Set<string>(),
+        topLabel: '',
+        topNames: [] as string[],
+        wonByAdvantageTieBreak: false,
+      };
     }
     const scored = finale.finalists
       .filter((f) => f.visibleCards.length > 0)
@@ -212,29 +268,87 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
         (a, b) =>
           b.evalRes.score - a.evalRes.score ||
           b.finalist.bet - a.finalist.bet ||
-          b.finalist.chips - a.finalist.chips,
+          b.finalist.chips - a.finalist.chips ||
+          Number(b.finalist.isSummitLeader) - Number(a.finalist.isSummitLeader) ||
+          Number(b.finalist.hasSummitMark) - Number(a.finalist.hasSummitMark),
       );
     if (scored.length === 0) {
-      return { ids: new Set<string>(), topLabel: '', topNames: [] as string[] };
+      return {
+        ids: new Set<string>(),
+        topLabel: '',
+        topNames: [] as string[],
+        wonByAdvantageTieBreak: false,
+      };
     }
     const top = scored[0];
+    const runnerUp = scored[1];
+    const wonByAdvantageTieBreak = Boolean(
+      runnerUp &&
+        runnerUp.evalRes.score === top.evalRes.score &&
+        runnerUp.finalist.bet === top.finalist.bet &&
+        runnerUp.finalist.chips === top.finalist.chips &&
+        (top.finalist.isSummitLeader !== runnerUp.finalist.isSummitLeader ||
+          top.finalist.hasSummitMark !== runnerUp.finalist.hasSummitMark),
+    );
     const winners = scored.filter(
       (item) =>
         item.evalRes.score === top.evalRes.score &&
         item.finalist.bet === top.finalist.bet &&
-        item.finalist.chips === top.finalist.chips,
+        item.finalist.chips === top.finalist.chips &&
+        item.finalist.isSummitLeader === top.finalist.isSummitLeader &&
+        item.finalist.hasSummitMark === top.finalist.hasSummitMark,
     );
     return {
       ids: new Set(winners.map((w) => w.finalist.playerId)),
       topLabel: top.finalist.handRankLabel ?? top.evalRes.label,
-      topNames: winners.map((w) => (w.finalist.playerId === meId ? `${w.finalist.name}（你）` : w.finalist.name)),
+      topNames: winners.map((w) =>
+        w.finalist.playerId === meId ? `${w.finalist.name}（你）` : w.finalist.name,
+      ),
+      wonByAdvantageTieBreak,
+    };
+  }, [finale, meId]);
+
+  const bacardiRevealWinners = useMemo(() => {
+    if (!finale || finale.id !== 'bacardi_guess' || finale.stage !== 'REVEAL') {
+      return { ids: new Set<string>(), topNames: [] as string[], topScore: 0 };
+    }
+    const ranked = [...finale.finalists]
+      .filter((f) => typeof f.score === 'number')
+      .sort(
+        (a, b) =>
+          (b.score ?? -999) - (a.score ?? -999) ||
+          Number(b.isSummitLeader) - Number(a.isSummitLeader) ||
+          Number(b.hasSummitMark) - Number(a.hasSummitMark),
+      );
+    if (ranked.length === 0) {
+      return { ids: new Set<string>(), topNames: [] as string[], topScore: 0 };
+    }
+    const top = ranked[0];
+    const winners = ranked.filter(
+      (f) =>
+        f.score === top.score &&
+        f.isSummitLeader === top.isSummitLeader &&
+        f.hasSummitMark === top.hasSummitMark,
+    );
+    return {
+      ids: new Set(winners.map((w) => w.playerId)),
+      topNames: winners.map((w) => (w.playerId === meId ? `${w.name}（你）` : w.name)),
+      topScore: top.score ?? 0,
     };
   }, [finale, meId]);
 
   if (!finale) return null;
 
   const isHost = Boolean(meId && view.players.find((p) => p.id === meId)?.isHost);
-  const showResumeAi = isHost && view.config.botSpeed === 'paused' && view.players.some((p) => p.isBot && p.isAlive);
+  const showResumeAi =
+    isHost && view.config.botSpeed === 'paused' && view.players.some((p) => p.isBot && p.isAlive);
+
+  const ghostGraceRemainingMs = ghostGraceEndsAt ? Math.max(0, ghostGraceEndsAt - nowMs) : 0;
+  const showGhostGraceBanner = Boolean(ghostGraceEndsAt && ghostGraceRemainingMs > 0);
+  const ghostGracePct = Math.max(
+    0,
+    Math.min(100, (ghostGraceRemainingMs / GHOST_GRACE_WINDOW_MS) * 100),
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/85 p-3 backdrop-blur-md sm:p-6">
@@ -280,6 +394,32 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
           </div>
         </div>
 
+        {/* Subtle Human-Ghost Reaction Grace Window Banner */}
+        {showGhostGraceBanner && (
+          <div
+            role="status"
+            className="mt-3 rounded-xl border border-purple-400/50 bg-purple-950/50 px-3.5 py-2 text-xs text-purple-100"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-bold">
+                <Ghost className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
+                {finale.isGhost
+                  ? '幽灵反应保护窗开启中：AI 已自动降速等待，抓紧在下方打出你的场外捣乱卡！'
+                  : '场外幽灵捣乱保护窗开启中：正在为人类幽灵预留出卡反应时间……'}
+              </span>
+              <span className="font-mono text-[11px] font-black text-purple-200">
+                剩 {(ghostGraceRemainingMs / 1000).toFixed(1)}s
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-purple-400 to-fuchsia-400 transition-[width] duration-75 ease-linear"
+                style={{ width: `${ghostGracePct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Ghost Interference Broadcast Banner */}
         {finale.ghostBanner && (
           <div className="mt-3 rounded-xl border border-fuchsia-400/60 bg-fuchsia-950/60 px-3.5 py-2 text-xs font-bold text-fuchsia-200">
@@ -295,16 +435,25 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
           const isThreeFinalists = finale.finalists.length === 3;
           const myShowdownSlot = finale.finalists.find((f) => f.playerId === meId) ?? null;
           const myRankLabel = myShowdownSlot?.handRankLabel ?? '';
+          const peekableOpponents = finale.finalists.filter(
+            (opp) => opp.playerId !== meId && opp.visibleCards.length < opp.handCount,
+          );
+          const myCanPeekAny = Boolean(
+            myShowdownSlot &&
+              finale.stage === 'BET_AND_SWAP' &&
+              !myShowdownSlot.locked &&
+              myShowdownSlot.chips >= myShowdownSlot.peekCost &&
+              myShowdownSlot.peeksUsed < myShowdownSlot.maxPeeks &&
+              peekableOpponents.length > 0,
+          );
 
-          const revealRemainingMs =
-            finale.stage === 'REVEAL' && finale.deadlineMs
-              ? Math.max(0, finale.deadlineMs - revealNowMs)
-              : 0;
-          const revealTotalMs = Math.max(1000, revealWindowRef.current.totalMs);
-          const revealProgressPct =
-            finale.stage === 'REVEAL' && finale.deadlineMs
-              ? Math.max(0, Math.min(100, (revealRemainingMs / revealTotalMs) * 100))
-              : 0;
+          const revealRemainingMs = showdownRevealEndsAt
+            ? Math.max(0, showdownRevealEndsAt - nowMs)
+            : 0;
+          const revealTotalMs = Math.max(1000, finale.revealDurationMs || DEFAULT_SHOWDOWN_REVEAL_MS);
+          const revealProgressPct = showdownRevealEndsAt
+            ? Math.max(0, Math.min(100, (revealRemainingMs / revealTotalMs) * 100))
+            : 0;
 
           return (
           <div className="mt-4 space-y-3.5">
@@ -326,14 +475,14 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-amber-200">
                   <HelpCircle className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                  牌型大小速查（从大到小）
+                  牌型大小速查（从大到小 · 同牌型依次比已押筹码 → 剩余筹码 → 登顶先手 → 登顶印记）
                 </span>
                 <button
                   type="button"
                   aria-expanded={showRankGuide}
                   aria-label={showRankGuide ? '收起梭哈牌型大小速查条' : '展开梭哈牌型大小速查条'}
                   onClick={() => setShowRankGuide((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-stone-900/70 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-stone-800"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-stone-900/70 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-stone-800"
                 >
                   {showRankGuide ? (
                     <>
@@ -376,7 +525,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
               )}
             </div>
 
-            {/* REVEAL Stage Winner Banner & Countdown Progress Bar */}
+            {/* REVEAL Stage Winner Banner & Real Countdown Progress Bar */}
             {finale.stage === 'REVEAL' && (
               <div className="rounded-2xl border-2 border-yellow-300/80 bg-gradient-to-r from-amber-500/25 via-yellow-400/20 to-emerald-500/25 p-3.5 shadow-[0_0_28px_rgba(250,204,21,0.3)]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -384,17 +533,17 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                     <Trophy className="h-5 w-5 animate-bounce text-yellow-300" aria-hidden="true" />
                     <span>
                       {showdownRevealWinners.topNames.length > 0
-                        ? `🏆 亮牌决胜：${showdownRevealWinners.topNames.join(' / ')} 凭借「${showdownRevealWinners.topLabel}」横扫底池 ${finale.pot} 筹码！`
+                        ? `🏆 亮牌决胜：${showdownRevealWinners.topNames.join(' / ')} 凭借「${showdownRevealWinners.topLabel}」横扫底池 ${finale.pot} 筹码${showdownRevealWinners.wonByAdvantageTieBreak ? '（同牌型凭登顶先手/印记决胜！）' : '！'}`
                         : '🔥 全员亮牌比大小，正在揭晓最终冠军！'}
                     </span>
                   </div>
                   <span className="rounded-full bg-black/45 px-2.5 py-0.5 font-mono text-xs font-black text-amber-200">
-                    {finale.deadlineMs
+                    {showdownRevealEndsAt
                       ? `终局结算倒计时 ${(revealRemainingMs / 1000).toFixed(1)}s`
                       : '即将进入终局结算…'}
                   </span>
                 </div>
-                {finale.deadlineMs && (
+                {showdownRevealEndsAt && (
                   <div
                     role="progressbar"
                     aria-label="摊牌结算倒计时"
@@ -429,6 +578,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                   !isRevealWinner;
                 const hiddenCount = Math.max(0, f.handCount - f.visibleCards.length);
                 const fAvatarUrl = view.players.find((p) => p.id === f.playerId)?.avatarUrl;
+                const canPeekThisOpponent = !isMe && myCanPeekAny && hiddenCount > 0;
                 return (
                   <div
                     key={f.playerId}
@@ -453,7 +603,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                     )}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 font-black text-amber-50">
+                      <div className="flex flex-wrap items-center gap-1.5 font-black text-amber-50">
                         {fAvatarUrl ? (
                           <img
                             src={fAvatarUrl}
@@ -468,7 +618,6 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                           />
                         )}
                         <span className="truncate">{f.name}</span>
-                        {f.isSummitLeader && <span className="shrink-0">👑登顶先手</span>}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-amber-300">
                         <span>筹码 {f.chips}</span>
@@ -491,11 +640,33 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       </div>
                     </div>
 
+                    {/* Stacked Advantage & Gold-Conversion Badges */}
+                    {(f.isSummitLeader || f.hasSummitMark || f.goldBonusChips > 0) && (
+                      <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] font-black">
+                        {f.isSummitLeader && (
+                          <span className="rounded-full border border-amber-300/60 bg-amber-500/25 px-2 py-0.5 text-amber-200">
+                            👑 登顶先手
+                          </span>
+                        )}
+                        {f.hasSummitMark && (
+                          <span className="rounded-full border border-emerald-300/60 bg-emerald-500/25 px-2 py-0.5 text-emerald-200">
+                            🏅 登顶印记
+                          </span>
+                        )}
+                        {f.goldBonusChips > 0 && (
+                          <span className="rounded-full border border-yellow-300/60 bg-yellow-500/20 px-2 py-0.5 text-yellow-200">
+                            💰 元宝+{f.goldBonusChips}筹码
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     <div className={`mt-3 flex flex-wrap ${isThreeFinalists ? 'gap-1' : 'gap-1.5'}`}>
                       {f.visibleCards.map((c) => {
                         const redSuit = c.suit === 'heart' || c.suit === 'diamond';
                         const canSwap =
                           isMe && finale.stage === 'BET_AND_SWAP' && !f.locked && f.swapsLeft > 0;
+                        const isPrivatelyPeeked = !isMe && finale.stage !== 'REVEAL' && !c.revealed;
                         return (
                           <button
                             key={c.uid}
@@ -509,7 +680,13 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                                 cardUid: c.uid,
                               })
                             }
-                            title={canSwap ? '点击暗换这张底牌' : undefined}
+                            title={
+                              canSwap
+                                ? '点击暗换这张底牌'
+                                : isPrivatelyPeeked
+                                  ? '你通过【鹰眼窥牌】暗中看到的底牌（仅你可见）'
+                                  : undefined
+                            }
                             className={`flex flex-col items-center justify-center rounded-lg border-2 bg-slate-100 font-black shadow transition ${
                               isThreeFinalists ? 'h-15 w-11' : 'h-16 w-12'
                             } ${
@@ -517,13 +694,16 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                             } ${
                               isRevealWinner
                                 ? 'border-yellow-400 shadow-[0_0_12px_rgba(250,204,21,0.5)]'
-                                : canSwap
-                                  ? 'cursor-pointer border-amber-400 hover:-translate-y-1.5'
-                                  : 'border-slate-300'
+                                : isPrivatelyPeeked
+                                  ? 'border-cyan-400 ring-1 ring-cyan-300'
+                                  : canSwap
+                                    ? 'cursor-pointer border-amber-400 hover:-translate-y-1.5'
+                                    : 'border-slate-300'
                             }`}
                           >
                             <span className="text-sm">{c.label}</span>
                             {canSwap && <span className="text-[8px] text-amber-600">可换</span>}
+                            {isPrivatelyPeeked && <span className="text-[8px] text-cyan-700">已窥</span>}
                           </button>
                         );
                       })}
@@ -550,40 +730,144 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       </div>
                     )}
 
-                    {isMe && finale.stage === 'BET_AND_SWAP' && !f.locked && (() => {
-                      const canRaise = f.chips >= f.raiseCost && f.raisesUsed < f.maxRaises;
-                      return (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <span className="self-center text-[11px] text-stone-300">
-                          点击上方扑克可暗换（剩 {f.swapsLeft} 次）
+                    {/* Direct 1-click SHOWDOWN_PEEK button on opponent card */}
+                    {canPeekThisOpponent && myShowdownSlot && (
+                      <div className="mt-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-stone-400">
+                          尚有 {hiddenCount} 张暗牌未窥探
                         </span>
                         <button
                           type="button"
-                          disabled={!canRaise}
-                          aria-label={`加注 ${f.raiseCost} 筹码并获得额外 1 次换牌机会`}
-                          onClick={() =>
-                            sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_RAISE' })
-                          }
-                          title={`投入 ${f.raiseCost} 筹码进入底池，立刻额外获得 +1 次暗换底牌机会，且同牌型平手时下注更高者胜（已用 ${f.raisesUsed}/${f.maxRaises} 次）`}
-                          className="btn-tactile btn-tactile-amber ml-auto flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
+                          aria-label={`花费 ${myShowdownSlot.peekCost} 筹码偷看 ${f.name} 的 1 张暗牌`}
+                          onClick={() => {
+                            setShowShowdownPeekPicker(false);
+                            sendAction({
+                              type: 'FINALE_ACTION',
+                              action: 'SHOWDOWN_PEEK',
+                              targetPlayerId: f.playerId,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/70 bg-cyan-500/20 px-2.5 py-1 text-[11px] font-black text-cyan-200 transition hover:bg-cyan-500/35"
                         >
-                          <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                          {f.raisesUsed >= f.maxRaises
-                            ? '加注已满'
-                            : f.chips < f.raiseCost
-                              ? `筹码不足(${f.raiseCost})`
-                              : `加注 +${f.raiseCost}（+1换牌）`}
+                          <Eye className="h-3 w-3" aria-hidden="true" />
+                          鹰眼窥牌 (-{myShowdownSlot.peekCost}筹码)
                         </button>
-                        <button
-                          type="button"
-                          aria-label="锁定当前底牌等待摊牌"
-                          onClick={() =>
-                            sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_LOCK' })
-                          }
-                          className="btn-tactile btn-tactile-emerald flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-black"
-                        >
-                          <Lock className="h-3.5 w-3.5" aria-hidden="true" /> 锁定摊牌
-                        </button>
+                      </div>
+                    )}
+
+                    {isMe && finale.stage === 'BET_AND_SWAP' && !f.locked && (() => {
+                      const canRaise = f.chips >= f.raiseCost && f.raisesUsed < f.maxRaises;
+                      const canPeek =
+                        f.chips >= f.peekCost &&
+                        f.peeksUsed < f.maxPeeks &&
+                        peekableOpponents.length > 0;
+                      return (
+                      <div className="mt-3 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] text-stone-300">
+                            点扑克暗换（剩 {f.swapsLeft} 次）
+                          </span>
+                          <div className="ml-auto flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!canRaise}
+                              aria-label={`加注 ${f.raiseCost} 筹码并获得额外 1 次换牌机会`}
+                              onClick={() =>
+                                sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_RAISE' })
+                              }
+                              title={`投入 ${f.raiseCost} 筹码进入底池，立刻额外获得 +1 次暗换底牌机会，且同牌型平手时下注更高者胜（已用 ${f.raisesUsed}/${f.maxRaises} 次）`}
+                              className="btn-tactile btn-tactile-amber flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                              {f.raisesUsed >= f.maxRaises
+                                ? '加注已满'
+                                : f.chips < f.raiseCost
+                                  ? `筹码不足(${f.raiseCost})`
+                                  : `加注+${f.raiseCost}(+1换)`}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={!canPeek}
+                              aria-expanded={showShowdownPeekPicker}
+                              aria-label={`花费 ${f.peekCost} 筹码发动鹰眼窥牌（已用 ${f.peeksUsed}/${f.maxPeeks} 次）`}
+                              onClick={() => {
+                                if (peekableOpponents.length === 1) {
+                                  sendAction({
+                                    type: 'FINALE_ACTION',
+                                    action: 'SHOWDOWN_PEEK',
+                                    targetPlayerId: peekableOpponents[0].playerId,
+                                  });
+                                } else {
+                                  setShowShowdownPeekPicker((v) => !v);
+                                }
+                              }}
+                              title={`花费 ${f.peekCost} 筹码暗中偷看任意对手 1 张暗牌（仅你可见，已用 ${f.peeksUsed}/${f.maxPeeks} 次）`}
+                              className="btn-tactile btn-tactile-cyan flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              {f.peeksUsed >= f.maxPeeks
+                                ? `窥牌已满(${f.peeksUsed}/${f.maxPeeks})`
+                                : peekableOpponents.length === 0
+                                  ? '无可窥暗牌'
+                                  : f.chips < f.peekCost
+                                    ? `窥牌(${f.peekCost}筹)`
+                                    : `窥牌-${f.peekCost}(${f.peeksUsed}/${f.maxPeeks})`}
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label="锁定当前底牌等待摊牌"
+                              onClick={() => {
+                                setShowShowdownPeekPicker(false);
+                                sendAction({ type: 'FINALE_ACTION', action: 'SHOWDOWN_LOCK' });
+                              }}
+                              className="btn-tactile btn-tactile-emerald flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-black"
+                            >
+                              <Lock className="h-3.5 w-3.5" aria-hidden="true" /> 锁定摊牌
+                            </button>
+                          </div>
+                        </div>
+
+                        {showShowdownPeekPicker && canPeek && peekableOpponents.length > 1 && (
+                          <div
+                            role="group"
+                            aria-label="选择鹰眼窥牌的对手"
+                            className="rounded-xl border border-cyan-400/50 bg-cyan-950/55 p-2.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-cyan-200">
+                              <span>🔍 选择要偷看 1 张暗牌的对手（-{f.peekCost} 筹码）：</span>
+                              <button
+                                type="button"
+                                aria-label="关闭对手选择"
+                                onClick={() => setShowShowdownPeekPicker(false)}
+                                className="text-cyan-300 hover:text-white"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {peekableOpponents.map((opp) => (
+                                <button
+                                  key={opp.playerId}
+                                  type="button"
+                                  aria-label={`偷看 ${opp.name} 的 1 张暗牌`}
+                                  onClick={() => {
+                                    setShowShowdownPeekPicker(false);
+                                    sendAction({
+                                      type: 'FINALE_ACTION',
+                                      action: 'SHOWDOWN_PEEK',
+                                      targetPlayerId: opp.playerId,
+                                    });
+                                  }}
+                                  className="rounded-lg border border-cyan-300/60 bg-cyan-600/30 px-2.5 py-1 text-[11px] font-black text-cyan-50 hover:bg-cyan-500/45"
+                                >
+                                  {opp.name}（暗牌 {opp.handCount - opp.visibleCards.length} 张）
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                       );
                     })()}
@@ -609,6 +893,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
             );
           const mustDraw = isMyTurn && !hasAnyPlayableCard;
           const activeColorStyle = UNO_COLOR_PILL[finale.activeColor];
+          const canGoldDefuse = Boolean(isMyTurn && unoMySlot && unoMySlot.defuseCharges > 0);
 
           return (
           <div className="mt-4 space-y-4">
@@ -660,7 +945,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                 </div>
               </div>
 
-              {/* Finalist counts */}
+              {/* Finalist counts + stacked advantages */}
               <div className="flex flex-wrap gap-2">
                 {finale.finalists.map((f) => {
                   const isTurn = finale.activeFinalistId === f.playerId && !f.eliminated;
@@ -696,11 +981,35 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                             />
                           );
                         })()}
-                        {f.name}
+                        <span>{f.name}</span>
                       </div>
                       <div className="text-[11px] text-amber-300">
                         {f.eliminated ? '💀爆仓出局' : `🃏 ${f.handCount}/9 张`}
                       </div>
+                      {(f.isSummitLeader || f.hasSummitMark || f.goldHandReduction > 0 || f.defuseCharges > 0) && (
+                        <div className="mt-1 flex flex-wrap gap-1 text-[9px] font-black">
+                          {f.isSummitLeader && (
+                            <span className="rounded bg-amber-500/25 px-1 py-0.5 text-amber-200">
+                              👑先手
+                            </span>
+                          )}
+                          {f.hasSummitMark && (
+                            <span className="rounded bg-emerald-500/25 px-1 py-0.5 text-emerald-200">
+                              🏅印记
+                            </span>
+                          )}
+                          {f.goldHandReduction > 0 && (
+                            <span className="rounded bg-yellow-500/25 px-1 py-0.5 text-yellow-200">
+                              💰-{f.goldHandReduction}牌
+                            </span>
+                          )}
+                          {f.defuseCharges > 0 && (
+                            <span className="rounded bg-cyan-500/25 px-1 py-0.5 text-cyan-200">
+                              🛡️拆弹×{f.defuseCharges}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -711,38 +1020,155 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
             {finale.isFinalist && (
               <div className="rounded-2xl border border-amber-400/40 bg-black/35 p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-amber-200">
+                  <div className="space-y-1">
+                    <div className="font-bold text-amber-200">
                       {isMyTurn
                         ? mustDraw
                           ? finale.bombStack > 0
-                            ? '💥 手中无 +2/+4 可叠，请点右侧按钮认栽吃炸弹！'
-                            : '🃏 当前无合法可出牌，请点右侧按钮摸 1 张牌！'
+                            ? '💥 手中无 +2/+4 可叠，可点【元宝拆弹】减半或认栽吃炸弹！'
+                            : '🃏 当前无合法可出牌，可点【元宝改色】扭转颜色或摸 1 张牌！'
                           : '🔥 轮到你出牌！高亮牌可直接打出（不限时思考）'
                         : `等待 ${activeUno?.name ?? '对手'} 出牌……`}
-                    </span>
+                    </div>
+                    {unoMySlot && (unoMySlot.goldHandReduction > 0 || unoMySlot.defuseCharges > 0 || unoMySlot.isSummitLeader || unoMySlot.hasSummitMark) && (
+                      <div className="flex flex-wrap gap-1.5 text-[10px] font-black">
+                        {unoMySlot.isSummitLeader && (
+                          <span className="rounded-full border border-amber-300/50 bg-amber-500/20 px-2 py-0.5 text-amber-200">
+                            👑 登顶先手（起手 -1 牌 + 先手出牌）
+                          </span>
+                        )}
+                        {unoMySlot.hasSummitMark && (
+                          <span className="rounded-full border border-emerald-300/50 bg-emerald-500/20 px-2 py-0.5 text-emerald-200">
+                            🏅 登顶印记（起手 -1 牌叠加）
+                          </span>
+                        )}
+                        {unoMySlot.goldHandReduction > 0 && (
+                          <span className="rounded-full border border-yellow-300/50 bg-yellow-500/20 px-2 py-0.5 text-yellow-200">
+                            💰 元宝减牌 -{unoMySlot.goldHandReduction}
+                          </span>
+                        )}
+                        {unoMySlot.defuseCharges > 0 && (
+                          <span className="rounded-full border border-cyan-300/50 bg-cyan-500/20 px-2 py-0.5 text-cyan-200">
+                            🛡️ 元宝拆弹/改色：剩 {unoMySlot.defuseCharges} 次（不消耗回合）
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    disabled={!isMyTurn}
-                    aria-label={
-                      finale.bombStack > 0
-                        ? `认栽吃 +${finale.bombStack} 张炸弹罚牌`
-                        : '摸 1 张 UNO 牌'
-                    }
-                    onClick={() => {
-                      setPendingWildCardUid(null);
-                      sendAction({ type: 'FINALE_ACTION', action: 'UNO_DRAW' });
-                    }}
-                    className={`rounded-xl px-3.5 py-1.5 text-xs font-black text-white transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                      mustDraw
-                        ? 'animate-pulse bg-rose-500 ring-2 ring-yellow-200 shadow-[0_0_24px_rgba(244,63,94,0.85)] hover:bg-rose-400'
-                        : 'bg-rose-600 hover:bg-rose-500'
-                    }`}
-                  >
-                    {finale.bombStack > 0 ? `认栽吃 +${finale.bombStack} 炸弹` : '摸 1 张牌'}
-                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {unoMySlot && unoMySlot.defuseCharges > 0 && (
+                      <button
+                        type="button"
+                        disabled={!canGoldDefuse}
+                        aria-label={
+                          finale.bombStack > 0
+                            ? `发动元宝拆弹，将炸弹从 +${finale.bombStack} 削减至 +${Math.floor(finale.bombStack / 2)}`
+                            : '发动元宝改色，选择新的场上颜色'
+                        }
+                        onClick={() => {
+                          setPendingWildCardUid(null);
+                          if (finale.bombStack > 0) {
+                            setPendingDefuseColorPicker(false);
+                            sendAction({ type: 'FINALE_ACTION', action: 'UNO_GOLD_DEFUSE' });
+                          } else {
+                            setPendingDefuseColorPicker((v) => !v);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                          canGoldDefuse && mustDraw
+                            ? 'border-cyan-200 bg-cyan-500 text-stone-950 shadow-[0_0_20px_rgba(34,211,238,0.65)] hover:bg-cyan-400'
+                            : 'border-cyan-400/70 bg-cyan-600/30 text-cyan-100 hover:bg-cyan-500/45'
+                        }`}
+                      >
+                        <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                        {finale.bombStack > 0
+                          ? `元宝拆弹(+${finale.bombStack}→+${Math.floor(finale.bombStack / 2)} · 剩${unoMySlot.defuseCharges})`
+                          : `元宝改色(剩${unoMySlot.defuseCharges}次)`}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!isMyTurn}
+                      aria-label={
+                        finale.bombStack > 0
+                          ? `认栽吃 +${finale.bombStack} 张炸弹罚牌`
+                          : '摸 1 张 UNO 牌'
+                      }
+                      onClick={() => {
+                        setPendingWildCardUid(null);
+                        setPendingDefuseColorPicker(false);
+                        sendAction({ type: 'FINALE_ACTION', action: 'UNO_DRAW' });
+                      }}
+                      className={`rounded-xl px-3.5 py-1.5 text-xs font-black text-white transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                        mustDraw
+                          ? 'animate-pulse bg-rose-500 ring-2 ring-yellow-200 shadow-[0_0_24px_rgba(244,63,94,0.85)] hover:bg-rose-400'
+                          : 'bg-rose-600 hover:bg-rose-500'
+                      }`}
+                    >
+                      {finale.bombStack > 0 ? `认栽吃 +${finale.bombStack} 炸弹` : '摸 1 张牌'}
+                    </button>
+                  </div>
                 </div>
+
+                {/* Inline Gold-Defuse 4-Color Picker (when bombStack === 0) */}
+                {isMyTurn && pendingDefuseColorPicker && finale.bombStack === 0 && unoDefuseCharges > 0 && (
+                  <div
+                    role="group"
+                    aria-label="选择元宝改色的目标颜色"
+                    className="mb-3 rounded-2xl border-2 border-cyan-300/80 bg-gradient-to-r from-cyan-950/90 via-sky-950/90 to-indigo-950/90 p-3 shadow-[0_0_24px_rgba(34,211,238,0.3)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-cyan-100">
+                        🎨 发动【元宝改色】（不消耗回合）：请选择要切换到的新颜色：
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="取消元宝改色"
+                        onClick={() => setPendingDefuseColorPicker(false)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-300/40 bg-black/40 px-2 py-0.5 text-[11px] font-bold text-cyan-200 hover:bg-black/60"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" /> 取消
+                      </button>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {UNO_COLOR_ORDER.map((c) => {
+                        const isSameColor = c === finale.activeColor;
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            disabled={isSameColor}
+                            aria-label={
+                              isSameColor
+                                ? `${UNO_COLOR_ZH[c]}（当前已是该颜色）`
+                                : `使用元宝改色将当前颜色切换为${UNO_COLOR_ZH[c]}`
+                            }
+                            onClick={() => {
+                              setPendingDefuseColorPicker(false);
+                              sendAction({
+                                type: 'FINALE_ACTION',
+                                action: 'UNO_GOLD_DEFUSE',
+                                chosenColor: c,
+                              });
+                            }}
+                            className={`flex items-center justify-center gap-2 rounded-xl border-2 px-3 py-2.5 text-sm font-black shadow-md transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 ${UNO_COLOR_PILL[c].button}`}
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 rounded-full border border-white/80 ${UNO_COLOR_PILL[c].swatch}`}
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {UNO_COLOR_ZH[c]}
+                              {isSameColor ? '（当前）' : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Inline +4 Wild 4-Color Big Button Selector (triggered on clicking a +4 card) */}
                 {isMyTurn && pendingWildCardUid && (
@@ -813,7 +1239,13 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                         key={card.uid}
                         type="button"
                         disabled={!canClick}
-                        title={canClick ? (card.color === 'wild' ? '点击后选择变色并打出 +4 超级炸弹' : `打出 ${card.label}`) : disabledReason}
+                        title={
+                          canClick
+                            ? card.color === 'wild'
+                              ? '点击后选择变色并打出 +4 超级炸弹'
+                              : `打出 ${card.label}`
+                            : disabledReason
+                        }
                         aria-label={
                           canClick
                             ? card.color === 'wild'
@@ -824,6 +1256,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                         aria-pressed={card.color === 'wild' ? isSelectedWild : undefined}
                         onClick={() => {
                           if (!canClick) return;
+                          setPendingDefuseColorPicker(false);
                           if (card.color === 'wild') {
                             setPendingWildCardUid((prev) => (prev === card.uid ? null : card.uid));
                             return;
@@ -857,7 +1290,16 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
         })()}
 
         {/* ==================== 3. BACARDI GUESS (百加得冰锐盲猜局) ==================== */}
-        {finale.id === 'bacardi_guess' && (
+        {finale.id === 'bacardi_guess' && (() => {
+          const revealRemainingMs = bacardiRevealEndsAt
+            ? Math.max(0, bacardiRevealEndsAt - nowMs)
+            : 0;
+          const revealTotalMs = Math.max(1000, finale.revealDurationMs || DEFAULT_BACARDI_REVEAL_MS);
+          const revealProgressPct = bacardiRevealEndsAt
+            ? Math.max(0, Math.min(100, (revealRemainingMs / revealTotalMs) * 100))
+            : 0;
+
+          return (
           <div className="mt-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-black/45 px-4 py-2.5 text-xs">
               <span className="font-black text-cyan-300">
@@ -868,45 +1310,123 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                     : '🥂 开盖干杯！揭晓真酿与特辣芥末毒酒！'}
               </span>
               <span className="font-bold text-amber-300">
-                {finale.stage === 'REVEAL' ? '🥂 开盖中…' : '不限时 · 全员完成后进入下一阶段'}
+                {finale.stage === 'REVEAL'
+                  ? bacardiRevealEndsAt
+                    ? `🥂 开盖结算 ${(revealRemainingMs / 1000).toFixed(1)}s`
+                    : '🥂 开盖中…'
+                  : '不限时 · 全员完成后进入下一阶段'}
               </span>
             </div>
 
-            {finale.stage !== 'REVEAL' && (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-cyan-400/25 bg-black/35 px-3 py-2 text-[11px]">
-                <span className="font-bold text-cyan-200">选手进度：</span>
+            {/* Bacardi REVEAL Winner Banner & Real Countdown Bar */}
+            {finale.stage === 'REVEAL' && (
+              <div className="rounded-2xl border-2 border-yellow-300/80 bg-gradient-to-r from-amber-500/25 via-yellow-400/20 to-emerald-500/25 p-3.5 shadow-[0_0_24px_rgba(250,204,21,0.3)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-black text-yellow-100">
+                    <Trophy className="h-5 w-5 animate-bounce text-yellow-300" aria-hidden="true" />
+                    <span>
+                      {bacardiRevealWinners.topNames.length > 0
+                        ? `🥂 开盖决胜：${bacardiRevealWinners.topNames.join(' / ')} 以 ${bacardiRevealWinners.topScore} 分斩获冠军！`
+                        : '🥂 正在开盖揭晓全部百加得冰锐真伪！'}
+                    </span>
+                  </div>
+                  {bacardiRevealEndsAt && (
+                    <span className="rounded-full bg-black/45 px-2.5 py-0.5 font-mono text-xs font-black text-amber-200">
+                      终局结算倒计时 {(revealRemainingMs / 1000).toFixed(1)}s
+                    </span>
+                  )}
+                </div>
+                {bacardiRevealEndsAt && (
+                  <div
+                    role="progressbar"
+                    aria-label="冰锐盲猜开盖倒计时"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(revealProgressPct)}
+                    className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-black/55 ring-1 ring-amber-300/35"
+                  >
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-amber-300 to-emerald-400 transition-[width] duration-75 ease-linear"
+                      style={{ width: `${revealProgressPct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Finalist Progress + Stacked Advantages & Gold Conversion */}
+            <div className="space-y-2 rounded-xl border border-cyan-400/25 bg-black/35 px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-cyan-200">
+                  {finale.stage === 'REVEAL' ? '选手得分：' : '选手进度：'}
+                </span>
                 {finale.finalists.map((f) => {
                   const isPeek = finale.stage === 'PEEK_AND_BLUFF';
                   const pending = isPeek ? !f.hasFinishedPeek : f.claimedBottleIndex === null;
                   const isSelf = f.playerId === meId;
+                  const isRevealWinner =
+                    finale.stage === 'REVEAL' && bacardiRevealWinners.ids.has(f.playerId);
                   return (
                     <span
                       key={f.playerId}
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold ${
-                        pending
-                          ? isSelf
-                            ? 'border-yellow-300 bg-amber-400/30 text-yellow-100'
-                            : 'border-cyan-300/80 bg-cyan-500/30 text-cyan-100'
-                          : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300/80'
+                      className={`inline-flex flex-wrap items-center gap-1 rounded-full border px-2.5 py-0.5 font-bold ${
+                        isRevealWinner
+                          ? 'border-yellow-300 bg-amber-400/30 text-yellow-100 shadow'
+                          : finale.stage !== 'REVEAL' && pending
+                            ? isSelf
+                              ? 'border-yellow-300 bg-amber-400/30 text-yellow-100'
+                              : 'border-cyan-300/80 bg-cyan-500/30 text-cyan-100'
+                            : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300/85'
                       }`}
                     >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${pending ? 'operator-ping bg-amber-300' : 'bg-emerald-400'}`}
-                        aria-hidden="true"
-                      />
-                      {isSelf ? '你' : f.name} ·{' '}
-                      {isPeek
-                        ? pending
-                          ? '⏳ 偷看中'
-                          : '✓ 已偷看'
-                        : pending
-                          ? '⏳ 抢瓶中'
-                          : '✓ 已抢瓶'}
+                      {finale.stage !== 'REVEAL' && (
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${pending ? 'operator-ping bg-amber-300' : 'bg-emerald-400'}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{isSelf ? '你' : f.name}</span>
+                      {f.isSummitLeader && <span className="text-amber-200">👑先手</span>}
+                      {f.hasSummitMark && <span className="text-emerald-200">🏅印记</span>}
+                      {f.goldBonusPeeks > 0 && (
+                        <span className="text-yellow-200">💰+{f.goldBonusPeeks}偷看</span>
+                      )}
+                      {f.sealCharges > 0 && finale.stage !== 'REVEAL' && (
+                        <span className="text-cyan-200">🛡️封条×{f.sealCharges}</span>
+                      )}
+                      <span>
+                        ·{' '}
+                        {finale.stage === 'REVEAL'
+                          ? `${f.score ?? 0}分${isRevealWinner ? ' 🏆' : ''}`
+                          : isPeek
+                            ? pending
+                              ? '⏳ 偷看中'
+                              : '✓ 已偷看'
+                            : pending
+                              ? '⏳ 抢瓶中'
+                              : '✓ 已抢瓶'}
+                      </span>
                     </span>
                   );
                 })}
               </div>
-            )}
+
+              {finale.isFinalist && finale.stage !== 'REVEAL' && (finale.goldBonusPeeksForMe > 0 || finale.sealChargesForMe > 0) && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-cyan-500/20 pt-1.5 text-[11px]">
+                  <span className="font-bold text-amber-200">💰 你的元宝加成：</span>
+                  {finale.goldBonusPeeksForMe > 0 && (
+                    <span className="rounded-full border border-yellow-300/50 bg-yellow-500/20 px-2 py-0.5 font-black text-yellow-200">
+                      额外偷看 +{finale.goldBonusPeeksForMe} 次
+                    </span>
+                  )}
+                  {finale.sealChargesForMe > 0 && (
+                    <span className="rounded-full border border-emerald-300/60 bg-emerald-500/20 px-2 py-0.5 font-black text-emerald-200">
+                      🛡️ 防鬼手锁定封条：剩 {finale.sealChargesForMe} 张（点酒瓶下方按钮贴封，免疫幽灵调包！）
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* 5 Bottles Row */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -921,55 +1441,96 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                   finale.isFinalist &&
                   finale.stage === 'CLAIM_BOTTLE' &&
                   (!b.claimedByPlayerId || b.claimedByPlayerId === meId);
+                const canSeal =
+                  finale.isFinalist &&
+                  finale.stage !== 'REVEAL' &&
+                  finale.sealChargesForMe > 0 &&
+                  !b.isSealed;
+                const isWinningBottle =
+                  finale.stage === 'REVEAL' &&
+                  Boolean(b.claimedByPlayerId && bacardiRevealWinners.ids.has(b.claimedByPlayerId));
                 return (
-                  <button
+                  <div
                     key={b.index}
-                    type="button"
-                    disabled={!canPeek && !canClaim}
-                    aria-label={`${b.index + 1}号瓶 ${b.colorName}${canPeek ? '，点击偷看标签' : canClaim ? '，点击抢下这瓶酒' : ''}`}
-                    onClick={() => {
-                      if (canPeek) {
-                        sendAction({ type: 'FINALE_ACTION', action: 'BACARDI_PEEK', bottleIndex: b.index });
-                      } else if (canClaim) {
-                        sendAction({ type: 'FINALE_ACTION', action: 'BACARDI_CLAIM', bottleIndex: b.index });
-                      }
-                    }}
-                    className={`flex flex-col items-center rounded-2xl border-2 p-3 text-center transition ${
-                      b.claimedByPlayerId === meId
-                        ? 'border-emerald-400 bg-emerald-950/40'
-                        : b.intelInvalidated
-                          ? 'border-fuchsia-400/75 bg-fuchsia-950/35'
-                          : canPeek || canClaim
-                            ? 'cursor-pointer border-amber-400/60 bg-black/40 hover:-translate-y-1 hover:border-amber-300'
-                            : 'border-stone-700 bg-black/35'
+                    className={`flex flex-col justify-between rounded-2xl border-2 p-2.5 text-center transition ${
+                      isWinningBottle
+                        ? 'border-yellow-300 bg-amber-500/25 shadow-[0_0_24px_rgba(250,204,21,0.45)] ring-2 ring-yellow-300/75'
+                        : b.claimedByPlayerId === meId
+                          ? 'border-emerald-400 bg-emerald-950/40'
+                          : b.isSealed
+                            ? 'border-amber-300/80 bg-amber-950/35'
+                            : b.intelInvalidated
+                              ? 'border-fuchsia-400/75 bg-fuchsia-950/35'
+                              : canPeek || canClaim
+                                ? 'border-amber-400/60 bg-black/40 hover:-translate-y-1 hover:border-amber-300'
+                                : 'border-stone-700 bg-black/35'
                     }`}
                   >
-                    <Wine className="h-10 w-10" style={{ color: b.colorHex }} aria-hidden="true" />
-                    <div className="mt-1.5 text-xs font-black text-amber-50">
-                      {b.index + 1}号 · {b.colorName}
-                    </div>
-                    {b.knownLabel ? (
-                      <div className="mt-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-200">
-                        {b.knownLabel} ({b.knownPoints}分)
+                    <button
+                      type="button"
+                      disabled={!canPeek && !canClaim}
+                      aria-label={`${b.index + 1}号瓶 ${b.colorName}${b.isSealed ? '，已贴防鬼手封条' : ''}${canPeek ? '，点击偷看标签' : canClaim ? '，点击抢下这瓶酒' : ''}`}
+                      onClick={() => {
+                        if (canPeek) {
+                          sendAction({ type: 'FINALE_ACTION', action: 'BACARDI_PEEK', bottleIndex: b.index });
+                        } else if (canClaim) {
+                          sendAction({ type: 'FINALE_ACTION', action: 'BACARDI_CLAIM', bottleIndex: b.index });
+                        }
+                      }}
+                      className={`flex flex-1 flex-col items-center p-1 text-center ${
+                        canPeek || canClaim ? 'cursor-pointer' : 'cursor-default'
+                      }`}
+                    >
+                      <Wine className="h-10 w-10" style={{ color: b.colorHex }} aria-hidden="true" />
+                      <div className="mt-1.5 text-xs font-black text-amber-50">
+                        {b.index + 1}号 · {b.colorName}
                       </div>
-                    ) : b.intelInvalidated ? (
-                      <div className="mt-1 rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-black text-fuchsia-200">
-                        ❓ 已被幽灵调包（情报失效）
-                      </div>
-                    ) : (
-                      <div className="mt-1 text-[10px] text-stone-400">❓ 未偷看</div>
+                      {b.isSealed && (
+                        <div className="mt-1 inline-flex items-center gap-0.5 rounded-full border border-amber-300/70 bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-black text-amber-100">
+                          <Shield className="h-2.5 w-2.5" aria-hidden="true" />
+                          防鬼封条{b.sealedByName ? `·${b.sealedByName}` : ''}
+                        </div>
+                      )}
+                      {b.knownLabel ? (
+                        <div className="mt-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-black text-amber-200">
+                          {b.knownLabel} ({b.knownPoints}分)
+                        </div>
+                      ) : b.intelInvalidated ? (
+                        <div className="mt-1 rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-black text-fuchsia-200">
+                          ❓ 已被幽灵调包（情报失效）
+                        </div>
+                      ) : (
+                        <div className="mt-1 text-[10px] text-stone-400">❓ 未偷看</div>
+                      )}
+                      {b.claimedByName && (
+                        <div className="mt-1.5 rounded-full bg-cyan-500/25 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                          {isWinningBottle ? '🏆 ' : ''}已锁定：{b.claimedByName}
+                        </div>
+                      )}
+                      {canPeek && <span className="mt-1 text-[10px] font-bold text-amber-300">点击偷看</span>}
+                      {finale.isFinalist && finale.stage === 'PEEK_AND_BLUFF' && alreadyPeeked && (
+                        <span className="mt-1 text-[10px] text-emerald-300">✓ 已偷看</span>
+                      )}
+                      {canClaim && <span className="mt-1 text-[10px] font-bold text-emerald-300">点击抢瓶!</span>}
+                    </button>
+
+                    {canSeal && (
+                      <button
+                        type="button"
+                        aria-label={`为 ${b.index + 1} 号瓶 ${b.colorName} 贴上防鬼手锁定封条`}
+                        onClick={() =>
+                          sendAction({
+                            type: 'FINALE_ACTION',
+                            action: 'BACARDI_SEAL_BOTTLE',
+                            bottleIndex: b.index,
+                          })
+                        }
+                        className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-lg border border-emerald-400/70 bg-emerald-600/30 px-2 py-1 text-[10px] font-black text-emerald-100 transition hover:bg-emerald-500/45"
+                      >
+                        <Shield className="h-3 w-3" aria-hidden="true" /> 贴防鬼手封条
+                      </button>
                     )}
-                    {b.claimedByName && (
-                      <div className="mt-1.5 rounded-full bg-cyan-500/25 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
-                        已锁定：{b.claimedByName}
-                      </div>
-                    )}
-                    {canPeek && <span className="mt-1 text-[10px] text-amber-300">点击偷看</span>}
-                    {finale.isFinalist && finale.stage === 'PEEK_AND_BLUFF' && alreadyPeeked && (
-                      <span className="mt-1 text-[10px] text-emerald-300">✓ 已偷看</span>
-                    )}
-                    {canClaim && <span className="mt-1 text-[10px] text-emerald-300">点击抢瓶!</span>}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -1034,16 +1595,34 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* ==================== GHOST INTERFERENCE PANEL ==================== */}
-        {finale.isGhost && (
+        {finale.isGhost && (() => {
+          const showdownUnlocked =
+            finale.id === 'showdown' ? finale.finalists.filter((f) => !f.locked) : [];
+          const effectiveShowdownGhostTarget =
+            finale.id === 'showdown'
+              ? showdownUnlocked.find((f) => f.playerId === ghostTargetId) ?? showdownUnlocked[0] ?? null
+              : null;
+
+          const bacardiShuffleEligible =
+            finale.id === 'bacardi_guess'
+              ? finale.bottles.filter((b) => !b.claimedByPlayerId && !b.isSealed)
+              : [];
+          const bacardiHasOnlyShuffle =
+            finale.id === 'bacardi_guess' &&
+            finale.myGhostCards.length > 0 &&
+            finale.myGhostCards.every((gc) => gc.kind === 'GHOST_SHUFFLE_TWO');
+
+          return (
           <div className="mt-5 rounded-2xl border-2 border-purple-400/60 bg-purple-950/45 p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-sm font-black text-purple-200">
                 <Ghost className="h-4 w-4 text-purple-300" aria-hidden="true" /> 场外捣乱幽灵席位（拒绝挂机，搞乱决赛！）
               </h3>
-              <span className="text-xs text-purple-300">剩余捣乱卡：{finale.myGhostCards.length} 张</span>
+              <span className="text-xs text-purple-300">剩余高光捣乱卡：{finale.myGhostCards.length} 张</span>
             </div>
 
             {finale.myGhostCards.length === 0 ? (
@@ -1051,20 +1630,27 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
             ) : (
               <div className="mt-3 space-y-2.5">
                 {finale.id === 'showdown' && (
-                  <div className="flex items-center gap-2 text-xs text-purple-100">
-                    <label htmlFor="ghost-showdown-target">选择要坑害的决赛选手：</label>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-purple-100">
+                    <label htmlFor="ghost-showdown-target">选择要坑害的未锁牌选手：</label>
                     <select
                       id="ghost-showdown-target"
-                      value={ghostTargetId || finale.finalistIds[0] || ''}
+                      value={effectiveShowdownGhostTarget?.playerId ?? ''}
+                      disabled={showdownUnlocked.length === 0}
                       onChange={(e) => setGhostTargetId(e.target.value)}
-                      className="rounded-lg border border-purple-400/40 bg-black/50 px-2.5 py-1 text-xs"
+                      className="rounded-lg border border-purple-400/40 bg-black/50 px-2.5 py-1 text-xs disabled:opacity-50"
                     >
                       {finale.finalists.map((f) => (
-                        <option key={f.playerId} value={f.playerId}>
+                        <option key={f.playerId} value={f.playerId} disabled={f.locked}>
                           {f.name}
+                          {f.locked ? '（🔒已锁牌，免疫幽灵）' : ''}
                         </option>
                       ))}
                     </select>
+                    {showdownUnlocked.length === 0 && (
+                      <span className="text-[11px] font-bold text-amber-300">
+                        全部决赛选手均已锁牌，幽灵无法再掀牌或调包！
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -1103,11 +1689,16 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       onChange={(e) => setGhostBottleA(Number(e.target.value))}
                       className="rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs"
                     >
-                      {finale.bottles.map((b) => (
-                        <option key={b.index} value={b.index}>
-                          {b.index + 1} 号瓶·{b.colorName}{b.claimedByName ? '（已锁定）' : ''}
-                        </option>
-                      ))}
+                      {finale.bottles.map((b) => {
+                        const blocked = Boolean(b.claimedByPlayerId || b.isSealed);
+                        return (
+                          <option key={b.index} value={b.index} disabled={bacardiHasOnlyShuffle && blocked}>
+                            {b.index + 1} 号瓶·{b.colorName}
+                            {b.claimedByName ? '（已锁定）' : ''}
+                            {b.isSealed ? '（🛡️已贴封条）' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                     <label htmlFor="ghost-bottle-b">调包酒瓶 B：</label>
                     <select
@@ -1116,44 +1707,103 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                       onChange={(e) => setGhostBottleB(Number(e.target.value))}
                       className="rounded-lg border border-purple-400/40 bg-black/50 px-2 py-1 text-xs"
                     >
-                      {finale.bottles.map((b) => (
-                        <option key={b.index} value={b.index}>
-                          {b.index + 1} 号瓶·{b.colorName}{b.claimedByName ? '（已锁定）' : ''}
-                        </option>
-                      ))}
+                      {finale.bottles.map((b) => {
+                        const blocked = Boolean(b.claimedByPlayerId || b.isSealed);
+                        return (
+                          <option key={b.index} value={b.index} disabled={bacardiHasOnlyShuffle && blocked}>
+                            {b.index + 1} 号瓶·{b.colorName}
+                            {b.claimedByName ? '（已锁定）' : ''}
+                            {b.isSealed ? '（🛡️已贴封条）' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                 )}
 
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {finale.myGhostCards.map((gc) => (
-                    <button
-                      key={gc.uid}
-                      type="button"
-                      aria-label={`发动幽灵捣乱卡 ${gc.name}`}
-                      onClick={() =>
-                        sendAction({
-                          type: 'GHOST_INTERFERE',
-                          ghostCardUid: gc.uid,
-                          targetPlayerId: ghostTargetId || finale.finalistIds[0],
-                          chosenColor: finale.id === 'uno_bomb' ? ghostUnoColor : undefined,
-                          bottleIndex: ghostBottleA,
-                          secondBottleIndex: ghostBottleB,
-                        })
+                  {finale.myGhostCards.map((gc) => {
+                    let disabledReason: string | null = null;
+
+                    if (finale.id === 'showdown') {
+                      if (finale.stage === 'REVEAL') {
+                        disabledReason = '已进入摊牌阶段，无法再干扰';
+                      } else if (!effectiveShowdownGhostTarget) {
+                        disabledReason = '所有决赛选手均已锁牌，免疫幽灵掀牌/调包';
+                      } else if (
+                        gc.kind === 'GHOST_REVEAL' &&
+                        effectiveShowdownGhostTarget.visibleCards.length >=
+                          effectiveShowdownGhostTarget.handCount
+                      ) {
+                        disabledReason = `${effectiveShowdownGhostTarget.name} 的底牌已全部亮出，请换一名未锁牌目标`;
                       }
-                      className="flex flex-col items-start rounded-xl border border-fuchsia-400/60 bg-fuchsia-900/40 p-3 text-left transition hover:bg-fuchsia-800/55"
-                    >
-                      <span className="flex items-center gap-1 text-xs font-black text-fuchsia-100">
-                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> {gc.name}
-                      </span>
-                      <span className="mt-1 text-[11px] text-purple-200/85">{gc.description}</span>
-                    </button>
-                  ))}
+                    } else if (finale.id === 'uno_bomb') {
+                      if (gc.kind === 'GHOST_ADD_BOMB' && finale.bombStack <= 0) {
+                        disabledReason = '当前场上无激活中的定时炸弹（需选手打出 +2/+4 后才可火上浇油）';
+                      }
+                    } else if (finale.id === 'bacardi_guess') {
+                      if (finale.stage === 'REVEAL') {
+                        disabledReason = '已开盖揭晓，无法再干扰';
+                      } else if (gc.kind === 'GHOST_SHUFFLE_TWO') {
+                        const bottleA = finale.bottles[ghostBottleA];
+                        const bottleB = finale.bottles[ghostBottleB];
+                        if (bacardiShuffleEligible.length < 2) {
+                          disabledReason = '未锁定且未贴封条的酒瓶不足 2 瓶，无法发动鬼手调包';
+                        } else if (ghostBottleA === ghostBottleB) {
+                          disabledReason = '请为酒瓶 A 与 B 选择两瓶不同的酒瓶';
+                        } else if (
+                          bottleA?.claimedByPlayerId ||
+                          bottleA?.isSealed ||
+                          bottleB?.claimedByPlayerId ||
+                          bottleB?.isSealed
+                        ) {
+                          disabledReason = '已锁定或贴有【防鬼手锁定封条】的酒瓶不可调包，请改选其他酒瓶';
+                        }
+                      }
+                    }
+
+                    const isDisabled = Boolean(disabledReason);
+
+                    return (
+                      <button
+                        key={gc.uid}
+                        type="button"
+                        disabled={isDisabled}
+                        title={disabledReason ?? gc.description}
+                        aria-label={`发动幽灵捣乱卡 ${gc.name}${disabledReason ? `（不可用：${disabledReason}）` : ''}`}
+                        onClick={() =>
+                          sendAction({
+                            type: 'GHOST_INTERFERE',
+                            ghostCardUid: gc.uid,
+                            targetPlayerId:
+                              finale.id === 'showdown'
+                                ? effectiveShowdownGhostTarget?.playerId
+                                : ghostTargetId || finale.finalistIds[0],
+                            chosenColor: finale.id === 'uno_bomb' ? ghostUnoColor : undefined,
+                            bottleIndex: ghostBottleA,
+                            secondBottleIndex: ghostBottleB,
+                          })
+                        }
+                        className="flex flex-col items-start rounded-xl border border-fuchsia-400/60 bg-fuchsia-900/40 p-3 text-left transition hover:bg-fuchsia-800/55 disabled:cursor-not-allowed disabled:border-stone-700 disabled:bg-stone-900/50 disabled:opacity-50"
+                      >
+                        <span className="flex items-center gap-1 text-xs font-black text-fuchsia-100">
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> {gc.name}
+                        </span>
+                        <span className="mt-1 text-[11px] text-purple-200/85">{gc.description}</span>
+                        {disabledReason && (
+                          <span className="mt-1.5 rounded-lg bg-black/45 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                            ⏳ {disabledReason}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

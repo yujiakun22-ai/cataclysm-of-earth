@@ -1,5 +1,18 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Eye, Lightbulb, Moon, Play, Shield, Sparkles, Trophy, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  Clock,
+  Coins,
+  Eye,
+  Lightbulb,
+  Moon,
+  Play,
+  Shield,
+  Sparkles,
+  Store,
+  Trophy,
+  Zap,
+} from 'lucide-react';
 import { ROLE_DEFINITIONS, type ClientGameView, type SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 import { buildPawnStyleMap } from '../canvas/pawnStyles';
@@ -143,7 +156,15 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             {intr.attackerName} 使用【{intr.sourceLabel}】攻击了 {intr.defenderName}！
           </h2>
           <p className="mt-1.5 text-xs text-stone-300">
-            展博铁律：遭攻击必须在<strong>弃光全部手牌</strong>或<strong>说出真心话（+2元宝，强制暴露 1 条真实情报）</strong>之间二选一！
+            {intr.truthGoldReward > 0 ? (
+              <>
+                展博铁律：遭攻击必须在<strong>弃光全部手牌</strong>或<strong>说出真心话（+{intr.truthGoldReward} 元宝，强制暴露 1 条新层级真实情报）</strong>之间二选一！
+              </>
+            ) : (
+              <>
+                展博铁律：遭攻击必须在<strong>弃光全部手牌</strong>或<strong>说出真心话（免伤，但你的情报已满层或身份已公开，不再额外给元宝）</strong>之间二选一！
+              </>
+            )}
           </p>
 
           {intr.partyTruthQuestion && (
@@ -156,7 +177,10 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/50 px-3 py-2 text-[11px] text-emerald-100">
               <span className="flex items-center gap-1.5">
                 <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-                <strong>萌新锦囊：</strong>前期手牌比秘密值钱，优先选右边【说出真心话】免伤还能白拿 +2 元宝！
+                <strong>萌新锦囊：</strong>
+                {intr.truthGoldReward > 0
+                  ? `前期手牌比秘密值钱，优先选右边【说出真心话】免伤还能白拿 +${intr.truthGoldReward} 元宝！`
+                  : '当前情报已满层或身份已公开，选右边【说出真心话】仍可无损保牌免伤（但不再额外获得元宝）！'}
               </span>
               <button
                 type="button"
@@ -189,13 +213,23 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
 
                 <button
                   type="button"
-                  aria-label="说出真心话免疫伤害并公开下一层真实情报"
+                  aria-label={
+                    intr.truthGoldReward > 0
+                      ? `说出真心话免疫伤害并获得 ${intr.truthGoldReward} 元宝`
+                      : '说出真心话免疫伤害（无额外元宝）'
+                  }
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'TRUTH' })}
                   className="flex flex-col items-start rounded-2xl border border-amber-400/70 bg-gradient-to-br from-amber-500/25 to-orange-600/25 p-4 text-left transition hover:brightness-115"
                 >
-                  <span className="text-sm font-black text-amber-200">💬 说出真心话（+2 元宝）</span>
+                  <span className="text-sm font-black text-amber-200">
+                    {intr.truthGoldReward > 0
+                      ? `💬 说出真心话（+${intr.truthGoldReward} 元宝）`
+                      : '💬 说出真心话（仅免伤 · 无额外元宝）'}
+                  </span>
                   <span className="mt-1 text-xs text-amber-100/80">
-                    免疫伤害并获 +2 金元宝，但系统会向全场公开你的下一层真实秘密情报！
+                    {intr.truthGoldReward > 0
+                      ? `免疫伤害并获 +${intr.truthGoldReward} 金元宝，系统会向全场公开你的下一层真实秘密情报！`
+                      : '免疫本次伤害并保住手牌；因你的真实情报已满层或身份已公开，本次不再额外奖励元宝。'}
                   </span>
                 </button>
               </div>
@@ -204,13 +238,20 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               {intr.canFakeTruth && (
                 <button
                   type="button"
-                  aria-label="发动瞒天过海伪造假真心话"
+                  aria-label={
+                    intr.truthGoldReward > 0
+                      ? `发动瞒天过海伪造假真心话并获得 ${intr.truthGoldReward} 元宝`
+                      : '发动瞒天过海伪造假真心话（无额外元宝）'
+                  }
                   onClick={() => sendAction({ type: 'DEFEND_CHOICE', choice: 'FAKE_TRUTH' })}
                   className="flex w-full items-center justify-between rounded-2xl border-2 border-yellow-400 bg-gradient-to-r from-yellow-500/30 via-amber-500/25 to-orange-500/30 p-3.5 text-left transition hover:brightness-115"
                 >
                   <div>
                     <div className="flex items-center gap-1.5 text-sm font-black text-yellow-200">
-                      <Sparkles className="h-4 w-4" aria-hidden="true" /> 🎭 发动【瞒天过海】：伪造假真心话（+2 元宝）
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />{' '}
+                      {intr.truthGoldReward > 0
+                        ? `🎭 发动【瞒天过海】：伪造假真心话（+${intr.truthGoldReward} 元宝）`
+                        : '🎭 发动【瞒天过海】：伪造假真心话（仅免伤 · 无额外元宝）'}
                     </div>
                     <div className="mt-0.5 text-xs text-yellow-100/85">
                       消耗手牌中的【瞒天过海】，向全场播报一条天衣无缝的虚假情报误导推理！
@@ -342,10 +383,90 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
     );
   }
 
+  // 2.5 Optional Rent / Shop Tile Choice Modal (Phase 2 Economy)
+  if (
+    view.phase === 'DAY_TURN_MAIN' &&
+    view.pendingTileChoice &&
+    me &&
+    view.pendingTileChoice.playerId === me.playerId
+  ) {
+    const choice = view.pendingTileChoice;
+    const myGold = myPublic?.gold ?? 0;
+    const canAfford = myGold >= choice.cost;
+    const isShop = choice.tileType === 'shop';
+
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tile-choice-title"
+          className="wood-panel w-full max-w-lg rounded-3xl border-2 border-amber-400/70 p-6 shadow-2xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-black text-amber-200">
+              <Store className="h-3.5 w-3.5" aria-hidden="true" />
+              {isShop ? '营地补给铺 · 可选消费' : '无主关隘地皮 · 可选占领'}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-3 py-1 text-xs font-bold text-amber-300">
+              <Coins className="h-3.5 w-3.5" aria-hidden="true" /> 当前元宝：{myGold}
+            </span>
+          </div>
+
+          <h2 id="tile-choice-title" className="mt-4 text-xl font-black text-amber-100">
+            第 {choice.stepNumber} 格 · {isShop ? '是否消耗元宝补给？' : '是否买下关隘当房东？'}
+          </h2>
+          <p className="mt-1.5 text-xs text-stone-300">
+            你可以自由决定是否花 <strong>{choice.cost} 元宝</strong>触发落点格效果，或选择跳过保留元宝用于大冒险、指认或终局兑换。
+          </p>
+
+          <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={!canAfford}
+              aria-label={`${choice.buyLabel}，消耗 ${choice.cost} 元宝`}
+              onClick={() => sendAction({ type: 'TILE_CHOICE', choice: 'buy' })}
+              className="flex flex-col items-start rounded-2xl border-2 border-amber-400/75 bg-gradient-to-br from-amber-500/25 to-orange-600/25 p-4 text-left transition hover:brightness-115 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <span className="flex w-full items-center justify-between gap-2 text-sm font-black text-amber-100">
+                <span>{choice.buyLabel}</span>
+                <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[11px] text-amber-200">
+                  -{choice.cost} 元宝
+                </span>
+              </span>
+              <span className="mt-1.5 text-xs leading-relaxed text-amber-100/85">
+                {canAfford ? choice.buyDescription : `当前元宝不足 ${choice.cost} 个，无法购买。`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-label={choice.skipLabel}
+              onClick={() => sendAction({ type: 'TILE_CHOICE', choice: 'skip' })}
+              className="flex flex-col items-start rounded-2xl border border-stone-500/60 bg-stone-900/90 p-4 text-left transition hover:border-amber-300/70 hover:bg-stone-800/90"
+            >
+              <span className="flex w-full items-center justify-between gap-2 text-sm font-black text-stone-100">
+                <span>{choice.skipLabel}</span>
+                <span className="rounded-full bg-stone-700/70 px-2 py-0.5 text-[11px] text-stone-300">
+                  不花钱
+                </span>
+              </span>
+              <span className="mt-1.5 text-xs leading-relaxed text-stone-400">
+                {choice.skipDescription}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 3. Night Action Modal (Enhanced with Elder Thunder Kill / Mage Insight / Ranger Swap!)
   if (view.phase === 'NIGHT_ACTION' && me && me.canActNight) {
     const role = ROLE_DEFINITIONS[me.roleId];
     const needsTarget = ['assassin', 'thief', 'immortal_elder', 'mage', 'demon_ranger'].includes(me.roleId);
+    const elderThunderOnCooldown = me.roleId === 'immortal_elder' && me.elderThunderCooldown > 0;
+    const rangerSkillOnCooldown = me.roleId === 'demon_ranger' && me.rangerNightSkillCooldown > 0;
     const rankedNight = rankPlayersByProgress(view.players);
     const rawTargetList = me.roleId === 'mage' ? alivePlayers : aliveOthers;
     const targetList = [...rawTargetList].sort(
@@ -405,6 +526,30 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-indigo-200/80">{role.nightSkillDesc}</p>
           <p className="mt-1 text-[11px] text-emerald-300">✨ 完成夜间身份行动，天亮后额外奖励 +2 张混装手牌！</p>
+
+          {elderThunderOnCooldown && (
+            <div
+              role="status"
+              className="mt-3 flex items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-950/45 px-3 py-2 text-xs font-bold text-amber-200"
+            >
+              <Clock className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>
+                【天雷诛杀】冷却中（剩余 {me.elderThunderCooldown} 个黑夜），本夜请使用【天眼查验】或选择【蛰伏】。
+              </span>
+            </div>
+          )}
+
+          {rangerSkillOnCooldown && (
+            <div
+              role="status"
+              className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-400/45 bg-emerald-950/45 px-3 py-2 text-xs font-bold text-emerald-200"
+            >
+              <Clock className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>
+                【侠影潜行】与【疾风换位】共享冷却中（剩余 {me.rangerNightSkillCooldown} 个黑夜），本夜请选择【蛰伏】蓄力！
+              </span>
+            </div>
+          )}
 
           {!seenTips.includes('night') && (
             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-100">
@@ -467,7 +612,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
           <div className="mt-5 flex flex-wrap gap-2.5">
             <button
               type="button"
-              aria-label={`发动夜间主技能 ${role.nightSkillName}`}
+              disabled={rangerSkillOnCooldown}
+              aria-label={
+                rangerSkillOnCooldown
+                  ? `${role.nightSkillName} 冷却中，剩余 ${me.rangerNightSkillCooldown} 个黑夜`
+                  : `发动夜间主技能 ${role.nightSkillName}`
+              }
               onClick={() =>
                 sendAction({
                   type: 'NIGHT_SKILL',
@@ -475,16 +625,23 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                   targetPlayerId: needsTarget ? selected : undefined,
                 })
               }
-              className="flex-1 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 px-3 py-3 text-xs font-black text-white shadow-lg transition hover:brightness-110"
+              className="flex-1 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 px-3 py-3 text-xs font-black text-white shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              发动【{role.nightSkillName}】
+              {rangerSkillOnCooldown
+                ? `【${role.nightSkillName}】(冷却 ${me.rangerNightSkillCooldown} 夜)`
+                : `发动【${role.nightSkillName}】`}
             </button>
 
             {/* Secondary specialized night skills */}
             {me.roleId === 'immortal_elder' && (
               <button
                 type="button"
-                aria-label="发动天雷诛杀（3 点破盾重创）"
+                disabled={elderThunderOnCooldown || !selected}
+                aria-label={
+                  elderThunderOnCooldown
+                    ? `天雷诛杀冷却中，剩余 ${me.elderThunderCooldown} 个黑夜`
+                    : '发动天雷诛杀（3 点破盾重创）'
+                }
                 onClick={() =>
                   sendAction({
                     type: 'NIGHT_SKILL',
@@ -492,10 +649,13 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                     targetPlayerId: selected,
                   })
                 }
-                title="高风险剧版铁律：指中杀手/魔王造成 3 点破盾重创并公开曝光其真身；若误劈法师或好人将失去全部手牌且微醺！"
-                className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 px-3 py-3 text-xs font-black text-stone-950 shadow-lg hover:brightness-110"
+                title="高风险剧版铁律（1 个黑夜冷却）：劈中杀手/魔王造成 3 点破盾重创并公开曝光其真身；劈中中立灰道盗贼仅查验不触发误劈惩罚；误劈正道好人将失去全部手牌且微醺！"
+                className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 px-3 py-3 text-xs font-black text-stone-950 shadow-lg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <Zap className="h-3.5 w-3.5" aria-hidden="true" /> 天雷诛杀(3伤破盾)
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                {elderThunderOnCooldown
+                  ? `天雷诛杀(冷却 ${me.elderThunderCooldown} 夜)`
+                  : '天雷诛杀(3伤破盾)'}
               </button>
             )}
 
@@ -513,7 +673,12 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             {me.roleId === 'demon_ranger' && (
               <button
                 type="button"
-                aria-label="发动疾风换位（与目标互换棋盘位置）"
+                disabled={rangerSkillOnCooldown || !selected}
+                aria-label={
+                  rangerSkillOnCooldown
+                    ? `疾风换位冷却中，剩余 ${me.rangerNightSkillCooldown} 个黑夜`
+                    : '发动疾风换位（与目标互换棋盘位置）'
+                }
                 onClick={() =>
                   sendAction({
                     type: 'NIGHT_SKILL',
@@ -521,9 +686,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                     targetPlayerId: selected,
                   })
                 }
-                className="flex-1 rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-3 py-3 text-xs font-black text-emerald-200 hover:bg-emerald-500/30"
+                className="flex-1 rounded-xl border border-emerald-400/60 bg-emerald-500/20 px-3 py-3 text-xs font-black text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                疾风换位(与目标互换格)
+                {rangerSkillOnCooldown
+                  ? `疾风换位(冷却 ${me.rangerNightSkillCooldown} 夜)`
+                  : '疾风换位(与目标互换格)'}
               </button>
             )}
 
@@ -531,7 +698,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
               type="button"
               aria-label="跳过本轮夜间行动选择蛰伏"
               onClick={() => sendAction({ type: 'NIGHT_SKILL', skillAction: 'SKIP' })}
-              className="rounded-xl border border-slate-600 px-4 py-3 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              className={`rounded-xl px-4 py-3 text-xs font-semibold transition ${
+                rangerSkillOnCooldown
+                  ? 'border-2 border-emerald-300 bg-emerald-600/35 font-black text-emerald-100 hover:bg-emerald-600/50'
+                  : 'border border-slate-600 text-slate-300 hover:bg-slate-800'
+              }`}
             >
               蛰伏
             </button>
