@@ -147,4 +147,4 @@ export const BOARD_TILES: BoardTile[] = CLIMB_TRACK.map((item, idx) => {
 
 export const TOTAL_BOARD_TILES = BOARD_TILES.length; // 60
 export const SUMMIT_TILE_INDEX = BOARD_TILES.length - 1; // 59
-export const DEFAULT_MAX_ROUNDS = 22;
+export const DEFAULT_MAX_ROUNDS = 0; // 0 = 不限制回合数（房主可在建房大厅按需设限）

@@ -772,8 +772,21 @@ export function GameView({ view }: GameViewProps) {
                 <Moon className="h-3 w-3" /> 黑桃黑夜
               </span>
             </div>
-            <span className="pr-1 text-xs font-black text-[#e6cca0]">
-              第 {view.round}/{view.maxRounds} 轮
+            <span
+              className={`pr-1 text-xs font-black ${
+                view.maxRounds > 0 && view.round >= view.maxRounds
+                  ? 'text-amber-300'
+                  : 'text-[#e6cca0]'
+              }`}
+              title={
+                view.maxRounds > 0
+                  ? `本局设定最大 ${view.maxRounds} 轮，达到上限若无人登顶将直接开启终局`
+                  : '本局不限制轮数，率先登顶或成为唯一存活者触发终局'
+              }
+            >
+              {view.maxRounds > 0
+                ? `第 ${view.round}/${view.maxRounds} 轮${view.round >= view.maxRounds ? ' · 终轮' : ''}`
+                : `第 ${view.round} 轮`}
             </span>
           </div>
 

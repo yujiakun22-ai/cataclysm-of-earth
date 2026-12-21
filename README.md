@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/Stack-TypeScript%20Monorepo-3178c6?style=flat-square)](#技术架构与目录结构)
 [![Frontend](https://img.shields.io/badge/Client-React%2019%20%2B%20Three.js%203D%20%2B%202.5D%20HUD-38bdf8?style=flat-square)](#真-3d-乐高创界山沙盘与-25d-实体桌游体验)
 [![Backend](https://img.shields.io/badge/Server-Fastify%20%2B%20Socket.IO%20%2F%20PeerJS%20P2P-34d399?style=flat-square)](#防作弊联机鲁棒性与可观测架构)
-[![Tests](https://img.shields.io/badge/Tests-32%20Unit%20%26%20WS%20%2F%20P2P%20Tests%20Passing-f59e0b?style=flat-square)](#本地开发与测试)
+[![Tests](https://img.shields.io/badge/Tests-35%20Unit%20%26%20WS%20%2F%20P2P%20Tests%20Passing-f59e0b?style=flat-square)](#本地开发与测试)
 [![Milestone](https://img.shields.io/badge/Progress-M1%20%E2%9C%94%20M2%20%E2%9C%94%20M3%20%E2%9C%94%203D%20%E2%9C%94%20Pages%20%E2%9C%94-a78bfa?style=flat-square)](#项目里程碑进展)
 
 ### 🎮 在线免费试玩（GitHub Pages · 零后端即开即玩）
@@ -39,7 +39,7 @@
    - 常规局第 4 轮起每 3 轮开启一次轮间密室（不限时，全员就绪后推进）：可秘密出价 1–5 元宝贿赂 AI 展博（偷窥下轮昼夜 / 定向砸迷宫 / 暗箱保底发锦囊，流拍返一半元宝）。
    - 逆风或踩过祭坛可签署 **【神鬼契约】**——放弃直登终点优先权，换取 **1 次免死上帝庇护 + 12 种传说隐藏攻击 4 选 2**（降维 0/1/2 异种骰、偷梁换柱、契约反噬、大地裂变·终极等）。
 5. **终局画风突变：飞跃创界山 3 款跨界决胜小游戏 + 全程幽灵互动**
-   - 首位未签契约者登上第 60 格【凛冬创界山巅】（或教学短局终点格）或达回合上限（标准局默认 22 轮）时，领跑的 2–4 名存活者晋级决赛圈，随机（或房主钦定）切入 3 款跨界小游戏之一决出唯一冠军：
+   - 首位未签契约者登上第 60 格【凛冬创界山巅】（或教学短局终点格；若存活玩家全员签约则自动解除契约门禁）或达到房主自设回合上限（**默认不限制轮数**，建房大厅可选 `不限制 / 18 / 22 / 26` 或自定义 `5–99` 轮）时，领跑的 2–4 名存活者晋级决赛圈，随机（或房主钦定）切入 3 款跨界小游戏之一决出唯一冠军：
      - **极速创界梭哈**：带入原手牌扑克，换底牌、加注、锁牌摊牌比牌型；
      - **UNO 炸弹大逃杀**：轮流叠加 `+2/+4` 定时炸弹（不限时思考），清手牌夺冠、满 9 张爆仓出局；
      - **百加得冰锐盲猜局**：5 瓶冰锐暗藏蓝莓真酿(+100) 与特辣芥末毒酒(-50)，偷看、放话忽悠、抢酒开盖！
@@ -140,7 +140,7 @@ npm run dev
 npm run build
 npm run typecheck
 
-# 4. 运行全部 32 项单元测试与 Socket.IO / P2P 协调器集成测试
+# 4. 运行全部 35 项单元测试与 Socket.IO / P2P 协调器集成测试
 npm test
 ```
 

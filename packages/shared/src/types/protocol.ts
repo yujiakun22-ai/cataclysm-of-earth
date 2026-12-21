@@ -33,7 +33,7 @@ export const RoomConfigUpdateSchema = z.object({
   enableSandbox: z.boolean().optional(),
   botSpeed: BotSpeedSchema.optional(),
   preferredFinale: FinaleMinigamePreferenceSchema.optional(),
-  maxRounds: z.number().int().min(8).max(30).optional(),
+  maxRounds: z.union([z.literal(0), z.number().int().min(5).max(99)]).optional(),
   progressivePacing: z.boolean().optional(),
 });
 

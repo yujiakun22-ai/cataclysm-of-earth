@@ -83,6 +83,7 @@ export function LobbyView() {
     }
   });
   const [busyAction, setBusyAction] = useState(false);
+  const [customRoundsInput, setCustomRoundsInput] = useState('');
   const completedLessons = loadCompletedLessons();
   const nextRecommended: SoloLessonId = !completedLessons.includes(1)
     ? 1
@@ -473,25 +474,81 @@ export function LobbyView() {
               </div>
 
               <div>
-                <label className="text-xs text-slate-300">
-                  对局回合上限（60 格山脉默认 22 轮）
-                </label>
-                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                  {([18, 22, 26] as const).map((r) => (
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs text-slate-300">
+                    对局回合上限（默认不限制）
+                  </label>
+                  <span className="text-[11px] font-bold text-amber-300">
+                    {view.config.maxRounds > 0 ? `当前：${view.config.maxRounds} 轮` : '当前：不限制'}
+                  </span>
+                </div>
+                <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+                  {([0, 18, 22, 26] as const).map((r) => (
                     <button
                       key={r}
                       disabled={!isHost}
-                      onClick={() => updateConfig({ maxRounds: r })}
+                      onClick={() => {
+                        setCustomRoundsInput(r > 0 ? String(r) : '');
+                        updateConfig({ maxRounds: r });
+                      }}
                       className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
                         view.config.maxRounds === r
                           ? 'bg-[#c89748] text-slate-950'
                           : 'bg-[#17212e] text-slate-300 hover:bg-[#223042]'
                       } disabled:opacity-60`}
                     >
-                      {r} 轮{r === 22 ? ' (推荐)' : ''}
+                      {r === 0 ? '不限制' : `${r} 轮`}
                     </button>
                   ))}
                 </div>
+                {isHost && (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={5}
+                      max={99}
+                      value={customRoundsInput}
+                      onChange={(e) => setCustomRoundsInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter') return;
+                        const trimmed = customRoundsInput.trim();
+                        if (!trimmed || trimmed === '0') {
+                          setCustomRoundsInput('');
+                          updateConfig({ maxRounds: 0 });
+                          return;
+                        }
+                        const parsed = Number.parseInt(trimmed, 10);
+                        if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 99) {
+                          updateConfig({ maxRounds: parsed });
+                        } else {
+                          showToast('自定义回合上限需为 5–99 的整数，留空或填 0 表示不限制', 'error');
+                        }
+                      }}
+                      placeholder="自定义 5–99 轮（留空则不限制）"
+                      className="min-w-0 flex-1 rounded-lg border border-slate-600/50 bg-[#0f1722] px-2.5 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = customRoundsInput.trim();
+                        if (!trimmed || trimmed === '0') {
+                          setCustomRoundsInput('');
+                          updateConfig({ maxRounds: 0 });
+                          return;
+                        }
+                        const parsed = Number.parseInt(trimmed, 10);
+                        if (Number.isInteger(parsed) && parsed >= 5 && parsed <= 99) {
+                          updateConfig({ maxRounds: parsed });
+                        } else {
+                          showToast('自定义回合上限需为 5–99 的整数，留空或填 0 表示不限制', 'error');
+                        }
+                      }}
+                      className="rounded-lg bg-[#223042] px-2.5 py-1 text-[11px] font-bold text-slate-200 transition hover:bg-[#2d4057]"
+                    >
+                      应用
+                    </button>
+                  </div>
+                )}
               </div>
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-500/15 bg-black/25 p-3">

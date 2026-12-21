@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BOARD_TILES, ELDER_THUNDER_DAMAGE } from '@cataclysm/shared';
+import {
+  BOARD_TILES,
+  DEFAULT_MAX_ROUNDS,
+  ELDER_THUNDER_DAMAGE,
+  RoomConfigUpdateSchema,
+  SUMMIT_TILE_INDEX,
+} from '@cataclysm/shared';
 import { GameRoomEngine } from './gameEngine.js';
 import { logMatchAudit } from '../logger.js';
 import { projectRoomForViewer } from '../projector/viewProjector.js';
@@ -811,5 +817,108 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     expect(host.isConnected).toBe(false);
     expect(engine.tick(farFuture + 210_000)).toBe(true);
     expect(engine.state.phase).not.toBe('INTERRUPT_RESPONSE');
+  });
+
+  it('defaults to unlimited rounds in standard and solo lessons, and honors host-configured maxRounds cap', () => {
+    // 1. Default standard room and all 3 solo lessons have maxRounds = 0 (unlimited)
+    expect(DEFAULT_MAX_ROUNDS).toBe(0);
+    const std = new GameRoomEngine('UNLIM1', '房主', 'sock_u1', createSeededRng(1001));
+    const hostId = std.state.players[0].id;
+    expect(std.state.config.maxRounds).toBe(0);
+
+    for (const lesson of [1, 2, 3] as const) {
+      const solo = new GameRoomEngine(`UNL_L${lesson}`, '学员', `sock_ul${lesson}`, createSeededRng(1000 + lesson));
+      solo.configureSoloLesson(lesson);
+      expect(solo.state.config.maxRounds).toBe(0);
+    }
+
+    // Schema accepts 0 (unlimited) and 5..99, rejects negative / 1..4 / >=100
+    expect(RoomConfigUpdateSchema.safeParse({ maxRounds: 0 }).success).toBe(true);
+    expect(RoomConfigUpdateSchema.safeParse({ maxRounds: 5 }).success).toBe(true);
+    expect(RoomConfigUpdateSchema.safeParse({ maxRounds: 99 }).success).toBe(true);
+    expect(RoomConfigUpdateSchema.safeParse({ maxRounds: 4 }).success).toBe(false);
+    expect(RoomConfigUpdateSchema.safeParse({ maxRounds: 100 }).success).toBe(false);
+    expect(RoomConfigUpdateSchema.safeParse({ maxRounds: -1 }).success).toBe(false);
+
+    const skipChamberIfOpen = (eng: GameRoomEngine) => {
+      if (eng.state.phase === 'BRIBE_AND_PACT_WINDOW') {
+        for (const p of eng.state.players) eng.handleAction(p.id, { type: 'SKIP_WINDOW' });
+      }
+    };
+
+    // Unlimited room does NOT force finale when advancing past Round 22
+    std.updateConfig(hostId, { maxPlayers: 4, progressivePacing: false });
+    std.fillBots(hostId);
+    std.startGame(hostId);
+    std.state.round = 22;
+    std.state.timeOfDay = 'DAY';
+    std.state.phase = 'DAY_TURN_MAIN';
+    std.state.dayPlayersActedThisRound.clear();
+    std.state.activePlayerIndex = 0;
+    for (const p of std.state.players) std.handleAction(p.id, { type: 'END_DAY_TURN' });
+    skipChamberIfOpen(std);
+    expect(std.state.round).toBe(23);
+    expect(std.state.phase).not.toBe('FINALE_MINIGAME');
+    expect(std.state.phase).not.toBe('GAME_OVER');
+
+    // 2. Host-configured maxRounds triggers final-round warning and forces finale after the cap
+    const capped = new GameRoomEngine('CAP001', '房主', 'sock_c1', createSeededRng(1002));
+    const capHostId = capped.state.players[0].id;
+    expect(capped.updateConfig(capHostId, { maxPlayers: 4, maxRounds: 10, progressivePacing: false }).ok).toBe(true);
+    capped.fillBots(capHostId);
+    capped.startGame(capHostId);
+    expect(projectRoomForViewer(capped.state, capHostId, false).maxRounds).toBe(10);
+
+    // Advance from Round 9 -> Round 10 (logs final-round warning, stays in normal play)
+    capped.state.round = 9;
+    capped.state.timeOfDay = 'NIGHT';
+    capped.state.phase = 'NIGHT_ACTION';
+    for (const p of capped.state.players) p.nightSubmission = null;
+    for (const p of capped.state.players) capped.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    skipChamberIfOpen(capped);
+    expect(capped.state.round).toBe(10);
+    expect(capped.state.phase).not.toBe('FINALE_MINIGAME');
+    expect(capped.state.logs.some((l) => l.text.includes('最后 1 轮'))).toBe(true);
+
+    // Advance past Round 10 -> triggers FINALE_MINIGAME via finishByMaxRounds
+    capped.state.timeOfDay = 'NIGHT';
+    capped.state.phase = 'NIGHT_ACTION';
+    for (const p of capped.state.players) p.nightSubmission = null;
+    for (const p of capped.state.players) capped.handleAction(p.id, { type: 'NIGHT_SKILL', skillAction: 'SKIP' });
+    skipChamberIfOpen(capped);
+    expect(capped.state.phase).toBe('FINALE_MINIGAME');
+  });
+
+  it('shatters the pact summit gate when all surviving players have signed a pact so unlimited games cannot deadlock', () => {
+    const engine = new GameRoomEngine('PACTDL', '房主', 'sock_p1', createSeededRng(1003));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { maxPlayers: 4 });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    const p0 = engine.state.players[0];
+    const p1 = engine.state.players[1];
+    // While p1 is alive & unpacted, pacted p0 is still blocked at SUMMIT_TILE_INDEX - 1
+    p0.hasPact = true;
+    p1.hasPact = false;
+    p0.position = SUMMIT_TILE_INDEX - 1;
+    p0.isTipsy = false;
+    p0.isCursedDice = false;
+    engine.state.activePlayerIndex = 0;
+    engine.state.phase = 'DAY_TURN_MAIN';
+    (engine as unknown as { rng: () => number }).rng = () => 0.5; // D20 roll -> positive steps
+
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(SUMMIT_TILE_INDEX - 1);
+    expect(engine.state.phase).toBe('DAY_TURN_MAIN');
+
+    // Once every surviving player has signed a pact, the gate shatters and p0 can summit cleanly
+    for (const p of engine.state.players) {
+      if (p.isAlive) p.hasPact = true;
+    }
+    p0.dayHasActedPrimary = false;
+    expect(engine.handleAction(p0.id, { type: 'DAY_ROLL_D20' }).ok).toBe(true);
+    expect(p0.position).toBe(SUMMIT_TILE_INDEX);
+    expect(engine.state.phase).toBe('FINALE_MINIGAME');
   });
 });

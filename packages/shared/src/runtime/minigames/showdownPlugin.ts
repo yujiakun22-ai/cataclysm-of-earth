@@ -212,7 +212,7 @@ export class ShowdownFinaleSession implements FinaleSession {
     for (const s of this.slots) {
       for (const c of s.hand) c.revealed = true;
     }
-    this.revealEndMs = now + 3500;
+    this.revealEndMs = now + 5500;
   }
 
   public tick(now: number, playersById: Map<string, ServerPlayerState>): { changed: boolean; logs: string[] } {

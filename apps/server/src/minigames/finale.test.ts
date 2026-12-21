@@ -169,4 +169,20 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     expect(engine.state.phase).toBe('GAME_OVER');
     expect(engine.state.winnerIds).toHaveLength(1);
   });
+
+  it('throttles AI ticks in Showdown finale according to botSpeed while still finishing reveal promptly', () => {
+    const engine = new GameRoomEngine('FIN004', '房主', 's4', createSeededRng(40));
+    const hostId = engine.state.players[0].id;
+    engine.updateConfig(hostId, { preferredFinale: 'showdown', botSpeed: 'normal' });
+    engine.fillBots(hostId);
+    engine.startGame(hostId);
+
+    engine.triggerChuangjieFinale(hostId, '测试节流');
+    expect(engine.state.phase).toBe('FINALE_MINIGAME');
+
+    const base = Date.now();
+    // First tick runs 1 bot action; an immediate 350ms tick must be throttled under normal botSpeed (1200ms)
+    expect(engine.tick(base + 2000)).toBe(true);
+    expect(engine.tick(base + 2350)).toBe(false);
+  });
 });

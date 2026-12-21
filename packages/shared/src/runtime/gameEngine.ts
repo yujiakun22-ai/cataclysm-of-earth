@@ -220,6 +220,12 @@ export class GameRoomEngine {
     return Math.max(10, Math.min(SUMMIT_TILE_INDEX, this.state.config.goalTileIndex ?? SUMMIT_TILE_INDEX));
   }
 
+  private isPactSummitBlocked(player: ServerPlayerState): boolean {
+    if (!player.hasPact) return false;
+    // If every surviving player has signed a pact, shatter the gate so games without a round cap cannot deadlock.
+    return this.state.players.some((p) => p.isAlive && !p.hasPact);
+  }
+
   private recordActionBeam(opts: {
     from: ServerPlayerState;
     to?: ServerPlayerState;
@@ -315,19 +321,19 @@ export class GameRoomEngine {
     if (lesson === 1) {
       this.state.config.maxPlayers = 4;
       this.state.config.goalTileIndex = 19; // 第 20 格冲线
-      this.state.config.maxRounds = 6;
+      this.state.config.maxRounds = 0;
       this.state.config.preferredFinale = 'bacardi_guess';
       this.state.config.enableSandbox = false;
     } else if (lesson === 2) {
       this.state.config.maxPlayers = 4;
       this.state.config.goalTileIndex = 25; // 第 26 格冲线
-      this.state.config.maxRounds = 7;
+      this.state.config.maxRounds = 0;
       this.state.config.preferredFinale = 'uno_bomb';
       this.state.config.enableSandbox = false;
     } else {
       this.state.config.maxPlayers = 6;
       this.state.config.goalTileIndex = 29; // 第 30 格冲线
-      this.state.config.maxRounds = 8;
+      this.state.config.maxRounds = 0;
       this.state.config.preferredFinale = 'showdown';
       this.state.config.enableSandbox = true;
     }
@@ -832,7 +838,7 @@ export class GameRoomEngine {
     if (this.checkVictory()) return;
 
     this.state.round += 1;
-    if (this.state.round > this.state.config.maxRounds) {
+    if (this.state.config.maxRounds > 0 && this.state.round > this.state.config.maxRounds) {
       this.finishByMaxRounds();
       return;
     }
@@ -887,6 +893,14 @@ export class GameRoomEngine {
       this.state.activePlayerIndex = this.findFirstAliveIndex(0);
       this.beginDayTurnForActivePlayer();
       this.addLog(`【第 ${this.state.round} 轮 · 红桃白天】${ZHANBO_LINES.dayBreak}`, 'info', 'ZHANBO');
+    }
+
+    if (this.state.config.maxRounds > 0 && this.state.round === this.state.config.maxRounds) {
+      this.addLog(
+        `⏳ 本轮为房主设定的最后 1 轮（第 ${this.state.round}/${this.state.config.maxRounds} 轮），本轮结束后若无人登顶将直接开启【飞跃创界山】终局！`,
+        'gold',
+        'ZHANBO',
+      );
     }
   }
 
@@ -1117,6 +1131,14 @@ export class GameRoomEngine {
     player.pendingPactChoices = null;
     player.hasSkippedWindow = true;
     this.addLog(`${player.name} 踏入暗影祭坛！${ZHANBO_LINES.pactSigned}`, 'night', 'ZHANBO');
+    const aliveAfterPact = this.state.players.filter((p) => p.isAlive);
+    if (aliveAfterPact.length >= 2 && aliveAfterPact.every((p) => p.hasPact)) {
+      this.addLog(
+        '⛩️ 场上存活玩家已全员缔结【神鬼契约】，创界山终局门禁自动解除，任何人登顶即可开启决赛！',
+        'gold',
+        'ZHANBO',
+      );
+    }
     this.checkAllSkippedWindow();
     return { ok: true };
   }
@@ -1469,7 +1491,7 @@ export class GameRoomEngine {
       }
 
       if (movedTo === goalIdx) {
-        if (player.hasPact) {
+        if (this.isPactSummitBlocked(player)) {
           movedTo = goalIdx - 1;
           stoppedBy = 'pact_gate';
           this.addLog(
@@ -1636,7 +1658,7 @@ export class GameRoomEngine {
           player.position = Math.max(0, player.position - 1);
           this.addLog(`山腰落石！${player.name} 脚下一滑后退了 1 格！`, 'danger', 'ZHANBO');
         } else {
-          player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 2);
+          player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 2);
           this.addLog(`山腰顺风！${player.name} 借助上升气流猛冲 2 格！`, 'gold', 'ZHANBO');
         }
         break;
@@ -1868,7 +1890,7 @@ export class GameRoomEngine {
       }
       case 'stratagem_divert': {
         target!.position = Math.max(0, target!.position - 3);
-        player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 1);
+        player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 1);
         const movedBack = toTileBefore - target!.position;
         const movedFwd = player.position - fromTileBefore;
         this.recordActionBeam({
@@ -2069,7 +2091,7 @@ export class GameRoomEngine {
       }
       case 'chaos_treasure': {
         player.gold += 2;
-        player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 2);
+        player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 2);
         const moved = player.position - fromTileBefore;
         this.recordActionBeam({
           from: player,
@@ -2420,7 +2442,7 @@ export class GameRoomEngine {
 
     const fromTileBefore = player.position;
     if (mode === 'BOOST_SELF') {
-      player.position = Math.min(this.getGoalTileIndex() - (player.hasPact ? 1 : 0), player.position + 4);
+      player.position = Math.min(this.getGoalTileIndex() - (this.isPactSummitBlocked(player) ? 1 : 0), player.position + 4);
       player.hand.push(...this.drawCards(1, true));
       this.recordActionBeam({
         from: player,
@@ -3137,6 +3159,16 @@ export class GameRoomEngine {
           this.incrementQuest(p, 1);
         }
       }
+      if (!target.hasPact) {
+        const remainingAlive = this.state.players.filter((p) => p.isAlive);
+        if (remainingAlive.length >= 2 && remainingAlive.every((p) => p.hasPact)) {
+          this.addLog(
+            '⛩️ 场上已无未签契约的存活者，创界山终局门禁碎裂！契约者现可直接登顶触发决赛！',
+            'gold',
+            'ZHANBO',
+          );
+        }
+      }
       return;
     }
 
@@ -3309,11 +3341,14 @@ export class GameRoomEngine {
     }
 
     const goalIdx = this.getGoalTileIndex();
-    const summitWinner = alive.find((p) => !p.hasPact && p.position >= goalIdx);
+    const allAlivePacted = alive.every((p) => p.hasPact);
+    const summitWinner = alive.find((p) => (!p.hasPact || allAlivePacted) && p.position >= goalIdx);
     if (summitWinner) {
       return this.triggerChuangjieFinale(
         summitWinner.id,
-        `${summitWinner.name} 率先踏上第 ${goalIdx + 1} 格【${goalIdx === SUMMIT_TILE_INDEX ? '创界山巅' : '冲线终点'}】`,
+        allAlivePacted
+          ? `全员皆已缔结【神鬼契约】，山巅封印碎裂！${summitWinner.name} 率先踏上第 ${goalIdx + 1} 格【${goalIdx === SUMMIT_TILE_INDEX ? '创界山巅' : '冲线终点'}】`
+          : `${summitWinner.name} 率先踏上第 ${goalIdx + 1} 格【${goalIdx === SUMMIT_TILE_INDEX ? '创界山巅' : '冲线终点'}】`,
       );
     }
 
@@ -3356,7 +3391,7 @@ export class GameRoomEngine {
 
     // 0. Finale Minigame tick
     if (this.state.phase === 'FINALE_MINIGAME' && this.state.finale) {
-      if (this.state.config.botSpeed === 'paused') {
+      if (this.state.config.botSpeed === 'paused' || !this.canRunBotStep(now)) {
         return this.checkFinaleCompletion(now);
       }
       const playersMap = new Map(this.state.players.map((p) => [p.id, p]));

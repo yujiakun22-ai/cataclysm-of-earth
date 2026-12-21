@@ -199,6 +199,7 @@ export interface RoomConfig {
   enableSandbox: boolean;
   botSpeed: BotSpeedMode;
   preferredFinale: FinaleMinigameId | 'random';
+  /** 最大回合上限；0 表示不限制 */
   maxRounds: number;
   turnTimeoutSec: number;
   nightTimeoutSec: number;
@@ -342,6 +343,7 @@ export interface ClientGameView {
   roomCode: string;
   phase: GamePhase;
   round: number;
+  /** 最大回合上限；0 表示不限制 */
   maxRounds: number;
   timeOfDay: TimeOfDay;
   turnDirection: 1 | -1;
