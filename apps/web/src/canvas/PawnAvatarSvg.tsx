@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import type { PawnStyleId } from './pawnStyles';
 
 interface PawnPortraitProps {
   styleId: PawnStyleId;
   colorHex: string;
+  avatarUrl?: string | null;
   className?: string;
 }
 
@@ -116,7 +118,25 @@ function PawnHeadMarkup({ styleId, colorHex }: { styleId: PawnStyleId; colorHex:
  * Used inside the left Roster sidebar avatars so players can immediately link
  * each player row to their 3D/2.5D board figure.
  */
-export function PawnPortraitSvg({ styleId, colorHex, className }: PawnPortraitProps) {
+export function PawnPortraitSvg({ styleId, colorHex, avatarUrl, className }: PawnPortraitProps) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [avatarUrl]);
+
+  if (avatarUrl && !failed) {
+    return (
+      <img
+        src={avatarUrl}
+        alt=""
+        draggable={false}
+        onError={() => setFailed(true)}
+        className="h-full w-full rounded-full object-cover"
+      />
+    );
+  }
+
   return (
     <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
       <PawnHeadMarkup styleId={styleId} colorHex={colorHex} />

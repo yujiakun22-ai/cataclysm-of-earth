@@ -828,6 +828,7 @@ export function GameView({ view }: GameViewProps) {
               <PawnPortraitSvg
                 styleId={spotlightPawnStyle.id}
                 colorHex={turnHighlight.primaryOperator.colorHex}
+                avatarUrl={turnHighlight.primaryOperator.avatarUrl}
                 className="h-[88%] w-[88%]"
               />
               <span

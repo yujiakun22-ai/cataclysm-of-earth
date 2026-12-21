@@ -1,13 +1,32 @@
 import { ROLE_IDS } from './game.js';
 import { z } from 'zod';
 
+const SERVER_AVATAR_URL_RE = /^\/api\/avatars\/[a-f0-9]{16,64}\.(webp|png|jpg)$/;
+const DATA_AVATAR_URL_RE = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+
+export function isValidAvatarUrl(value: string): boolean {
+  if (SERVER_AVATAR_URL_RE.test(value)) return true;
+  if (value.length <= 32_000 && DATA_AVATAR_URL_RE.test(value)) return true;
+  return false;
+}
+
+export const AvatarUrlSchema = z
+  .string()
+  .trim()
+  .max(32_000)
+  .refine(isValidAvatarUrl, '头像格式无效或体积过大')
+  .nullable()
+  .optional();
+
 export const RoomCreateSchema = z.object({
   playerName: z.string().trim().min(1).max(16),
+  avatarUrl: AvatarUrlSchema,
 });
 
 export const SoloPracticeCreateSchema = z.object({
   playerName: z.string().trim().min(1).max(16),
   lesson: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  avatarUrl: AvatarUrlSchema,
 });
 
 export const RoomJoinSchema = z.object({
@@ -15,6 +34,11 @@ export const RoomJoinSchema = z.object({
   playerName: z.string().trim().min(1).max(16),
   reconnectToken: z.string().optional(),
   asSpectator: z.boolean().optional(),
+  avatarUrl: AvatarUrlSchema,
+});
+
+export const PlayerAvatarUpdateSchema = z.object({
+  avatarUrl: AvatarUrlSchema,
 });
 
 export const FinaleMinigamePreferenceSchema = z.enum([
@@ -180,6 +204,7 @@ export const ChatSendSchema = z.object({
 export type RoomCreatePayload = z.infer<typeof RoomCreateSchema>;
 export type SoloPracticeCreatePayload = z.infer<typeof SoloPracticeCreateSchema>;
 export type RoomJoinPayload = z.infer<typeof RoomJoinSchema>;
+export type PlayerAvatarUpdatePayload = z.infer<typeof PlayerAvatarUpdateSchema>;
 export type RoomConfigUpdatePayload = z.infer<typeof RoomConfigUpdateSchema>;
 export type GameActionPayload = z.infer<typeof GameActionSchema>;
 export type ChatSendPayload = z.infer<typeof ChatSendSchema>;

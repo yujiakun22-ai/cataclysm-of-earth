@@ -4,6 +4,7 @@ set -euo pipefail
 APP_ROOT="/opt/cataclysm"
 APP_DIR="${APP_ROOT}/app"
 LOG_DIR="${APP_ROOT}/logs/matches"
+AVATAR_DIR="${APP_ROOT}/data/avatars"
 TARBALL="${APP_ROOT}/cataclysm-release.tar.gz"
 PUBLIC_PORT="28473"
 INTERNAL_PORT="18473"
@@ -23,7 +24,7 @@ pkill -f "npm install.*cataclysm" 2>/dev/null || true
 cd "${APP_DIR}"
 npm install --omit=dev --no-audit --no-fund --registry=https://registry.npmmirror.com --workspace=@cataclysm/shared --workspace=@cataclysm/server
 
-mkdir -p "${LOG_DIR}"
+mkdir -p "${LOG_DIR}" "${AVATAR_DIR}"
 chown -R cataclysm:cataclysm "${APP_ROOT}"
 
 echo "[4/6] Writing hardened systemd unit /etc/systemd/system/cataclysm-game.service..."
@@ -43,6 +44,7 @@ Environment=HOST=127.0.0.1
 Environment=PORT=${INTERNAL_PORT}
 Environment=WEB_DIST_DIR=${APP_DIR}/apps/web/dist
 Environment=MATCH_LOG_DIR=${LOG_DIR}
+Environment=AVATAR_DIR=${AVATAR_DIR}
 Environment=MAX_ROOMS=25
 Environment=MAX_CONN_PER_IP=16
 ExecStart=/usr/bin/node ${APP_DIR}/apps/server/dist/index.js
@@ -53,7 +55,7 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=${APP_ROOT}/logs
+ReadWritePaths=${APP_ROOT}/logs ${APP_ROOT}/data
 ProtectHome=true
 ProtectControlGroups=true
 ProtectKernelTunables=true
@@ -81,7 +83,7 @@ server {
     server_name _;
 
     server_tokens off;
-    client_max_body_size 64k;
+    client_max_body_size 128k;
     limit_conn cataclysm_conn 20;
 
     add_header X-Content-Type-Options "nosniff" always;
@@ -116,6 +118,14 @@ server {
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
+    }
+
+    location /api/ {
+        limit_req zone=cataclysm_req burst=20 nodelay;
+        proxy_pass http://127.0.0.1:${INTERNAL_PORT};
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
     }
 
     location = /health {

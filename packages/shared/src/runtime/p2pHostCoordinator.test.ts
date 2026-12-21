@@ -73,4 +73,35 @@ describe('BrowserHostCoordinator (GitHub Pages Local + WebRTC P2P Host)', () => 
     const afterRejoinSnap = coord.buildSnapshots().find((s) => s.targetConnId === 'conn_guest_2')!.view;
     expect(afterRejoinSnap.me?.roleId).toBe(guestView.me?.roleId);
   });
+
+  it('syncs custom data-URL avatars across P2P host and guests and supports live room:avatar updates', () => {
+    const sampleDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XQAAAAASUVORK5CYII=';
+    const coord = new BrowserHostCoordinator('P2PAV1', '房主', seededRng(88), {}, sampleDataUrl);
+
+    const joinRes = coord.handlePeerRequest('conn_g1', 'room:join', {
+      roomCode: 'P2PAV1',
+      playerName: '好友A',
+      avatarUrl: sampleDataUrl,
+    });
+    expect(joinRes.response?.ok).toBe(true);
+
+    const snaps = coord.buildSnapshots();
+    const guestView = snaps.find((s) => s.targetConnId === 'conn_g1')!.view;
+    expect(guestView.players[0].avatarUrl).toBe(sampleDataUrl);
+    expect(guestView.players[1].avatarUrl).toBe(sampleDataUrl);
+
+    // Reject invalid SVG avatar URL
+    const badRes = coord.handlePeerRequest('conn_g1', 'room:avatar', {
+      avatarUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    });
+    expect(badRes.response?.ok).toBe(false);
+
+    // Clear guest avatar live
+    const clearRes = coord.handlePeerRequest('conn_g1', 'room:avatar', { avatarUrl: null });
+    expect(clearRes.response?.ok).toBe(true);
+    expect(clearRes.changed).toBe(true);
+    const afterClear = coord.buildSnapshots().find((s) => s.targetConnId === 'HOST')!.view;
+    expect(afterClear.players[1].avatarUrl).toBeUndefined();
+  });
 });

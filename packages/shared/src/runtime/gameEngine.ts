@@ -85,7 +85,14 @@ export class GameRoomEngine {
   private logger: EngineLogger;
   private lastBotStepMs = 0;
 
-  constructor(roomCode: string, hostName: string, hostSocketId: string | null, rng: () => number = Math.random, logger: EngineLogger = {}) {
+  constructor(
+    roomCode: string,
+    hostName: string,
+    hostSocketId: string | null,
+    rng: () => number = Math.random,
+    logger: EngineLogger = {},
+    hostAvatarUrl: string | null = null,
+  ) {
     this.rng = rng;
     this.logger = logger;
     const defaultConfig: RoomConfig = {
@@ -103,7 +110,7 @@ export class GameRoomEngine {
       progressivePacing: true,
     };
 
-    const host = this.createPlayer(hostName, hostSocketId, true, false, 0);
+    const host = this.createPlayer(hostName, hostSocketId, true, false, 0, hostAvatarUrl);
 
     const tiles: ServerRoomState['tiles'] = {};
     for (const t of BOARD_TILES) {
@@ -159,11 +166,13 @@ export class GameRoomEngine {
     isHost: boolean,
     isBot: boolean,
     colorIndex: number,
+    avatarUrl: string | null = null,
   ): ServerPlayerState {
     return {
       id: `p_${randomHex(4)}`,
       name,
       avatarSeed: `${name}_${colorIndex}`,
+      avatarUrl,
       reconnectToken: randomHex(12),
       socketId,
       isHost,
@@ -358,12 +367,16 @@ export class GameRoomEngine {
     socketId: string,
     reconnectToken?: string,
     asSpectator = false,
+    avatarUrl?: string | null,
   ): { ok: boolean; error?: string; player?: ServerPlayerState; isSpectator?: boolean } {
     if (reconnectToken) {
       const existing = this.state.players.find((p) => p.reconnectToken === reconnectToken);
       if (existing) {
         existing.socketId = socketId;
         existing.isConnected = true;
+        if (avatarUrl !== undefined) {
+          existing.avatarUrl = avatarUrl;
+        }
         this.ensureConnectedHost(existing);
         this.addLog(`${existing.name} 断线重连回到了茶几旁！`, 'info', 'SYSTEM');
         return { ok: true, player: existing, isSpectator: false };
@@ -386,10 +399,18 @@ export class GameRoomEngine {
       return { ok: false, error: '房间已满，可以选择观战模式进入。' };
     }
     const cleanName = name.trim() || `玩家${this.state.players.length + 1}`;
-    const player = this.createPlayer(cleanName, socketId, false, false, this.state.players.length);
+    const player = this.createPlayer(cleanName, socketId, false, false, this.state.players.length, avatarUrl ?? null);
     this.state.players.push(player);
     this.addLog(`${player.name} 加入了客厅牌局！`, 'info', 'SYSTEM');
     return { ok: true, player, isSpectator: false };
+  }
+
+  public updatePlayerAvatar(playerId: string, avatarUrl: string | null): EngineActionResult {
+    const p = this.state.players.find((x) => x.id === playerId);
+    if (!p) return { ok: false, error: '玩家不存在' };
+    if (p.isBot) return { ok: false, error: '无法修改 AI 机器人头像' };
+    p.avatarUrl = avatarUrl;
+    return { ok: true };
   }
 
   public handleDisconnect(socketId: string): void {

@@ -109,6 +109,7 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                 const isOperating = finale.stage === 'BET_AND_SWAP' && !f.locked;
                 const isDone = finale.stage === 'BET_AND_SWAP' && f.locked;
                 const hiddenCount = Math.max(0, f.handCount - f.visibleCards.length);
+                const fAvatarUrl = view.players.find((p) => p.id === f.playerId)?.avatarUrl;
                 return (
                   <div
                     key={f.playerId}
@@ -124,10 +125,18 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-2 font-black text-amber-50">
-                        <span
-                          className="inline-block h-3 w-3 rounded-full"
-                          style={{ backgroundColor: f.colorHex }}
-                        />
+                        {fAvatarUrl ? (
+                          <img
+                            src={fAvatarUrl}
+                            alt=""
+                            className="h-6 w-6 rounded-full border border-amber-300/70 object-cover"
+                          />
+                        ) : (
+                          <span
+                            className="inline-block h-3 w-3 rounded-full"
+                            style={{ backgroundColor: f.colorHex }}
+                          />
+                        )}
                         {f.name} {f.isSummitLeader && '👑登顶先手'}
                       </div>
                       <div className="flex items-center gap-2 text-amber-300">
@@ -289,10 +298,17 @@ export function FinaleArenaModal({ view }: FinaleArenaModalProps) {
                         </span>
                       )}
                       <div className="flex items-center gap-1.5">
-                        <span
-                          className="inline-block h-2 w-2 rounded-full"
-                          style={{ backgroundColor: f.colorHex }}
-                        />
+                        {(() => {
+                          const unoAvatar = view.players.find((p) => p.id === f.playerId)?.avatarUrl;
+                          return unoAvatar ? (
+                            <img src={unoAvatar} alt="" className="h-4 w-4 rounded-full object-cover" />
+                          ) : (
+                            <span
+                              className="inline-block h-2 w-2 rounded-full"
+                              style={{ backgroundColor: f.colorHex }}
+                            />
+                          );
+                        })()}
                         {f.name}
                       </div>
                       <div className="text-[11px] text-amber-300">

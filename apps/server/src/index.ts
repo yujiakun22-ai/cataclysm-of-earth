@@ -6,11 +6,18 @@ import { Server as IOServer } from 'socket.io';
 import {
   ChatSendSchema,
   GameActionSchema,
+  PlayerAvatarUpdateSchema,
   RoomConfigUpdateSchema,
   RoomCreateSchema,
   RoomJoinSchema,
   SoloPracticeCreateSchema,
 } from '@cataclysm/shared';
+import {
+  clearProfileAvatar,
+  getProfileAvatar,
+  readAvatarFile,
+  saveAvatarFile,
+} from './avatarStore.js';
 import { RoomManager } from './room/roomManager.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -28,7 +35,7 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 export async function createAppServer() {
-  const fastify = Fastify({ logger: false, bodyLimit: 64 * 1024 });
+  const fastify = Fastify({ logger: false, bodyLimit: 128 * 1024 });
   await fastify.register(cors, { origin: true });
 
   // Basic security headers on all HTTP responses
@@ -44,7 +51,7 @@ export async function createAppServer() {
 
   const io = new IOServer(fastify.server, {
     cors: { origin: true, credentials: true },
-    maxHttpBufferSize: 32 * 1024, // 32KB max payload per WebSocket message
+    maxHttpBufferSize: 64 * 1024, // 64KB max payload per WebSocket message
   });
 
   const roomManager = new RoomManager(io);
@@ -56,12 +63,50 @@ export async function createAppServer() {
     timestamp: Date.now(),
   }));
 
+  // Persistent custom player avatar APIs
+  fastify.post('/api/avatar', async (req, reply) => {
+    const body = (req.body ?? {}) as { dataUrl?: unknown; playerName?: unknown };
+    if (typeof body.dataUrl !== 'string') {
+      return reply.code(400).send({ ok: false, error: '缺少头像图片数据' });
+    }
+    const playerName = typeof body.playerName === 'string' ? body.playerName : undefined;
+    const saved = saveAvatarFile(body.dataUrl, playerName);
+    if (!saved.ok) {
+      return reply.code(400).send({ ok: false, error: saved.error });
+    }
+    return { ok: true, avatarUrl: saved.avatarUrl };
+  });
+
+  fastify.get('/api/avatars/:filename', async (req, reply) => {
+    const params = req.params as { filename?: string };
+    const found = params.filename ? readAvatarFile(params.filename) : null;
+    if (!found) {
+      return reply.code(404).send({ ok: false, error: '头像不存在' });
+    }
+    reply.type(found.contentType);
+    reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    return found.buffer;
+  });
+
+  fastify.get('/api/profile/avatar', async (req) => {
+    const query = (req.query ?? {}) as { name?: unknown };
+    const name = typeof query.name === 'string' ? query.name : '';
+    return { ok: true, avatarUrl: getProfileAvatar(name) };
+  });
+
+  fastify.delete('/api/profile/avatar', async (req) => {
+    const query = (req.query ?? {}) as { name?: unknown };
+    const name = typeof query.name === 'string' ? query.name : '';
+    clearProfileAvatar(name);
+    return { ok: true };
+  });
+
   // Optional production static file serving (when WEB_DIST_DIR is provided)
   const webDistDir = process.env.WEB_DIST_DIR ? path.resolve(process.env.WEB_DIST_DIR) : null;
   if (webDistDir && fs.existsSync(path.join(webDistDir, 'index.html'))) {
     fastify.get('/*', async (req, reply) => {
       const rawUrl = (req.url || '/').split('?')[0];
-      if (rawUrl.startsWith('/socket.io')) {
+      if (rawUrl.startsWith('/socket.io') || rawUrl.startsWith('/api/')) {
         return reply.callNotFound();
       }
       const cleanRel = rawUrl === '/' ? 'index.html' : rawUrl.replace(/^\/+/, '');
@@ -119,7 +164,7 @@ export async function createAppServer() {
         ack?.({ ok: false, error: '请输入 1-16 字的昵称' });
         return;
       }
-      ack?.(roomManager.createRoom(socket, parsed.data.playerName));
+      ack?.(roomManager.createRoom(socket, parsed.data.playerName, parsed.data.avatarUrl));
     });
 
     socket.on('room:start_solo_practice', (raw, ack?: (res: unknown) => void) => {
@@ -132,7 +177,14 @@ export async function createAppServer() {
         ack?.({ ok: false, error: '请输入 1-16 字的昵称' });
         return;
       }
-      ack?.(roomManager.createSoloPracticeRoom(socket, parsed.data.playerName, parsed.data.lesson));
+      ack?.(
+        roomManager.createSoloPracticeRoom(
+          socket,
+          parsed.data.playerName,
+          parsed.data.lesson,
+          parsed.data.avatarUrl,
+        ),
+      );
     });
 
     socket.on('room:join', (raw, ack?: (res: unknown) => void) => {
@@ -152,6 +204,7 @@ export async function createAppServer() {
           parsed.data.playerName,
           parsed.data.reconnectToken,
           parsed.data.asSpectator,
+          parsed.data.avatarUrl,
         ),
       );
     });
@@ -159,6 +212,16 @@ export async function createAppServer() {
     socket.on('room:ready', (_raw, ack?: (res: unknown) => void) => {
       if (!allowEvent()) return;
       ack?.(roomManager.handleToggleReady(socket));
+    });
+
+    socket.on('room:avatar', (raw, ack?: (res: unknown) => void) => {
+      if (!allowEvent()) return;
+      const parsed = PlayerAvatarUpdateSchema.safeParse(raw);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: '头像格式无效或体积过大' });
+        return;
+      }
+      ack?.(roomManager.handleUpdateAvatar(socket, parsed.data.avatarUrl ?? null));
     });
 
     socket.on('room:config', (raw, ack?: (res: unknown) => void) => {

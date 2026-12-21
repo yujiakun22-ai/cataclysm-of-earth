@@ -52,7 +52,7 @@ flowchart LR
 | **音效与氛围** | **原生 Web Audio API 零依赖合成引擎** (`soundEngine.ts`) | 实时合成掷骰、暴击、受击、红警报、昼夜切换与胜利音效，零外部音频资源加载延迟 |
 | **后端运行时** | **Node.js 22 + Fastify + Socket.IO** | 点对点下发经 `ViewProjector` 裁剪的隐私快照、内置单 IP 连接上限与事件频率限制 |
 | **状态校验与序列化** | **Zod** | 严格校验客户端发来的每一个出牌/指认/幽灵恶作剧/贿赂/夜间技能 Action |
-| **状态与运维日志** | **权威内存房态 + `journalctl` 业务流水 + `MATCH_LOG_DIR/<ROOM>.jsonl` 单局审计** | 零外部数据库依赖即可轻量部署；每局精确扣血、走格、黑夜结算与异常守卫自动滚动保留最近 50 局 |
+| **状态与运维日志** | **权威内存房态 + `AVATAR_DIR` 持久化头像存储 + `journalctl` / `MATCH_LOG_DIR/<ROOM>.jsonl` 审计** | 零外部数据库依赖即可轻量部署；玩家上传头像经魔数校验落盘去重并按昵称持久绑定，单局审计滚动保留最近 50 局 |
 
 ---
 
@@ -133,8 +133,9 @@ type GamePhase =
 
 | 方向 | 事件名 | 载荷示例 / 说明 |
 | :---: | :--- | :--- |
-| C → S | `room:create` / `room:join` | 创建/通过 6 位房间码加入，支持携带 `reconnectToken` 恢复会话 |
-| C → S | `room:config` | 房主配置：人数上限、是否启用隐藏昆仑奴、是否开启【真人真心话整活词库】、添加/移除 AI 机器人 |
+| C → S | `room:create` / `room:join` | 创建/通过 6 位房间码加入，支持携带 `reconnectToken` 恢复会话与 `avatarUrl` 自定义头像 |
+| C → S | `room:avatar` | 玩家在大厅或局内实时上传/更换/重置自定义头像（服务端自动同步广播给全房） |
+| C → S | `room:config` | 房主配置：人数上限、可选回合上限（默认不限）、是否启用隐藏昆仑奴、是否开启【真人真心话整活词库】、添加/移除 AI 机器人 |
 | C → S | `game:action` | 统一强校验动作入口：`ROLL_D20` / `PLAY_CARD` / `NIGHT_SKILL` / `DEFEND_CHOICE` (`DISCARD_ALL` \| `TRUTH`) / `TRIGGER_DARE` / `BRIBE_BID` / `SIGN_PACT` / `QTE_ANSWER` / `GHOST_INTERFERE` |
 | C → S | `chat:send` | 发送文字/快捷表情；服务端实时过 `TabooDetector`（昆仑奴禁发文字；命中“为什么”立刻向引擎注入 `ALARM_TRIGGERED` 事件！） |
 | S → C | `state:snapshot` | 经 `ViewProjector` 裁剪后的全量状态（建连/重连时发送） |
@@ -144,8 +145,9 @@ type GamePhase =
 
 ## 6. 关键工程子系统设计
 
-### 6.1 断线自动无感重连、房主移交与托管机制
+### 6.1 断线自动无感重连、房主移交、头像持久化与托管机制
 - 玩家创建/加入房间时，服务端签发 `reconnectToken` 存入浏览器 `localStorage`；网页刷新或手机切后台恢复连接时，前端自动携带 `reconnectToken` 静默回座，且本机推理笔记通过 `sessionStorage` 持久化不丢失。
+- **自定义头像双层持久化**：客户端上传任意图片后经 Canvas 自动 1:1 居中裁切至 `128×128` 并压缩为 WebP/JPEG（≤ 28 KB），同步写入本机 `localStorage`（`cataclysm_player_profile_v1`，退房不清除）；在权威服模式下同时 `POST /api/avatar` 经魔数与大小校验落盘至 `AVATAR_DIR`（内容哈希去重 + `profiles.json` 绑定昵称），下次登录或换端输入同昵称自动恢复并对外通过不可变缓存 `/api/avatars/:filename` 分发；P2P 模式下直接透传压缩 Data URL 跨端同步。
 - 原房主断线时，引擎自动将 `isHost` 移交至下一位在线真人玩家，杜绝大厅或结算页卡死；断线玩家的行动轮次由服务端温和托管兜底，回归后立即无缝接管。
 
 ### 6.2 跨界终局小游戏插件接口（Pluggable Minigame）

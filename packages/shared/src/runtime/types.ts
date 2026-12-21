@@ -36,6 +36,7 @@ export interface ServerPlayerState {
   id: string;
   name: string;
   avatarSeed: string;
+  avatarUrl: string | null;
   reconnectToken: string;
   socketId: string | null;
   isHost: boolean;

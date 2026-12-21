@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ChevronRight, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, X, Zap } from 'lucide-react';
+import { BookOpen, Camera, ChevronRight, Crown, Eye, History, Menu, MessageCircle, ScrollText, Send, Trash2, X, Zap } from 'lucide-react';
 import {
   ACCUSATION_COST, FRAGMENTS_PER_MARK, ROLE_DEFINITIONS,
   type ClientGameView, type PlayerPublicView, type RoleId,
@@ -82,10 +82,25 @@ function Dossier({ view, p, close }: ViewProps & { p: PlayerPublicView; close: (
     }
   };
   const rankedEntry = rankPlayersByProgress(view.players).byId.get(p.id);
+  const dossierStyle = buildPawnStyleMap(view.players).get(p.id);
   return (
     <Drawer left title={`${p.name} · 情报档案`} close={close}>
       <div className="space-y-4 text-xs leading-relaxed">
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#b8925e]/30 bg-black/30 p-3">
+          {dossierStyle && (
+            <span
+              className="avatar relative h-9 w-9 shrink-0"
+              style={{ backgroundColor: p.colorHex }}
+              aria-hidden="true"
+            >
+              <PawnPortraitSvg
+                styleId={dossierStyle.id}
+                colorHex={p.colorHex}
+                avatarUrl={p.avatarUrl}
+                className="h-[88%] w-[88%]"
+              />
+            </span>
+          )}
           <RankBadge
             rank={rankedEntry?.rank ?? null}
             isAlive={p.isAlive}
@@ -341,7 +356,7 @@ export function Roster({
               style={{ backgroundColor: p.colorHex }}
               aria-hidden="true"
             >
-              <PawnPortraitSvg styleId={pawnStyle.id} colorHex={p.colorHex} className="h-[88%] w-[88%]" />
+              <PawnPortraitSvg styleId={pawnStyle.id} colorHex={p.colorHex} avatarUrl={p.avatarUrl} className="h-[88%] w-[88%]" />
               {p.isHost && <Crown className="absolute -top-2 -left-1 fill-amber-400 text-amber-200" size={13}/>}
             </span>
             <span className="min-w-0 flex-1">
@@ -487,8 +502,10 @@ export function Feed({ view }: ViewProps) {
 
 export function TableMenu({ view }: ViewProps) {
   const [open, setOpen] = useState(false);
-  const { sendAction, setShowGuideModal } = useGameStore();
-  const host = view.players.find(p => p.id === view.me?.playerId)?.isHost;
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const { sendAction, setShowGuideModal, avatarUrl, avatarUploading, uploadAvatar, clearAvatar } = useGameStore();
+  const mePlayer = view.players.find(p => p.id === view.me?.playerId);
+  const host = Boolean(mePlayer?.isHost);
   return (
     <>
       <button className="flex items-center gap-1 rounded-lg border border-[#b8925e]/40 bg-[#121a24] px-3 py-1.5 text-xs font-bold text-[#efd8b0] hover:border-[#d8b47c] hover:bg-[#1c2735]"
@@ -497,6 +514,55 @@ export function TableMenu({ view }: ViewProps) {
         <button onClick={() => { setOpen(false); setShowGuideModal(true); }} className="flex items-center gap-2 font-bold text-amber-200">
           <BookOpen size={16}/> 玩法图鉴
         </button>
+        {mePlayer && (
+          <div className="mt-5 rounded-xl border border-amber-400/25 bg-black/30 p-3">
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                await uploadAvatar(f, mePlayer.name);
+              }}
+            />
+            <div className="mb-2 text-xs font-bold text-amber-200">我的头像（永久保存）</div>
+            <div className="flex items-center gap-3">
+              <div
+                className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-amber-300/60 text-sm font-black text-white"
+                style={{ backgroundColor: mePlayer.colorHex }}
+              >
+                {mePlayer.avatarUrl || avatarUrl ? (
+                  <img src={mePlayer.avatarUrl ?? avatarUrl ?? ''} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <span>{mePlayer.name.slice(0, 1)}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={avatarUploading}
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  <Camera size={14} /> {avatarUploading ? '上传中…' : '上传/更换头像'}
+                </button>
+                {(mePlayer.avatarUrl || avatarUrl) && (
+                  <button
+                    type="button"
+                    disabled={avatarUploading}
+                    onClick={() => void clearAvatar(mePlayer.name)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1.5 text-xs text-stone-300 hover:bg-white/10 disabled:opacity-50"
+                  >
+                    <Trash2 size={13} /> 恢复默认
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
         {host && view.players.some(p => p.isBot) && <>
           <h3 className="mt-6 mb-2">AI 调速</h3>
           <div className="grid grid-cols-4 gap-2">

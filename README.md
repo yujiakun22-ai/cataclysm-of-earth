@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/Stack-TypeScript%20Monorepo-3178c6?style=flat-square)](#技术架构与目录结构)
 [![Frontend](https://img.shields.io/badge/Client-React%2019%20%2B%20Three.js%203D%20%2B%202.5D%20HUD-38bdf8?style=flat-square)](#真-3d-乐高创界山沙盘与-25d-实体桌游体验)
 [![Backend](https://img.shields.io/badge/Server-Fastify%20%2B%20Socket.IO%20%2F%20PeerJS%20P2P-34d399?style=flat-square)](#防作弊联机鲁棒性与可观测架构)
-[![Tests](https://img.shields.io/badge/Tests-35%20Unit%20%26%20WS%20%2F%20P2P%20Tests%20Passing-f59e0b?style=flat-square)](#本地开发与测试)
+[![Tests](https://img.shields.io/badge/Tests-39%20Unit%20%26%20WS%20%2F%20P2P%20Tests%20Passing-f59e0b?style=flat-square)](#本地开发与测试)
 [![Milestone](https://img.shields.io/badge/Progress-M1%20%E2%9C%94%20M2%20%E2%9C%94%20M3%20%E2%9C%94%203D%20%E2%9C%94%20Pages%20%E2%9C%94-a78bfa?style=flat-square)](#项目里程碑进展)
 
 ### 🎮 在线免费试玩（GitHub Pages · 零后端即开即玩）
@@ -94,7 +94,7 @@
 ## 防作弊、联机鲁棒性与可观测架构
 
 - **服务端绝对权威 + Per-Socket 视野裁剪（`ViewProjector`）**：所有隐藏身份、牌堆顺序、对手手牌、精确血量与精确元宝、暗拍出价、神鬼隐藏暗牌、`瞒天过海` 真伪标记、灵魂拷问陷阱答案与冰锐盲猜标签均仅驻留服务端，按每个 Socket 连接独立裁剪下发，杜绝浏览器抓包透视；仅在 `GAME_OVER` 时统一揭晓全员身份与「本局黑幕大揭秘」。
-- **多人联机容错**：支持网页刷新/手机切后台自动无感重连回座（`reconnectToken`）、房主掉线自动移交给下一位在线真人、本机推理笔记 `sessionStorage` 持久化。
+- **多人联机容错与自定义头像持久化**：支持网页刷新/手机切后台自动无感重连回座（`reconnectToken`）、房主掉线自动移交给下一位在线真人、本机推理笔记 `sessionStorage` 持久化；支持玩家在大厅/房间/牌桌菜单自主上传头像（客户端自动 1:1 裁切与 WebP/JPEG 压缩、服务端严格魔数校验并落盘持久化至 `AVATAR_DIR`，配合本机 `localStorage` 档案，下次登录及换端重登均自动保持，同时兼容 P2P 联机同步）。
 - **双通道业务与机制审计日志**：服务端实时向 `stdout`（`journalctl`）输出房间生命周期与局内事件（`[ROOM:*]`、`[GAME:HP]`、`[GAME:MOVE]`、`[GAME:NIGHT_STEP]`、`[GAME:ANOMALY]`），并按房号滚动落盘至 `MATCH_LOG_DIR/<ROOM>.jsonl`（默认保留最近 50 局），方便快速复盘血量与状态机明细。
 - **生产部署纵深加固**：提供 [deploy/setup_aliyun.sh](deploy/setup_aliyun.sh) 与 [deploy/enable_basic_auth.sh](deploy/enable_basic_auth.sh)，支持非 root `systemd` 沙箱（`ProtectSystem=strict` + `ReadWritePaths=/opt/cataclysm/logs` / `MemoryMax=400M`）+ Nginx 非常规端口反代 + 单 IP 限流与并发上限 + 可选 HTTP Basic Auth 好友口令门禁。
 
@@ -140,7 +140,7 @@ npm run dev
 npm run build
 npm run typecheck
 
-# 4. 运行全部 35 项单元测试与 Socket.IO / P2P 协调器集成测试
+# 4. 运行全部 39 项单元测试与 Socket.IO / P2P 协调器集成测试
 npm test
 ```
 

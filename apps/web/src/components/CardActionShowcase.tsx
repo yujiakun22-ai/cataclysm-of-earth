@@ -184,6 +184,7 @@ export function CardActionShowcase({
                       <PawnPortraitSvg
                         styleId={fromStyle.id}
                         colorHex={fromPlayer?.colorHex ?? '#f59e0b'}
+                        avatarUrl={fromPlayer?.avatarUrl}
                         className="h-[88%] w-[88%]"
                       />
                     ) : (
@@ -225,6 +226,7 @@ export function CardActionShowcase({
                         <PawnPortraitSvg
                           styleId={toStyle.id}
                           colorHex={toPlayer?.colorHex ?? '#f43f5e'}
+                          avatarUrl={toPlayer?.avatarUrl}
                           className="h-[88%] w-[88%]"
                         />
                       ) : (

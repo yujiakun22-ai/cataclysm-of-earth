@@ -6,6 +6,7 @@ import type {
 } from '@cataclysm/shared';
 import { GameRoomEngine } from '../engine/gameEngine.js';
 import { projectRoomForViewer } from '../projector/viewProjector.js';
+import { getProfileAvatar } from '../avatarStore.js';
 import { logOps } from '../logger.js';
 
 interface SocketSession {
@@ -45,7 +46,7 @@ export class RoomManager {
     return `R${Date.now().toString(36).slice(-5).toUpperCase()}`;
   }
 
-  public createRoom(socket: Socket, playerName: string): {
+  public createRoom(socket: Socket, playerName: string, avatarUrl?: string | null): {
     ok: boolean;
     roomCode?: string;
     playerId?: string;
@@ -60,7 +61,8 @@ export class RoomManager {
     this.leaveCurrentRoom(socket);
 
     const code = this.generateRoomCode();
-    const engine = new GameRoomEngine(code, playerName, socket.id);
+    const resolvedAvatar = avatarUrl !== undefined ? avatarUrl : getProfileAvatar(playerName);
+    const engine = new GameRoomEngine(code, playerName, socket.id, Math.random, resolvedAvatar);
     this.rooms.set(code, engine);
 
     const host = engine.state.players[0];
@@ -91,6 +93,7 @@ export class RoomManager {
     socket: Socket,
     playerName: string,
     lesson?: SoloLessonId,
+    avatarUrl?: string | null,
   ): {
     ok: boolean;
     roomCode?: string;
@@ -98,7 +101,7 @@ export class RoomManager {
     reconnectToken?: string;
     error?: string;
   } {
-    const created = this.createRoom(socket, playerName);
+    const created = this.createRoom(socket, playerName, avatarUrl);
     if (!created.ok || !created.roomCode || !created.playerId) return created;
     const engine = this.rooms.get(created.roomCode);
     if (!engine) return { ok: false, error: '创建教学局失败' };
@@ -132,6 +135,7 @@ export class RoomManager {
     playerName: string,
     reconnectToken?: string,
     asSpectator = false,
+    avatarUrl?: string | null,
   ): {
     ok: boolean;
     roomCode?: string;
@@ -151,7 +155,9 @@ export class RoomManager {
     const wasExisting = Boolean(
       reconnectToken && engine.state.players.some((p) => p.reconnectToken === reconnectToken),
     );
-    const res = engine.joinPlayer(playerName, socket.id, reconnectToken, asSpectator);
+    const resolvedAvatar =
+      avatarUrl !== undefined ? avatarUrl : wasExisting ? undefined : getProfileAvatar(playerName);
+    const res = engine.joinPlayer(playerName, socket.id, reconnectToken, asSpectator, resolvedAvatar);
     if (!res.ok) return { ok: false, error: res.error };
 
     this.sessions.set(socket.id, {
@@ -214,6 +220,10 @@ export class RoomManager {
 
   public handleToggleReady(socket: Socket) {
     return this.withPlayerRoom(socket, (engine, playerId) => engine.toggleReady(playerId));
+  }
+
+  public handleUpdateAvatar(socket: Socket, avatarUrl: string | null) {
+    return this.withPlayerRoom(socket, (engine, playerId) => engine.updatePlayerAvatar(playerId, avatarUrl));
   }
 
   public handleUpdateConfig(socket: Socket, patch: RoomConfigUpdatePayload) {

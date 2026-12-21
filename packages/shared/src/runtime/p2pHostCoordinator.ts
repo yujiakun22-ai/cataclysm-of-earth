@@ -1,6 +1,7 @@
 import {
   ChatSendSchema,
   GameActionSchema,
+  PlayerAvatarUpdateSchema,
   RoomConfigUpdateSchema,
   RoomJoinSchema,
 } from '../types/protocol.js';
@@ -11,6 +12,7 @@ import { projectRoomForViewer } from './viewProjector.js';
 export type HostClientEvent =
   | 'room:join'
   | 'room:ready'
+  | 'room:avatar'
   | 'room:config'
   | 'room:add_bot'
   | 'room:fill_bots'
@@ -41,8 +43,9 @@ export class BrowserHostCoordinator {
     hostName: string,
     rng: () => number = Math.random,
     logger: EngineLogger = {},
+    hostAvatarUrl: string | null = null,
   ) {
-    this.engine = new GameRoomEngine(roomCode.toUpperCase(), hostName, 'HOST', rng, logger);
+    this.engine = new GameRoomEngine(roomCode.toUpperCase(), hostName, 'HOST', rng, logger, hostAvatarUrl);
     this.hostPlayerId = this.engine.state.players[0].id;
     this.peers.set('HOST', { playerId: this.hostPlayerId, isSpectator: false });
   }
@@ -52,8 +55,9 @@ export class BrowserHostCoordinator {
     playerName: string,
     lesson?: SoloLessonId,
     rng: () => number = Math.random,
+    hostAvatarUrl: string | null = null,
   ): BrowserHostCoordinator {
-    const coord = new BrowserHostCoordinator(roomCode, playerName, rng);
+    const coord = new BrowserHostCoordinator(roomCode, playerName, rng, {}, hostAvatarUrl);
     if (lesson) {
       coord.engine.configureSoloLesson(lesson);
     } else {
@@ -96,6 +100,7 @@ export class BrowserHostCoordinator {
         connId,
         parsed.data.reconnectToken,
         parsed.data.asSpectator,
+        parsed.data.avatarUrl,
       );
       if (!res.ok) {
         return { response: { ok: false, error: res.error }, changed: false };
@@ -136,6 +141,14 @@ export class BrowserHostCoordinator {
     switch (event) {
       case 'room:ready': {
         const res = this.engine.toggleReady(pid);
+        return { response: { ...res }, changed: res.ok };
+      }
+      case 'room:avatar': {
+        const parsed = PlayerAvatarUpdateSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          return { response: { ok: false, error: '头像格式无效或体积过大' }, changed: false };
+        }
+        const res = this.engine.updatePlayerAvatar(pid, parsed.data.avatarUrl ?? null);
         return { response: { ...res }, changed: res.ok };
       }
       case 'room:config': {

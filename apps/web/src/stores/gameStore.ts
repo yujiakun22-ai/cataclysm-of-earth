@@ -11,6 +11,7 @@ import type {
   SoloLessonId,
 } from '@cataclysm/shared';
 import { P2PClientTransport } from '../net/p2pClientTransport';
+import { processAvatarFile } from '../utils/avatarImage';
 
 export type TransportMode = 'server' | 'p2p';
 
@@ -21,7 +22,14 @@ interface SavedSession {
   mode?: 'server' | 'p2p-guest' | 'p2p-host';
 }
 
+interface StoredPlayerProfile {
+  playerName: string;
+  avatarDataUrl: string | null;
+  serverAvatarUrl: string | null;
+}
+
 const SESSION_KEY = 'cataclysm_room_session_v1';
+const PROFILE_KEY = 'cataclysm_player_profile_v1';
 const NOTES_PREFIX = 'cataclysm_notes_';
 
 function isDefaultStaticP2P(): boolean {
@@ -67,6 +75,83 @@ function saveSession(session: SavedSession | null): void {
   }
 }
 
+function loadStoredProfile(fallbackName?: string): StoredPlayerProfile {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StoredPlayerProfile>;
+      return {
+        playerName:
+          typeof parsed.playerName === 'string' && parsed.playerName.trim()
+            ? parsed.playerName
+            : fallbackName || '陆展博的徒弟',
+        avatarDataUrl: typeof parsed.avatarDataUrl === 'string' ? parsed.avatarDataUrl : null,
+        serverAvatarUrl: typeof parsed.serverAvatarUrl === 'string' ? parsed.serverAvatarUrl : null,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    playerName: fallbackName || '陆展博的徒弟',
+    avatarDataUrl: null,
+    serverAvatarUrl: null,
+  };
+}
+
+function saveStoredProfile(profile: StoredPlayerProfile): void {
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function uploadAvatarToServer(dataUrl: string, playerName?: string): Promise<string | null> {
+  try {
+    const res = await fetch('/api/avatar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl, playerName: playerName?.trim() || undefined }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; avatarUrl?: string };
+    return json.ok && typeof json.avatarUrl === 'string' ? json.avatarUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchServerProfileAvatar(playerName: string): Promise<string | null> {
+  const clean = playerName.trim();
+  if (!clean) return null;
+  try {
+    const res = await fetch(`/api/profile/avatar?name=${encodeURIComponent(clean)}`);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; avatarUrl?: string | null };
+    return json.ok && typeof json.avatarUrl === 'string' ? json.avatarUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteServerProfileAvatar(playerName: string): Promise<void> {
+  const clean = playerName.trim();
+  if (!clean) return;
+  try {
+    await fetch(`/api/profile/avatar?name=${encodeURIComponent(clean)}`, { method: 'DELETE' });
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+function pickActiveAvatarUrl(profile: StoredPlayerProfile, mode: TransportMode): string | null {
+  if (mode === 'p2p') {
+    return profile.avatarDataUrl;
+  }
+  return profile.serverAvatarUrl ?? profile.avatarDataUrl;
+}
+
 interface GameStoreState {
   transportMode: TransportMode;
   p2pRole: 'idle' | 'solo' | 'host' | 'guest';
@@ -81,12 +166,21 @@ interface GameStoreState {
   selectedDareId: DareContractId | null;
   playerNotes: Record<string, string>;
   savedSession: SavedSession | null;
+  profileName: string;
+  avatarDataUrl: string | null;
+  serverAvatarUrl: string | null;
+  avatarUrl: string | null;
+  avatarUploading: boolean;
   showCoach: boolean;
   showGuideModal: boolean;
 
   connect: () => void;
   switchTransportMode: (mode: TransportMode) => void;
   showToast: (text: string, tone?: 'error' | 'info' | 'alarm') => void;
+  setProfileName: (name: string) => void;
+  uploadAvatar: (file: File, playerNameOverride?: string) => Promise<boolean>;
+  clearAvatar: (playerNameOverride?: string) => Promise<void>;
+  syncServerProfileAvatar: (playerName?: string) => Promise<void>;
   createRoom: (playerName: string) => Promise<boolean>;
   startSoloPractice: (playerName: string, lesson?: SoloLessonId) => Promise<boolean>;
   joinRoom: (roomCode: string, playerName: string, asSpectator?: boolean, silentError?: boolean) => Promise<boolean>;
@@ -167,6 +261,59 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     );
 
   const initialMode: TransportMode = isDefaultStaticP2P() ? 'p2p' : 'server';
+  const initialSession = loadSavedSession();
+  const initialProfile = loadStoredProfile(initialSession?.playerName);
+
+  const persistProfileState = (patch: Partial<StoredPlayerProfile>) => {
+    const cur = get();
+    const nextProfile: StoredPlayerProfile = {
+      playerName: patch.playerName !== undefined ? patch.playerName : cur.profileName,
+      avatarDataUrl: patch.avatarDataUrl !== undefined ? patch.avatarDataUrl : cur.avatarDataUrl,
+      serverAvatarUrl: patch.serverAvatarUrl !== undefined ? patch.serverAvatarUrl : cur.serverAvatarUrl,
+    };
+    saveStoredProfile(nextProfile);
+    set({
+      profileName: nextProfile.playerName,
+      avatarDataUrl: nextProfile.avatarDataUrl,
+      serverAvatarUrl: nextProfile.serverAvatarUrl,
+      avatarUrl: pickActiveAvatarUrl(nextProfile, cur.transportMode),
+    });
+    return nextProfile;
+  };
+
+  const ensureWireAvatar = async (playerName: string): Promise<string | null> => {
+    const cleanName = playerName.trim();
+    if (cleanName && cleanName !== get().profileName) {
+      persistProfileState({ playerName: cleanName });
+    }
+    const st = get();
+    if (st.transportMode === 'p2p') {
+      return st.avatarDataUrl;
+    }
+    if (st.avatarDataUrl && !st.serverAvatarUrl) {
+      const uploaded = await uploadAvatarToServer(st.avatarDataUrl, cleanName || st.profileName);
+      if (uploaded) {
+        persistProfileState({ serverAvatarUrl: uploaded });
+        return uploaded;
+      }
+      return st.avatarDataUrl;
+    }
+    if (st.avatarDataUrl && st.serverAvatarUrl && cleanName) {
+      // Keep nickname -> avatar mapping refreshed on server for cross-device login
+      void uploadAvatarToServer(st.avatarDataUrl, cleanName);
+    }
+    return st.serverAvatarUrl ?? st.avatarDataUrl;
+  };
+
+  const broadcastAvatarIfInRoom = (nextAvatar: string | null) => {
+    const st = get();
+    if (!st.view) return;
+    if (st.transportMode === 'p2p') {
+      void getP2P().sendRequest('room:avatar', { avatarUrl: nextAvatar });
+    } else {
+      st.socket?.emit('room:avatar', { avatarUrl: nextAvatar }, () => {});
+    }
+  };
 
   return {
     transportMode: initialMode,
@@ -181,7 +328,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     selectingGoldDare: false,
     selectedDareId: null,
     playerNotes: {},
-    savedSession: loadSavedSession(),
+    savedSession: initialSession,
+    profileName: initialProfile.playerName,
+    avatarDataUrl: initialProfile.avatarDataUrl,
+    serverAvatarUrl: initialProfile.serverAvatarUrl,
+    avatarUrl: pickActiveAvatarUrl(initialProfile, initialMode),
+    avatarUploading: false,
     showCoach: true,
     showGuideModal: false,
 
@@ -209,6 +361,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
       socket.on('connect', () => {
         set({ connected: true });
+        void get().syncServerProfileAvatar();
         if (!get().view && get().savedSession && get().savedSession?.mode !== 'p2p-host') {
           void get().attemptReconnect(true);
         }
@@ -232,14 +385,87 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         set({ socket: null });
       }
       p2pTransport?.reset();
+      const st = get();
+      const nextAvatarUrl = pickActiveAvatarUrl(
+        {
+          playerName: st.profileName,
+          avatarDataUrl: st.avatarDataUrl,
+          serverAvatarUrl: st.serverAvatarUrl,
+        },
+        mode,
+      );
       set({
         transportMode: mode,
         p2pRole: 'idle',
         connected: mode === 'p2p',
         view: null,
         playerId: null,
+        avatarUrl: nextAvatarUrl,
       });
       get().connect();
+    },
+
+    setProfileName: (name) => {
+      persistProfileState({ playerName: name });
+    },
+
+    uploadAvatar: async (file, playerNameOverride) => {
+      set({ avatarUploading: true });
+      try {
+        const dataUrl = await processAvatarFile(file);
+        const nameToBind = (playerNameOverride ?? get().profileName).trim();
+        let serverUrl: string | null = null;
+        if (get().transportMode === 'server') {
+          serverUrl = await uploadAvatarToServer(dataUrl, nameToBind);
+        }
+        const nextProfile = persistProfileState({
+          ...(nameToBind ? { playerName: nameToBind } : {}),
+          avatarDataUrl: dataUrl,
+          serverAvatarUrl: serverUrl,
+        });
+        const wireAvatar = pickActiveAvatarUrl(nextProfile, get().transportMode);
+        broadcastAvatarIfInRoom(wireAvatar);
+        get().showToast('头像已更新并永久保存，下次登录自动保持！', 'info');
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '头像处理失败，请重试';
+        get().showToast(msg, 'error');
+        return false;
+      } finally {
+        set({ avatarUploading: false });
+      }
+    },
+
+    clearAvatar: async (playerNameOverride) => {
+      const nameToClear = (playerNameOverride ?? get().profileName).trim();
+      persistProfileState({ avatarDataUrl: null, serverAvatarUrl: null });
+      broadcastAvatarIfInRoom(null);
+      if (get().transportMode === 'server' && nameToClear) {
+        await deleteServerProfileAvatar(nameToClear);
+      }
+      get().showToast('已恢复默认棋子头像', 'info');
+    },
+
+    syncServerProfileAvatar: async (playerName) => {
+      if (get().transportMode !== 'server') return;
+      const cleanName = (playerName ?? get().profileName).trim();
+      if (!cleanName) return;
+      const st = get();
+      if (st.avatarDataUrl) {
+        // Ensure local avatar is also persisted on the server for this nickname
+        if (!st.serverAvatarUrl) {
+          const uploaded = await uploadAvatarToServer(st.avatarDataUrl, cleanName);
+          if (uploaded) {
+            persistProfileState({ serverAvatarUrl: uploaded });
+          }
+        }
+        return;
+      }
+      // No local avatar yet (e.g., new browser/device): restore server-persisted avatar by nickname
+      const remoteUrl = await fetchServerProfileAvatar(cleanName);
+      if (remoteUrl && !get().avatarDataUrl) {
+        persistProfileState({ serverAvatarUrl: remoteUrl });
+      }
     },
 
     showToast: (text, tone = 'info') => {
@@ -253,8 +479,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     createRoom: async (playerName) => {
+      const wireAvatar = await ensureWireAvatar(playerName);
       if (get().transportMode === 'p2p') {
-        const res = await getP2P().createHostRoom(playerName);
+        const res = await getP2P().createHostRoom(playerName, wireAvatar);
         if (!res.ok) {
           get().showToast(res.error ?? '创建 P2P 房间失败', 'error');
           return false;
@@ -277,7 +504,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       return new Promise((resolve) => {
         socket.emit(
           'room:create',
-          { playerName },
+          { playerName, ...(wireAvatar ? { avatarUrl: wireAvatar } : {}) },
           (res: {
             ok: boolean;
             roomCode?: string;
@@ -307,8 +534,9 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     startSoloPractice: async (playerName, lesson) => {
+      const wireAvatar = await ensureWireAvatar(playerName);
       if (get().transportMode === 'p2p') {
-        const res = getP2P().startSoloPractice(playerName, lesson);
+        const res = getP2P().startSoloPractice(playerName, lesson, wireAvatar);
         const sess: SavedSession = {
           roomCode: res.roomCode,
           playerName,
@@ -325,7 +553,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       return new Promise((resolve) => {
         socket.emit(
           'room:start_solo_practice',
-          { playerName, lesson },
+          { playerName, lesson, ...(wireAvatar ? { avatarUrl: wireAvatar } : {}) },
           (res: {
             ok: boolean;
             roomCode?: string;
@@ -355,6 +583,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     joinRoom: async (roomCode, playerName, asSpectator = false, silentError = false) => {
+      const wireAvatar = asSpectator ? null : await ensureWireAvatar(playerName);
       const saved = get().savedSession;
       const token =
         !asSpectator && saved && saved.roomCode.toUpperCase() === roomCode.toUpperCase()
@@ -362,7 +591,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           : undefined;
 
       if (get().transportMode === 'p2p') {
-        const res = await getP2P().joinRoom(roomCode, playerName, token, asSpectator);
+        const res = await getP2P().joinRoom(roomCode, playerName, token, asSpectator, wireAvatar);
         if (!res.ok) {
           if (silentError) {
             saveSession(null);
@@ -390,7 +619,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       return new Promise((resolve) => {
         socket.emit(
           'room:join',
-          { roomCode, playerName, reconnectToken: token, asSpectator },
+          {
+            roomCode,
+            playerName,
+            reconnectToken: token,
+            asSpectator,
+            ...(wireAvatar ? { avatarUrl: wireAvatar } : {}),
+          },
           (res: {
             ok: boolean;
             roomCode?: string;

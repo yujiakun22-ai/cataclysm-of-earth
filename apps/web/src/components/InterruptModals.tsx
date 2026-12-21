@@ -121,6 +121,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 <PawnPortraitSvg
                   styleId={defenderStyle.id}
                   colorHex={defenderPub.colorHex}
+                  avatarUrl={defenderPub.avatarUrl}
                   className="h-[88%] w-[88%]"
                 />
                 <span className="operator-ping absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-yellow-300" />
@@ -267,6 +268,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                 <PawnPortraitSvg
                   styleId={targetStyle.id}
                   colorHex={targetPub.colorHex}
+                  avatarUrl={targetPub.avatarUrl}
                   className="h-[88%] w-[88%]"
                 />
                 <span className="operator-ping absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-yellow-300" />
@@ -512,6 +514,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             {view.players.map((p) => {
               const role = p.revealedRoleId ? ROLE_DEFINITIONS[p.revealedRoleId] : null;
               const isWinner = view.winnerIds.includes(p.id);
+              const pStyle = styleMap.get(p.id);
               return (
                 <div
                   key={p.id}
@@ -521,17 +524,33 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                       : 'border-amber-500/20 bg-black/35'
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center gap-1.5 text-sm font-bold text-amber-50">
-                      {isWinner && <span>👑</span>}
-                      <span>{p.name}</span>
-                      {p.hasPact && <span className="text-[10px] text-purple-300">⛩️契约者</span>}
-                    </div>
-                    <div className="text-xs text-stone-300">
-                      真实身份：
-                      <span className="font-bold" style={{ color: role?.badgeColor ?? '#fcd34d' }}>
-                        {role?.name ?? '未知'}
+                  <div className="flex items-center gap-2.5">
+                    {pStyle && (
+                      <span
+                        className="avatar relative h-9 w-9 shrink-0"
+                        style={{ backgroundColor: p.colorHex }}
+                        aria-hidden="true"
+                      >
+                        <PawnPortraitSvg
+                          styleId={pStyle.id}
+                          colorHex={p.colorHex}
+                          avatarUrl={p.avatarUrl}
+                          className="h-[88%] w-[88%]"
+                        />
                       </span>
+                    )}
+                    <div>
+                      <div className="flex items-center gap-1.5 text-sm font-bold text-amber-50">
+                        {isWinner && <span>👑</span>}
+                        <span>{p.name}</span>
+                        {p.hasPact && <span className="text-[10px] text-purple-300">⛩️契约者</span>}
+                      </div>
+                      <div className="text-xs text-stone-300">
+                        真实身份：
+                        <span className="font-bold" style={{ color: role?.badgeColor ?? '#fcd34d' }}>
+                          {role?.name ?? '未知'}
+                        </span>
+                      </div>
                     </div>
                   </div>
                   <div className="text-right text-xs text-stone-300">

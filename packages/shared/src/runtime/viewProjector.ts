@@ -31,6 +31,7 @@ function projectPlayerPublic(
     id: player.id,
     name: player.name,
     avatarSeed: player.avatarSeed,
+    ...(player.avatarUrl ? { avatarUrl: player.avatarUrl } : {}),
     isHost: player.isHost,
     isBot: player.isBot,
     isConnected: player.isConnected,

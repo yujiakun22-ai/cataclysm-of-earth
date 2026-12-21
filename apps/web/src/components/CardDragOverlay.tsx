@@ -366,7 +366,7 @@ export function CardTargetTray({
                         style={{ backgroundColor: opp.colorHex }}
                         aria-hidden="true"
                       >
-                        <PawnPortraitSvg styleId={pawnStyle.id} colorHex={opp.colorHex} className="h-[88%] w-[88%]" />
+                        <PawnPortraitSvg styleId={pawnStyle.id} colorHex={opp.colorHex} avatarUrl={opp.avatarUrl} className="h-[88%] w-[88%]" />
                         {isLeader && (
                           <Crown
                             className="absolute -right-1.5 -top-2 fill-amber-400 text-amber-100 drop-shadow"

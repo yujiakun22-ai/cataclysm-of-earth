@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { BookOpen, Bot, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, ShieldAlert, Sparkles, UserPlus, Users, Wrench } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, Bot, Camera, CheckCircle2, Copy, Crown, Globe, GraduationCap, Link2, Play, RefreshCw, ShieldAlert, Sparkles, Trash2, Upload, UserPlus, Users, Wrench } from 'lucide-react';
 import type { SoloLessonId } from '@cataclysm/shared';
 import { useGameStore } from '../stores/gameStore';
 
@@ -58,6 +58,13 @@ export function LobbyView() {
     connected,
     view,
     savedSession,
+    profileName,
+    avatarUrl,
+    avatarUploading,
+    setProfileName,
+    uploadAvatar,
+    clearAvatar,
+    syncServerProfileAvatar,
     createRoom,
     startSoloPractice,
     joinRoom,
@@ -73,7 +80,6 @@ export function LobbyView() {
     setShowGuideModal,
   } = useGameStore();
 
-  const [playerName, setPlayerName] = useState(savedSession?.playerName ?? '陆展博的徒弟');
   const [roomCodeInput, setRoomCodeInput] = useState(() => {
     try {
       const fromUrl = new URLSearchParams(window.location.search).get('room');
@@ -84,6 +90,20 @@ export function LobbyView() {
   });
   const [busyAction, setBusyAction] = useState(false);
   const [customRoundsInput, setCustomRoundsInput] = useState('');
+  const [avatarImgBroken, setAvatarImgBroken] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const playerName = profileName;
+
+  useEffect(() => {
+    setAvatarImgBroken(false);
+  }, [avatarUrl]);
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await uploadAvatar(file, playerName);
+  };
   const completedLessons = loadCompletedLessons();
   const nextRecommended: SoloLessonId = !completedLessons.includes(1)
     ? 1
@@ -193,10 +213,68 @@ export function LobbyView() {
               创建 6 位房间码，可邀请 4–8 名好友联机，也支持 1 人建房 + AI 展博机器人补位立刻体验！
             </p>
 
-            <label className="mt-5 block text-xs font-semibold text-amber-200/80">你的游戏昵称</label>
+            <div className="mt-4 flex items-center gap-3.5 rounded-2xl border border-amber-500/25 bg-black/35 p-3">
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleAvatarFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={avatarUploading}
+                onClick={() => avatarInputRef.current?.click()}
+                title="点击上传自定义头像"
+                className="group relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-amber-400/70 bg-gradient-to-br from-amber-600/80 to-stone-900 text-lg font-black text-amber-50 shadow-lg transition hover:border-amber-200 disabled:opacity-60"
+              >
+                {avatarUrl && !avatarImgBroken ? (
+                  <img
+                    src={avatarUrl}
+                    alt="我的头像"
+                    onError={() => setAvatarImgBroken(true)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span>{(playerName.trim() || '玩').slice(0, 1)}</span>
+                )}
+                <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition group-hover:opacity-100">
+                  <Camera className="h-5 w-5 text-amber-200" />
+                </span>
+              </button>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={avatarUploading}
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    {avatarUploading ? '处理上传中…' : avatarUrl ? '更换头像' : '上传头像'}
+                  </button>
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      disabled={avatarUploading}
+                      onClick={() => void clearAvatar(playerName)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-stone-600/70 bg-stone-900/70 px-2 py-1 text-[11px] font-semibold text-stone-300 transition hover:bg-stone-800 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" /> 恢复默认
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-stone-400">
+                  支持 JPG/PNG/WebP，自动裁切压缩并持久化保存，下次登录自动保持
+                </p>
+              </div>
+            </div>
+
+            <label className="mt-4 block text-xs font-semibold text-amber-200/80">你的游戏昵称</label>
             <input
               value={playerName}
-              onChange={(e) => setPlayerName(e.target.value)}
+              onChange={(e) => setProfileName(e.target.value)}
+              onBlur={() => void syncServerProfileAvatar(playerName)}
               maxLength={16}
               placeholder="输入昵称..."
               className="mt-1.5 w-full rounded-xl border border-amber-500/30 bg-black/40 px-3.5 py-2.5 text-sm text-amber-50 outline-none focus:border-amber-400"
@@ -402,18 +480,35 @@ export function LobbyView() {
               )}
             </div>
 
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={handleAvatarFileChange}
+              className="hidden"
+            />
             <div className="grid gap-3 sm:grid-cols-2">
-              {view.players.map((p) => (
+              {view.players.map((p) => {
+                const isSelfRow = p.id === view.me?.playerId;
+                return (
                 <div
                   key={p.id}
                   className="flex items-center justify-between rounded-xl border border-amber-500/20 bg-black/35 px-4 py-3"
                 >
                   <div className="flex items-center gap-3">
                     <div
-                      className="flex h-9 w-9 items-center justify-center rounded-full text-sm font-black text-white shadow"
+                      className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/25 text-sm font-black text-white shadow"
                       style={{ backgroundColor: p.colorHex }}
                     >
-                      {p.isBot ? '🤖' : p.name.slice(0, 1)}
+                      {p.avatarUrl ? (
+                        <img
+                          src={p.avatarUrl}
+                          alt={p.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span>{p.isBot ? '🤖' : p.name.slice(0, 1)}</span>
+                      )}
                     </div>
                     <div>
                       <div className="flex items-center gap-1.5 text-sm font-bold text-amber-50">
@@ -423,14 +518,37 @@ export function LobbyView() {
                             房主
                           </span>
                         )}
-                        {p.id === view.me?.playerId && (
+                        {isSelfRow && (
                           <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] text-emerald-300">
                             你
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-stone-400">
-                        {p.isBot ? 'AI 展博补位机器人' : p.isConnected ? '在线' : '断线重连中...'}
+                      <div className="flex items-center gap-2 text-[11px] text-stone-400">
+                        <span>{p.isBot ? 'AI 展博补位机器人' : p.isConnected ? '在线' : '断线重连中...'}</span>
+                        {isSelfRow && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={avatarUploading}
+                              onClick={() => avatarInputRef.current?.click()}
+                              className="inline-flex items-center gap-0.5 font-semibold text-amber-300 hover:text-amber-200 disabled:opacity-50"
+                            >
+                              <Camera className="h-3 w-3" />
+                              {avatarUploading ? '上传中' : p.avatarUrl ? '换头像' : '设头像'}
+                            </button>
+                            {p.avatarUrl && (
+                              <button
+                                type="button"
+                                disabled={avatarUploading}
+                                onClick={() => void clearAvatar(p.name)}
+                                className="text-stone-400 hover:text-stone-200 disabled:opacity-50"
+                              >
+                                重置
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -444,7 +562,8 @@ export function LobbyView() {
                     {p.isReady ? '已准备' : '未准备'}
                   </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

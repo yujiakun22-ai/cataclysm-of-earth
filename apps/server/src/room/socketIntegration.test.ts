@@ -1,7 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { io as ioClient, type Socket as ClientSocket } from 'socket.io-client';
 import type { ClientGameView } from '@cataclysm/shared';
 import { createAppServer } from '../index.js';
+
+const SAMPLE_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8XQAAAAASUVORK5CYII=';
 
 function waitForSnapshot(
   socket: ClientSocket,
@@ -142,5 +147,66 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     const rejoinedView = await rejoinSnapPromise;
     expect(rejoinedView.me?.roleId).toBe(p2View.me?.roleId);
     expect(rejoinedView.me?.hand.length).toBe(p2View.me?.hand.length);
+  });
+
+  it('uploads, persists, auto-restores custom player avatars on next login, and broadcasts live room:avatar updates', async () => {
+    const tmpAvatarDir = path.resolve(process.cwd(), '../../data/test-avatars-int');
+    const prevEnvDir = process.env.AVATAR_DIR;
+    process.env.AVATAR_DIR = tmpAvatarDir;
+    cleanups.push(async () => {
+      if (prevEnvDir === undefined) delete process.env.AVATAR_DIR;
+      else process.env.AVATAR_DIR = prevEnvDir;
+      fs.rmSync(tmpAvatarDir, { recursive: true, force: true });
+    });
+
+    const { fastify } = await createAppServer();
+    await fastify.listen({ port: 0, host: '127.0.0.1' });
+    const addr = fastify.server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 3001;
+    const url = `http://127.0.0.1:${port}`;
+    cleanups.push(async () => {
+      await fastify.close();
+    });
+
+    // 1. Upload avatar via HTTP and verify immutable fetch + profile lookup
+    const uploadResp = await fetch(`${url}/api/avatar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerName: '黄四', dataUrl: SAMPLE_PNG_DATA_URL }),
+    });
+    expect(uploadResp.status).toBe(200);
+    const uploadJson = (await uploadResp.json()) as { ok: boolean; avatarUrl: string };
+    expect(uploadJson.ok).toBe(true);
+    expect(uploadJson.avatarUrl).toMatch(/^\/api\/avatars\/[a-f0-9]{24}\.png$/);
+
+    const imgResp = await fetch(`${url}${uploadJson.avatarUrl}`);
+    expect(imgResp.status).toBe(200);
+    expect(imgResp.headers.get('content-type')).toContain('image/png');
+
+    const profileResp = await fetch(`${url}/api/profile/avatar?name=${encodeURIComponent('黄四')}`);
+    const profileJson = (await profileResp.json()) as { ok: boolean; avatarUrl: string | null };
+    expect(profileJson.avatarUrl).toBe(uploadJson.avatarUrl);
+
+    // 2. Next login: creating a room with just playerName auto-restores server-persisted avatar!
+    const sock = ioClient(url, { transports: ['websocket'] });
+    cleanups.push(async () => {
+      sock.disconnect();
+    });
+    await new Promise<void>((r) => sock.once('connect', r));
+
+    const snapPromise = waitForSnapshot(sock, (v) => v.players.length === 1);
+    const createRes = await emitAck<{ ok: boolean; roomCode: string }>(sock, 'room:create', {
+      playerName: '黄四',
+    });
+    expect(createRes.ok).toBe(true);
+    const snap = await snapPromise;
+    expect(snap.players[0].avatarUrl).toBe(uploadJson.avatarUrl);
+
+    // 3. Clearing avatar live via room:avatar broadcasts update to room
+    const clearedSnapPromise = waitForSnapshot(sock, (v) => !v.players[0]?.avatarUrl);
+    const clearRes = await emitAck<{ ok: boolean }>(sock, 'room:avatar', { avatarUrl: null });
+    expect(clearRes.ok).toBe(true);
+    const clearedSnap = await clearedSnapPromise;
+    expect(clearedSnap.players[0].avatarUrl).toBeUndefined();
   });
 });

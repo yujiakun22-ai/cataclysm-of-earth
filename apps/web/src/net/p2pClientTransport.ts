@@ -134,10 +134,11 @@ export class P2PClientTransport {
   public startSoloPractice(
     playerName: string,
     lesson?: SoloLessonId,
+    avatarUrl?: string | null,
   ): { ok: true; roomCode: string; playerId: string; reconnectToken: string } {
     this.reset();
     const code = generateRoomCode();
-    const coord = BrowserHostCoordinator.createSolo(code, playerName, lesson);
+    const coord = BrowserHostCoordinator.createSolo(code, playerName, lesson, Math.random, avatarUrl ?? null);
     this.hostCoordinator = coord;
     this.role = 'solo';
     this.callbacks.onStatusChange?.({ role: 'solo', roomCode: code });
@@ -149,7 +150,7 @@ export class P2PClientTransport {
   /**
    * Host an online 4-8 player WebRTC P2P room with a deterministic 6-character room code.
    */
-  public async createHostRoom(playerName: string): Promise<{
+  public async createHostRoom(playerName: string, avatarUrl?: string | null): Promise<{
     ok: boolean;
     roomCode?: string;
     playerId?: string;
@@ -205,7 +206,7 @@ export class P2PClientTransport {
       }
 
       const peer = opened.peer;
-      const coord = new BrowserHostCoordinator(code, playerName);
+      const coord = new BrowserHostCoordinator(code, playerName, Math.random, {}, avatarUrl ?? null);
       this.peer = peer;
       this.hostCoordinator = coord;
       this.role = 'host';
@@ -270,6 +271,7 @@ export class P2PClientTransport {
     playerName: string,
     reconnectToken?: string,
     asSpectator = false,
+    avatarUrl?: string | null,
   ): Promise<{
     ok: boolean;
     roomCode?: string;
@@ -370,6 +372,7 @@ export class P2PClientTransport {
       playerName,
       reconnectToken,
       asSpectator,
+      ...(avatarUrl !== undefined ? { avatarUrl } : {}),
     })) as {
       ok?: boolean;
       roomCode?: string;

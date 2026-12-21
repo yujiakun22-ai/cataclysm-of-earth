@@ -212,6 +212,7 @@ export interface PlayerPublicView {
   id: string;
   name: string;
   avatarSeed: string;
+  avatarUrl?: string;
   isHost: boolean;
   isBot: boolean;
   isConnected: boolean;
