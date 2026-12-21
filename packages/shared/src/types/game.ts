@@ -116,7 +116,34 @@ export interface PersonalDeathSummary {
   timestamp: number;
 }
 
-export type RaceId = 'human' | 'demon' | 'immortal' | 'fiend';
+export type GameOverStatusTag = 'champion' | 'finalist' | 'ghost' | 'eliminated';
+
+export interface GameOverStandingEntry {
+  rank: number;
+  playerId: string;
+  name: string;
+  roleId: RoleId;
+  isAlive: boolean;
+  position: number;
+  hp: number;
+  maxHp: number;
+  gold: number;
+  statusTag: GameOverStatusTag;
+  hasSummitMark: boolean;
+  secretQuestTitle: string;
+  secretQuestDesc: string;
+  secretQuestCompleted: boolean;
+}
+
+export interface MatchAwardEntry {
+  id: string;
+  icon: string;
+  title: string;
+  playerId: string;
+  playerName: string;
+  statLabel: string;
+  roast: string;
+}
 
 export type GamePhase =
   | 'LOBBY'
@@ -210,6 +237,8 @@ export interface BoardTile {
 
 export interface TileDynamicState {
   hasMazeWall: boolean;
+  /** 迷宫墙耐久度：普通格为 1，咽喉迷宫位（maze_slot）加固为 2 */
+  mazeWallDurability?: number;
   ownerPlayerId: string | null;
   hasDarkRift: boolean;
   /** Only projected to the owning Demon Lord (or at GAME_OVER) to preserve anti-cheat isolation */
@@ -283,7 +312,6 @@ export interface PlayerPublicView {
 export interface PlayerPrivateView {
   playerId: string;
   roleId: RoleId;
-  raceId: RaceId;
   hand: CardInstance[];
   hiddenAttacks: HiddenAttackId[];
   pendingPactChoices: HiddenAttackId[] | null;
@@ -325,6 +353,9 @@ export interface DefendInterruptView {
   kind: 'DEFEND_CHOICE';
   attackerId: string;
   attackerName: string;
+  /** 【借刀杀人】工具人 A（存在时，若防御方选弃牌则工具人 A 获 +1 元宝并摸 1 牌） */
+  proxyPlayerId?: string;
+  proxyPlayerName?: string;
   defenderId: string;
   defenderName: string;
   sourceLabel: string;
@@ -334,6 +365,8 @@ export interface DefendInterruptView {
   canFakeTruth: boolean;
   /** 元宝奖励：仅在揭露新层级情报且身份未公开时为 2，否则为 0 */
   truthGoldReward: number;
+  /** 当防御方手牌 < 2 且 4 层情报已全曝光时为 true，说明选真心话也将承受真实血量伤害 */
+  willDealRealDamage?: boolean;
   partyTruthQuestion?: string;
   deadlineMs: number | null;
 }
@@ -414,6 +447,8 @@ export interface ClientGameView {
   winnerIds: string[];
   winReason: string | null;
   debrief: DebriefItem[];
+  gameOverStandings?: GameOverStandingEntry[];
+  matchAwards?: MatchAwardEntry[];
   logs: GameLogEntry[];
   chat: ChatMessage[];
 }

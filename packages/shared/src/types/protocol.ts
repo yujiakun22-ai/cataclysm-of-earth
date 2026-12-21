@@ -110,6 +110,7 @@ export const GameActionSchema = z.discriminatedUnion('type', [
     type: z.literal('PLAY_CARD'),
     cardUid: z.string().min(1),
     targetPlayerId: z.string().optional(),
+    proxyPlayerId: z.string().optional(),
     secondaryTargetId: z.string().optional(),
   }),
   z.object({

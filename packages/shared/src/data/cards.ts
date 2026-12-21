@@ -100,11 +100,11 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       kind: 'stratagem_borrow_knife',
       family: 'stratagem',
       name: '借刀杀人',
-      description: '借全场领先者的刀强袭目标玩家，立刻逼迫目标陷入【防御二选一】！',
+      description: '指定工具人 A 借刀强袭目标 B，逼迫 B 陷入【防御二选一】；若 B 选择弃光手牌，A 渔翁得利获得 +1 元宝并摸 1 牌！',
       requiresTarget: true,
       isAttack: true,
       actionTag: 'attack',
-      shortDesc: '借头名强袭逼泄密',
+      shortDesc: '借A刀袭B·B弃牌A得1币1牌',
     });
   }
   for (let i = 0; i < 4; i++) {

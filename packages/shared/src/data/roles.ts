@@ -1,4 +1,4 @@
-import type { RaceId, RoleAlignment, RoleArchetype, RoleId } from '../types/game.js';
+import type { RoleAlignment, RoleArchetype, RoleId } from '../types/game.js';
 import { SUMMIT_TILE_INDEX } from './boardMap.js';
 
 export function getMidwayQuestTileIndex(goalTileIndex = SUMMIT_TILE_INDEX): number {
@@ -176,13 +176,6 @@ export const ROLE_DEFINITIONS: Record<RoleId, RoleDefinition> = {
     badgeColor: '#06b6d4',
     clueKeyword: '一言不发，绝不可能在聊天室说出禁词',
   },
-};
-
-export const RACE_DEFINITIONS: Record<RaceId, { id: RaceId; name: string; bonusDesc: string }> = {
-  human: { id: 'human', name: '人族', bonusDesc: '开局额外多带 1 个金元宝' },
-  demon: { id: 'demon', name: '妖族', bonusDesc: '首次撞到迷宫墙时不扣牌' },
-  immortal: { id: 'immortal', name: '仙族', bonusDesc: '手牌上限 +1（共 7 张）' },
-  fiend: { id: 'fiend', name: '魔族', bonusDesc: '攻击迫使对手选真心话时额外 +1 元宝' },
 };
 
 export const PLAYER_COLORS = [

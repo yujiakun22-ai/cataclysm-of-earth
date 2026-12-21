@@ -322,7 +322,9 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     botSlot.swapsLeft = 1;
     botSlot.locked = false;
     engine.tick(Date.now() + 5000);
-    expect(botSlot.hand.filter((c) => c.rank === 2)).toHaveLength(2);
+    expect(botSlot.hand.some((c) => c.uid === 'p2a')).toBe(true);
+    expect(botSlot.hand.some((c) => c.uid === 'p2b')).toBe(true);
+    expect(botSlot.hand.filter((c) => c.rank === 2).length).toBeGreaterThanOrEqual(2);
     expect(botSlot.hand.some((c) => c.uid === 'p9')).toBe(false);
 
     // Identical poker hands tie-break in favor of higher committed bet (the raiser f0!)
@@ -492,7 +494,6 @@ function makeMockPlayer(
     isAlive: true,
     isGhost: false,
     roleId: 'demon_ranger',
-    raceId: 'human',
     hp: 3,
     maxHp: 3,
     gold: 0,
@@ -528,7 +529,6 @@ function makeMockPlayer(
     hasSummitMark: false,
     hasPact: false,
     usedElderAlarmImmunity: false,
-    usedDemonMazeImmunity: false,
     roleExposedPublicly: false,
     colorHex: '#f59e0b',
     nightSubmission: null,
@@ -541,6 +541,15 @@ function makeMockPlayer(
     hpHistory: [],
     deathSummary: null,
     lastGhostPrankRound: -1,
+    totalGoldEarned: 0,
+    whyTrapsTriggered: 0,
+    thunderMisjudgeCount: 0,
+    truthDefensesCount: 0,
+    cardsPlayedCount: 0,
+    damageDealt: 0,
+    mazeWallsPlaced: 0,
+    eliminatedRound: null,
+    reachedFinale: false,
     ...overrides,
   };
 }

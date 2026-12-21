@@ -1,5 +1,5 @@
 import { ROLE_ARCHETYPE_LABELS, ROLE_DEFINITIONS } from '../data/roles.js';
-import type { CardInstance, RaceId, RoleArchetype, RoleId, TimeOfDay, TruthDisclosure } from '../types/game.js';
+import type { CardInstance, RoleArchetype, RoleId, TimeOfDay, TruthDisclosure } from '../types/game.js';
 
 export interface D20Outcome {
   rawRoll: number;
@@ -101,13 +101,17 @@ export function canDiscardAllToDefend(handCount: number): boolean {
 
 export interface TruthContext {
   roleId: RoleId;
-  raceId: RaceId;
   gold: number;
   hand: CardInstance[];
   round: number;
   existingDisclosures: TruthDisclosure[];
   allActiveRoleIds: RoleId[];
   rng?: () => number;
+}
+
+export function hasExhaustedAllTruthTiers(existingDisclosures: TruthDisclosure[]): boolean {
+  const maxTier = existingDisclosures.reduce((max, d) => Math.max(max, d.tier), 0);
+  return maxTier >= 4;
 }
 
 export function computeTruthGoldReward(

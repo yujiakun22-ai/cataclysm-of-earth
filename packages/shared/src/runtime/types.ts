@@ -9,7 +9,6 @@ import type {
   PeekedPhaseForecast,
   PersonalDeathSummary,
   PersonalHpEvent,
-  RaceId,
   RoleId,
   RoomConfig,
   TileChoicePromptView,
@@ -54,7 +53,6 @@ export interface ServerPlayerState {
   isAlive: boolean;
   isGhost: boolean;
   roleId: RoleId;
-  raceId: RaceId;
   hp: number;
   maxHp: number;
   gold: number;
@@ -90,7 +88,6 @@ export interface ServerPlayerState {
   hasSummitMark: boolean;
   hasPact: boolean;
   usedElderAlarmImmunity: boolean;
-  usedDemonMazeImmunity: boolean;
   roleExposedPublicly: boolean;
   colorHex: string;
   nightSubmission: NightSubmission | null;
@@ -103,11 +100,22 @@ export interface ServerPlayerState {
   hpHistory: PersonalHpEvent[];
   deathSummary: PersonalDeathSummary | null;
   lastGhostPrankRound: number;
+  // Phase 3 match telemetry for GAME_OVER standings & funny party awards
+  totalGoldEarned: number;
+  whyTrapsTriggered: number;
+  thunderMisjudgeCount: number;
+  truthDefensesCount: number;
+  cardsPlayedCount: number;
+  damageDealt: number;
+  mazeWallsPlaced: number;
+  eliminatedRound: number | null;
+  reachedFinale: boolean;
 }
 
 export interface ServerDefendInterrupt {
   kind: 'DEFEND_CHOICE';
   attackerId: string;
+  proxyPlayerId?: string;
   defenderId: string;
   sourceLabel: string;
   damage: number;
