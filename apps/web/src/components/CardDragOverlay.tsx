@@ -34,10 +34,12 @@ interface CardTargetTrayProps {
   activeCard: CardInstance | null;
   selectedHiddenAttack: HiddenAttackId | null;
   selectedDareId: DareContractId | null;
+  selectedProxyPlayerId?: string | null;
   isDragging: boolean;
   isOverSelfZone: boolean;
   hoveredTargetId: string | null;
   mobileAnchorTop?: number | null;
+  onSelectProxy?: (playerId: string | null) => void;
   onHoverTarget: (playerId: string | null) => void;
   onPickPlayer: (player: PlayerPublicView) => void;
   onCancel: () => void;
@@ -61,10 +63,12 @@ export function CardTargetTray({
   activeCard,
   selectedHiddenAttack,
   selectedDareId,
+  selectedProxyPlayerId = null,
   isDragging,
   isOverSelfZone,
   hoveredTargetId,
   mobileAnchorTop = null,
+  onSelectProxy,
   onHoverTarget,
   onPickPlayer,
   onCancel,
@@ -179,6 +183,14 @@ export function CardTargetTray({
 
   if (!pickSource) return null;
 
+  const isBorrowKnife =
+    pickSource.type === 'card' && pickSource.card.kind === 'stratagem_borrow_knife';
+  const borrowProxyCandidates = isBorrowKnife ? aliveOpponents : [];
+  const validSelectedProxy =
+    isBorrowKnife && selectedProxyPlayerId
+      ? aliveOpponents.find((entry) => entry.player.id === selectedProxyPlayerId)?.player ?? null
+      : null;
+
   const hoveredEntry = hoveredTargetId
     ? aliveOpponents.find((entry) => entry.player.id === hoveredTargetId) ?? null
     : null;
@@ -256,6 +268,52 @@ export function CardTargetTray({
           </div>
         </div>
 
+        {/* Optional Borrow-a-Knife Tool-Player Picker Strip (1-tap default auto-proxy, zero mobile overflow) */}
+        {isBorrowKnife && borrowProxyCandidates.length >= 2 && (
+          <div className="mb-2.5 flex min-w-0 items-center gap-1.5 overflow-x-auto rounded-xl border border-rose-400/35 bg-rose-950/35 px-2 py-1.5 text-[11px]">
+            <span className="shrink-0 whitespace-nowrap font-black text-rose-200">
+              🗡️ 借谁的刀？
+            </span>
+            <button
+              type="button"
+              aria-pressed={!validSelectedProxy}
+              onClick={() => onSelectProxy?.(null)}
+              className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-1 text-[10.5px] font-black transition ${
+                !validSelectedProxy
+                  ? 'border-amber-200 bg-amber-400 text-stone-950 shadow-sm'
+                  : 'border-white/15 bg-black/45 text-slate-300 hover:border-amber-300/60 hover:text-white'
+              }`}
+            >
+              自动（领跑者）
+            </button>
+            {borrowProxyCandidates.map(({ player: p }) => {
+              const picked = validSelectedProxy?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={picked}
+                  onClick={() => onSelectProxy?.(picked ? null : p.id)}
+                  className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-[10.5px] font-bold transition ${
+                    picked
+                      ? 'border-rose-200 bg-rose-500 text-white shadow-[0_0_10px_rgba(244,63,94,0.65)]'
+                      : 'border-white/15 bg-black/45 text-slate-200 hover:border-rose-300/60 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 shrink-0 rounded-full border border-white/60"
+                    style={{ backgroundColor: p.colorHex }}
+                  />
+                  <span className="max-w-[74px] truncate">{p.name}</span>
+                </button>
+              );
+            })}
+            <span className="ml-auto hidden shrink-0 whitespace-nowrap text-[10px] font-semibold text-rose-200/80 md:inline">
+              目标弃牌时借刀方 +1元宝 +1牌
+            </span>
+          </div>
+        )}
+
         {/* Eligible opponent target drop cards (sorted by live climbing rank) */}
         {aliveOpponents.length === 0 ? (
           <div className="rounded-xl bg-black/35 py-3 text-center text-xs font-bold text-stone-300">
@@ -265,6 +323,18 @@ export function CardTargetTray({
           <div className="grid grid-cols-2 items-stretch gap-1.5 sm:flex sm:flex-wrap sm:justify-center sm:gap-2">
             {aliveOpponents.map(({ player: opp, rank, isLeader }) => {
               const isHovered = hoveredTargetId === opp.id;
+              const isSelectedProxy = Boolean(validSelectedProxy && validSelectedProxy.id === opp.id);
+              const autoProxyForOpp = isBorrowKnife
+                ? aliveOpponents
+                    .map((entry) => entry.player)
+                    .filter((p) => p.id !== opp.id)
+                    .sort((a, b) => b.position - a.position || b.gold - a.gold)[0] ?? null
+                : null;
+              const effectiveProxy = isBorrowKnife
+                ? validSelectedProxy && validSelectedProxy.id !== opp.id
+                  ? validSelectedProxy
+                  : autoProxyForOpp
+                : null;
               const pawnStyle = styleMap.get(opp.id)!;
               const chips = renderStatusChips(opp);
               const delta = getStepDeltaVsSelf(opp.position, selfPos);
@@ -277,6 +347,12 @@ export function CardTargetTray({
                     : { type: 'dare', id: pickSource.id },
                 opp,
                 goalSteps,
+                isBorrowKnife
+                  ? {
+                      proxyPlayerName: effectiveProxy?.name ?? null,
+                      isSelectedProxy,
+                    }
+                  : undefined,
               );
               const previewCls =
                 preview.tone === 'warn'
@@ -355,7 +431,10 @@ export function CardTargetTray({
 
                   {/* Prominent Live Climbing Rank Banner */}
                   <div className={`flex min-w-0 items-center justify-between gap-1 rounded-t-[10px] px-2 py-1 text-[10.5px] font-black sm:gap-1.5 sm:px-2.5 sm:text-[11px] ${rankBannerCls}`}>
-                    <span className="min-w-0 truncate">{rankLabel}</span>
+                    <span className="min-w-0 truncate">
+                      {rankLabel}
+                      {isSelectedProxy ? ' · 🗡️借刀方' : ''}
+                    </span>
                     <span
                       className={`shrink-0 whitespace-nowrap rounded px-1 py-[1px] font-mono text-[10px] font-black sm:px-1.5 sm:text-[11px] ${
                         rank === 1 && isLeader
