@@ -1,4 +1,4 @@
-import { forwardRef, useId, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { BOARD_TILES, SUMMIT_TILE_INDEX, type BoardTile, type ClientGameView, type PlayerPublicView } from '@cataclysm/shared';
 import type { ActiveActionFx } from '../components/cardActionMeta';
 import { BoardArt } from './BoardArt';
@@ -13,11 +13,46 @@ interface LiteBoard25DProps {
   seasonSpec: SeasonClimateSpec;
   operatingPlayerId?: string | null;
   canPickPlayer: boolean;
+  isDraggingCard?: boolean;
   hoveredTargetId?: string | null;
   activeFx?: ActiveActionFx | null;
   onPickPlayer?: (p: PlayerPublicView) => void;
   onHoverTile: (t: BoardTile | null) => void;
   onPinTile: (t: BoardTile) => void;
+  onClearSelection?: () => void;
+}
+
+interface CrowdedCluster25D {
+  tileIdx: number;
+  x: number;
+  y: number;
+  scale: number;
+  members: PlayerPublicView[];
+}
+
+/** Computes crisp radial fan offsets in SVG space so 2-3 labels on a tile never collide. */
+function computeLabelFanOffset25D(
+  count: number,
+  rankIdx: number,
+  isMe: boolean,
+  isActive: boolean,
+  tileHasMe: boolean,
+  tileHasDistinctActive: boolean,
+  scale: number,
+): { ox: number; oy: number } {
+  if (count <= 1) return { ox: 0, oy: 0 };
+  if (count === 2) {
+    return rankIdx === 0 ? { ox: -42 * scale, oy: -6 * scale } : { ox: 44 * scale, oy: 4 * scale };
+  }
+  if (count === 3) {
+    if (rankIdx === 0) return { ox: 0, oy: -24 * scale };
+    if (rankIdx === 1) return { ox: -66 * scale, oy: -2 * scale };
+    return { ox: 66 * scale, oy: -2 * scale };
+  }
+  // 4+ crowded cluster: hero labels (Me / Active) fan cleanly apart while bystanders fold into cluster pill
+  if (isMe && tileHasDistinctActive) return { ox: -54 * scale, oy: -12 * scale };
+  if (isActive && !isMe && tileHasMe) return { ox: 56 * scale, oy: -12 * scale };
+  return { ox: 0, oy: -8 * scale };
 }
 
 export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(function LiteBoard25D(
@@ -26,11 +61,13 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
     seasonSpec,
     operatingPlayerId = null,
     canPickPlayer,
+    isDraggingCard = false,
     hoveredTargetId = null,
     activeFx = null,
     onPickPlayer,
     onHoverTile,
     onPinTile,
+    onClearSelection,
   },
   ref,
 ) {
@@ -41,6 +78,9 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
   const lockedFogGradId = useId();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const pawnCoordsRef = useRef<Array<{ player: PlayerPublicView; x: number; y: number }>>([]);
+  const [expandedClusterTile, setExpandedClusterTile] = useState<number | null>(null);
+  const [hoveredClusterTile, setHoveredClusterTile] = useState<number | null>(null);
+
   const goalIdx = view.config.goalTileIndex ?? SUMMIT_TILE_INDEX;
   const isShortMap = goalIdx < SUMMIT_TILE_INDEX;
   const mePriv = view.me;
@@ -96,13 +136,35 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
     byTile.set(p.position, list);
   }
 
+  // Collapse stale cluster expansion if players have dispersed below 4 on that tile
+  useEffect(() => {
+    if (expandedClusterTile !== null && (byTile.get(expandedClusterTile)?.length ?? 0) < 4) {
+      setExpandedClusterTile(null);
+    }
+    if (hoveredClusterTile !== null && (byTile.get(hoveredClusterTile)?.length ?? 0) < 4) {
+      setHoveredClusterTile(null);
+    }
+  }, [view.players, expandedClusterTile, hoveredClusterTile]);
+
   const beam = activeFx?.beam ?? null;
   const pawnCoords: Array<{ player: PlayerPublicView; x: number; y: number }> = [];
   pawnCoordsRef.current = pawnCoords;
+  const crowdedClusters: CrowdedCluster25D[] = [];
+
+  const handleClearBackground = () => {
+    setExpandedClusterTile(null);
+    setHoveredClusterTile(null);
+    onClearSelection?.();
+  };
 
   return (
     <div className="relative h-full w-full">
-      <BoardArt seasonSpec={seasonSpec} hover={onHoverTile} inspect={onPinTile} />
+      <BoardArt
+        seasonSpec={seasonSpec}
+        hover={onHoverTile}
+        inspect={onPinTile}
+        onClear={handleClearBackground}
+      />
       <svg
         ref={svgRef}
         className="pointer-events-none absolute inset-0 h-full w-full"
@@ -157,7 +219,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           {view.lastDiceRoll?.rawRoll ?? 20}
         </text>
 
-        {/* Reachable tiles highlight (isometric diamond halo matching carved stone tiles) */}
+        {/* Reachable tiles highlight */}
         {reachableTiles.map((idx) => {
           const pt = tilePoint(idx);
           const dyn = view.tiles[idx];
@@ -188,7 +250,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           const origSummitPt = tilePoint(SUMMIT_TILE_INDEX);
           return (
             <g>
-              {/* Soft fog mask dampening the painted summit ice aura & upper connecting trail */}
               <circle
                 cx={origSummitPt.x}
                 cy={origSummitPt.y}
@@ -260,7 +321,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           const ry = 19 * g.scale;
           return (
             <g transform={`translate(${g.x} ${g.y})`}>
-              {/* Golden radial ground aura + rising vertical beacon pillar */}
               <circle
                 className="peak-light"
                 cy={-4 * g.scale}
@@ -271,7 +331,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 points={`${-22 * g.scale},0 ${22 * g.scale},0 ${12 * g.scale},${-116 * g.scale} ${-12 * g.scale},${-116 * g.scale}`}
                 fill={`url(#${goalBeaconGradId})`}
               />
-              {/* Pulsing golden diamond rim around actual goal tile */}
               <polygon
                 points={`0,${-ry} ${rx},0 0,${ry} ${-rx},0`}
                 fill="#facc15"
@@ -301,7 +360,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                   repeatCount="indefinite"
                 />
               </polygon>
-              {/* Floating Summit Crown Plaque */}
               <g transform={`translate(0 ${-48 * g.scale})`}>
                 <rect
                   x="-54"
@@ -355,7 +413,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           );
         })}
 
-        {/* Alive player pawns (distinct silhouettes + self beacon + overlap stagger) */}
+        {/* Alive player pawns (real nicknames + radial fan-offset labels for 2-3 + merged cluster pill for 4+) */}
         {[...byTile.entries()].map(([tileIdx, rawGroup]) => {
           const base = tilePoint(tileIdx);
           const sorted = [...rawGroup].sort((a, b) => {
@@ -365,10 +423,25 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
           });
           const slots = computeTileSlots25D(sorted.length);
           const isCrowded = sorted.length >= 2;
+          const isClustered = sorted.length >= 4;
           const tileHasMe = Boolean(myPlayerId && sorted.some((p) => p.id === myPlayerId));
-          // Paint back-to-front so the local player & active operator (and front row) render on top in SVG order
+          const tileHasDistinctActive = Boolean(
+            activeId && activeId !== myPlayerId && sorted.some((p) => p.id === activeId),
+          );
+
+          if (isClustered) {
+            crowdedClusters.push({
+              tileIdx,
+              x: base.x,
+              y: base.y,
+              scale: base.scale,
+              members: sorted,
+            });
+          }
+
+          // Paint back-to-front so local player & active operator render on top in SVG order
           const items = sorted
-            .map((player, idx) => ({ player, slot: slots[idx] }))
+            .map((player, rankIdx) => ({ player, slot: slots[rankIdx], rankIdx }))
             .sort((a, b) => {
               const aPrio = a.player.id === myPlayerId ? 2 : a.player.id === activeId ? 1 : 0;
               const bPrio = b.player.id === myPlayerId ? 2 : b.player.id === activeId ? 1 : 0;
@@ -376,7 +449,7 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
               return a.slot.dy - b.slot.dy;
             });
 
-          return items.map(({ player, slot }) => {
+          return items.map(({ player, slot, rankIdx }) => {
             const px = base.x + slot.dx * 1.45 * base.scale;
             const py = base.y - 12 * base.scale + slot.dy * 1.35 * base.scale;
             pawnCoords.push({ player, x: px, y: py });
@@ -386,6 +459,8 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
             const isHovered = pickable && hoveredTargetId === player.id;
             const styleDef = styleMap.get(player.id)!;
             const figScale = slot.scale * base.scale * 1.32 * (isMe ? 1.16 : isActive ? 1.08 : 1);
+
+            // Always show real player nickname (3-4 chars + ellipsis when crowded; NEVER model label!)
             const labelText = isMe
               ? `${isActive ? '⚡ ' : ''}我·${shortPawnName(player.name, isCrowded ? 3 : 4)}`
               : isActive
@@ -393,14 +468,30 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 : isCrowded
                   ? shortPawnName(player.name, pickable ? 4 : 3)
                   : shortPawnName(player.name, 5);
-            const labelW = Math.max(42, labelText.length * 13 + 22);
-            const labelY = isMe
+            const labelW = Math.max(46, labelText.length * 13 + 22);
+
+            // On 4+ crowded tiles, keep Me, Active & Hovered target pills visible and cleanly fanned;
+            // bystanders are folded into the interactive cluster pill to prevent smearing!
+            const showIndividualLabel = !isClustered || isMe || isActive || isHovered;
+            const fan = computeLabelFanOffset25D(
+              sorted.length,
+              rankIdx,
+              isMe,
+              isActive,
+              tileHasMe,
+              tileHasDistinctActive,
+              base.scale,
+            );
+            const baseLabelY = isMe
               ? -78 * base.scale
               : isActive
-                ? tileHasMe
+                ? tileHasMe && !isClustered
                   ? -106 * base.scale
                   : Math.min(-74 * base.scale, (-60 - slot.labelLift * 1.3) * base.scale)
                 : (-58 - slot.labelLift * 1.3) * base.scale;
+            const labelX = fan.ox;
+            const labelY = baseLabelY + fan.oy;
+            const drawLeader = showIndividualLabel && Math.abs(labelX) > 10;
 
             return (
               <g
@@ -411,7 +502,14 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                   pointerEvents: pickable ? 'auto' : 'none',
                   cursor: pickable ? 'pointer' : 'default',
                 }}
-                onClick={pickable ? () => onPickPlayer?.(player) : undefined}
+                onClick={
+                  pickable
+                    ? (e) => {
+                        e.stopPropagation();
+                        onPickPlayer?.(player);
+                      }
+                    : undefined
+                }
               >
                 {isMe && (
                   <>
@@ -521,52 +619,252 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                     strokeWidth="1.8"
                   />
                 )}
-                <g transform={`translate(0 ${labelY})`}>
-                  <rect
-                    x={-labelW / 2}
-                    y="-17"
-                    width={labelW}
-                    height="22"
-                    rx="11"
-                    fill={
-                      isMe
-                        ? isActive
-                          ? '#422006'
-                          : '#083344'
-                        : pickable
-                          ? '#4c0519'
-                          : isActive
-                            ? '#301c08'
-                            : 'rgba(10,15,24,0.92)'
-                    }
-                    stroke={
-                      isMe
-                        ? isActive
-                          ? '#fde047'
-                          : '#38bdf8'
-                        : pickable
-                          ? '#fb7185'
-                          : isActive
-                            ? '#fde047'
-                            : 'rgba(216,180,124,0.55)'
-                    }
-                    strokeWidth={isMe || isActive ? '2.2' : '1.4'}
+                {drawLeader && (
+                  <line
+                    x1="0"
+                    y1={-32 * figScale}
+                    x2={labelX * 0.78}
+                    y2={labelY + 5}
+                    stroke={isMe ? '#67e8f9' : isActive ? '#fde047' : 'rgba(226,232,240,0.62)'}
+                    strokeWidth="1.5"
+                    strokeDasharray="3 2.5"
+                    pointerEvents="none"
                   />
-                  <circle cx={-labelW / 2 + 9} cy="-6" r="3.8" fill={player.colorHex} />
-                  <text
-                    x="5"
-                    y="-1.5"
-                    textAnchor="middle"
-                    fill={isMe ? (isActive ? '#fef08a' : '#cffafe') : isActive ? '#fef08a' : '#f8fafc'}
-                    fontSize={isMe ? '13.5' : isCrowded ? '12' : '13'}
-                    fontWeight="900"
-                  >
-                    {labelText}
-                  </text>
-                </g>
+                )}
+                {showIndividualLabel && (
+                  <g transform={`translate(${labelX} ${labelY})`}>
+                    <rect
+                      x={-labelW / 2}
+                      y="-17"
+                      width={labelW}
+                      height="22"
+                      rx="11"
+                      fill={
+                        isMe
+                          ? isActive
+                            ? '#422006'
+                            : '#083344'
+                          : pickable
+                            ? '#4c0519'
+                            : isActive
+                              ? '#301c08'
+                              : 'rgba(10,15,24,0.92)'
+                      }
+                      stroke={
+                        isMe
+                          ? isActive
+                            ? '#fde047'
+                            : '#38bdf8'
+                          : pickable
+                            ? '#fb7185'
+                            : isActive
+                              ? '#fde047'
+                              : 'rgba(216,180,124,0.55)'
+                      }
+                      strokeWidth={isMe || isActive ? '2.2' : '1.4'}
+                    />
+                    <circle cx={-labelW / 2 + 9} cy="-6" r="3.8" fill={player.colorHex} />
+                    <text
+                      x="5"
+                      y="-1.5"
+                      textAnchor="middle"
+                      fill={isMe ? (isActive ? '#fef08a' : '#cffafe') : isActive ? '#fef08a' : '#f8fafc'}
+                      fontSize={isMe ? '13.5' : isCrowded ? '12' : '13'}
+                      fontWeight="900"
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                )}
               </g>
             );
           });
+        })}
+
+        {/* Crowded Tile (>= 4 pawns) Merged Expandable Cluster Pills (rendered cleanly on top of all pawns!) */}
+        {crowdedClusters.map((cluster) => {
+          const isOpen =
+            !isDraggingCard &&
+            (expandedClusterTile === cluster.tileIdx || hoveredClusterTile === cluster.tileIdx);
+          const pillW = 128;
+          const pillH = 26;
+          // Anchor pill cleanly below the tile edge so it doesn't collide with Me/Active hero badges above
+          const pillX = Math.max(96, Math.min(sceneWidth - 96, cluster.x));
+          const pillY = Math.max(66, Math.min(sceneHeight - 46, cluster.y + 34 * cluster.scale));
+
+          const rowH = 27;
+          const cardW = 192;
+          const cardH = 28 + cluster.members.length * rowH + 8;
+          const cardX = Math.max(cardW / 2 + 16, Math.min(sceneWidth - cardW / 2 - 16, pillX));
+          // Open upward if near bottom edge, otherwise open downward/upward cleanly in bounds
+          const openAbove = pillY + cardH + 20 > sceneHeight;
+          const cardTopY = openAbove
+            ? Math.max(24, pillY - pillH / 2 - cardH - 8)
+            : pillY + pillH / 2 + 8;
+
+          return (
+            <g
+              key={`cluster_${cluster.tileIdx}`}
+              style={{
+                pointerEvents: isDraggingCard ? 'none' : 'auto',
+              }}
+              onPointerEnter={(e) => {
+                if (e.pointerType === 'mouse' && !isDraggingCard) {
+                  setHoveredClusterTile(cluster.tileIdx);
+                }
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === 'mouse') {
+                  setHoveredClusterTile((prev) => (prev === cluster.tileIdx ? null : prev));
+                }
+              }}
+            >
+              {/* Expandable Cluster Pill */}
+              <g
+                transform={`translate(${pillX} ${pillY})`}
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandedClusterTile((prev) => (prev === cluster.tileIdx ? null : cluster.tileIdx));
+                  setHoveredClusterTile(null);
+                }}
+              >
+                <rect
+                  x={-pillW / 2}
+                  y={-pillH / 2}
+                  width={pillW}
+                  height={pillH}
+                  rx="13"
+                  fill="rgba(14, 21, 33, 0.96)"
+                  stroke={isOpen ? '#fde047' : '#d8b47c'}
+                  strokeWidth={isOpen ? '2.4' : '1.8'}
+                />
+                <text
+                  y="4.5"
+                  textAnchor="middle"
+                  fill={isOpen ? '#fef08a' : '#f6e1ba'}
+                  fontSize="12.5"
+                  fontWeight="900"
+                >
+                  第 {cluster.tileIdx + 1} 格 · {cluster.members.length} 人 {isOpen ? '▴' : '▾'}
+                </text>
+              </g>
+
+              {/* Expanded Member Roster Popover */}
+              {isOpen && (
+                <g
+                  transform={`translate(${cardX} ${cardTopY})`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <rect
+                    x={-cardW / 2}
+                    y="0"
+                    width={cardW}
+                    height={cardH}
+                    rx="12"
+                    fill="rgba(10, 15, 25, 0.96)"
+                    stroke="#d8b47c"
+                    strokeWidth="2"
+                  />
+                  <text
+                    x={-cardW / 2 + 12}
+                    y="19"
+                    fill="#d8b47c"
+                    fontSize="11.5"
+                    fontWeight="900"
+                  >
+                    第 {cluster.tileIdx + 1} 格同格玩家（{cluster.members.length}人）
+                  </text>
+                  <line
+                    x1={-cardW / 2 + 10}
+                    y1="26"
+                    x2={cardW / 2 - 10}
+                    y2="26"
+                    stroke="rgba(216,180,124,0.3)"
+                    strokeWidth="1"
+                  />
+                  {cluster.members.map((member, idx) => {
+                    const rowY = 31 + idx * rowH;
+                    const isMemberMe = member.id === myPlayerId;
+                    const isMemberActive = member.id === activeId;
+                    const rowPickable = canPickPlayer && !isMemberMe && member.isAlive;
+                    return (
+                      <g
+                        key={member.id}
+                        transform={`translate(0 ${rowY})`}
+                        style={{ cursor: rowPickable ? 'pointer' : 'default' }}
+                        onClick={
+                          rowPickable
+                            ? (e) => {
+                                e.stopPropagation();
+                                onPickPlayer?.(member);
+                                setExpandedClusterTile(null);
+                                setHoveredClusterTile(null);
+                              }
+                            : undefined
+                        }
+                      >
+                        <rect
+                          x={-cardW / 2 + 8}
+                          y="0"
+                          width={cardW - 16}
+                          height={rowH - 4}
+                          rx="7"
+                          fill={
+                            rowPickable
+                              ? 'rgba(76, 5, 25, 0.85)'
+                              : isMemberMe
+                                ? 'rgba(8, 51, 68, 0.85)'
+                                : isMemberActive
+                                  ? 'rgba(66, 32, 6, 0.85)'
+                                  : 'rgba(15, 23, 42, 0.72)'
+                          }
+                          stroke={
+                            rowPickable
+                              ? '#fb7185'
+                              : isMemberActive
+                                ? '#fde047'
+                                : isMemberMe
+                                  ? '#38bdf8'
+                                  : 'rgba(148,163,184,0.22)'
+                          }
+                          strokeWidth="1.2"
+                        />
+                        <circle cx={-cardW / 2 + 21} cy={(rowH - 4) / 2} r="4.5" fill={member.colorHex} />
+                        <text
+                          x={-cardW / 2 + 32}
+                          y={(rowH - 4) / 2 + 4}
+                          fill="#f8fafc"
+                          fontSize="12"
+                          fontWeight="800"
+                        >
+                          {shortPawnName(member.name, 5)}
+                        </text>
+                        {(isMemberMe || isMemberActive || rowPickable) && (
+                          <text
+                            x={cardW / 2 - 16}
+                            y={(rowH - 4) / 2 + 3.5}
+                            textAnchor="end"
+                            fill={
+                              rowPickable
+                                ? '#fda4af'
+                                : isMemberActive
+                                  ? '#fde047'
+                                  : '#67e8f9'
+                            }
+                            fontSize="10.5"
+                            fontWeight="900"
+                          >
+                            {rowPickable ? '点选' : isMemberMe ? '我' : '⚡行动'}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+            </g>
+          );
         })}
 
         {/* Upgraded real-time 2.5D Card Action VFX */}
@@ -660,7 +958,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
 
           return (
             <g key={beam.id}>
-              {/* Caster & target glowing halos */}
               <ellipse cx={p1.x} cy={p1.y - 8} rx="30" ry="14" fill={casterHex} fillOpacity="0.28" stroke={casterHex} strokeWidth="3.2" />
               <ellipse cx={p2.x} cy={p2.y - 8} rx="36" ry="17" fill={accent} fillOpacity="0.34" stroke="#fef08a" strokeWidth="3.5" />
               <circle cx={ex} cy={ey} r="14" fill="none" stroke={accent} strokeWidth="4.5" strokeOpacity="0">
@@ -668,7 +965,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 <animate attributeName="stroke-opacity" begin="0.72s" from="0.98" to="0" dur="0.9s" fill="freeze" />
               </circle>
 
-              {/* Soft outer bloom + crisp core + flowing dashes */}
               <path d={pathD} fill="none" stroke={accent} strokeWidth="14" strokeOpacity="0.3" strokeLinecap="round" />
               <path d={pathD} fill="none" stroke={accent} strokeWidth="5.5" strokeLinecap="round" />
               <path
@@ -681,12 +977,10 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 className="drag-aim-flow"
               />
 
-              {/* Directional arrowhead at target */}
               <g transform={`translate(${ex} ${ey}) rotate(${ang})`}>
                 <polygon points="8,0 -13,-10 -7,0 -13,10" fill="#fef08a" stroke="#0f172a" strokeWidth="2.2" />
               </g>
 
-              {/* Animated flying projectile icon */}
               <g>
                 <circle r="15" fill="#0f172a" fillOpacity="0.9" stroke={accent} strokeWidth="3" />
                 <text y="5" textAnchor="middle" fontSize="15">
@@ -703,7 +997,6 @@ export const LiteBoard25D = forwardRef<BoardPickerHandle, LiteBoard25DProps>(fun
                 </g>
               )}
 
-              {/* Floating mid-arc callout card */}
               <g transform={`translate(${labelX} ${labelY})`}>
                 <rect x="-152" y="-26" width="304" height="44" rx="13" fill="rgba(12,16,30,0.93)" stroke={accent} strokeWidth="2.6" />
                 <text y="-6" textAnchor="middle" fill="#fef08a" fontSize="12.5" fontWeight="900">

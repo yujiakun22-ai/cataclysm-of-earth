@@ -24,7 +24,7 @@ import {
   createStarSpriteTexture,
   createStoneBumpTexture,
   createSummitSealTexture,
-  createTileFaceTexture,
+  createTileFaceAtlasTexture,
   createWaterfallTexture,
 } from './spireTextures';
 import { SEASON_SPECS, type SeasonClimateSpec } from './climateSystem';
@@ -418,6 +418,7 @@ export interface SpireSceneHandle {
   diceMesh: THREE.Mesh;
   diceNumEl: HTMLElement;
   textures: THREE.Texture[];
+  setGoalTileIndex: (goalIdx: number) => void;
   updateAmbient: (
     t: number,
     dt: number,
@@ -431,11 +432,101 @@ export interface SpireSceneHandle {
 }
 
 /**
+ * Generates a lightweight procedural alpine sky & glacier IBL environment map via PMREMGenerator
+ * so metallic forged iron, antique bronze, gold ingots, and astronaut visors reflect bright sky
+ * and warm sunlight instead of pure black. Caller owns disposing the returned WebGLRenderTarget.
+ */
+export function createAlpineEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const envScene = new THREE.Scene();
+  const disposables: Array<{ dispose: () => void }> = [];
+
+  // Procedural sky-to-valley gradient dome
+  const domeGeo = new THREE.SphereGeometry(28, 24, 16);
+  const domeMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vDir;
+      void main() {
+        float h = clamp(vDir.y, -1.0, 1.0);
+        vec3 zenith = vec3(0.28, 0.56, 0.92);
+        vec3 midSky = vec3(0.62, 0.82, 0.98);
+        vec3 horizon = vec3(0.95, 0.97, 1.0);
+        vec3 ground = vec3(0.22, 0.28, 0.36);
+        vec3 col = h >= 0.0
+          ? mix(horizon, mix(midSky, zenith, smoothstep(0.18, 0.82, h)), smoothstep(0.0, 0.35, h))
+          : mix(horizon * 0.72, ground, smoothstep(0.0, -0.45, h));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+  disposables.push(domeGeo, domeMat);
+
+  // High-intensity specular sun disc matching primary sunLight direction (-18, 28, 16)
+  const sunGeo = new THREE.SphereGeometry(3.2, 14, 12);
+  const sunMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 3.45, 3.1) });
+  const sunDisc = new THREE.Mesh(sunGeo, sunMat);
+  sunDisc.position.set(-10, 15.5, 9);
+  envScene.add(sunDisc);
+  disposables.push(sunGeo, sunMat);
+
+  // Cool glacier bounce panel & warm golden ridge reflection cards for rich metallic sheen
+  const cardGeo = new THREE.PlaneGeometry(14, 7);
+  const coolCardMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.4, 1.85, 2.35),
+    side: THREE.DoubleSide,
+  });
+  const coolCard = new THREE.Mesh(cardGeo, coolCardMat);
+  coolCard.position.set(14, 8, -11);
+  coolCard.lookAt(0, 0, 0);
+  envScene.add(coolCard);
+
+  const warmCardMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.9, 1.55, 1.1),
+    side: THREE.DoubleSide,
+  });
+  const warmCard = new THREE.Mesh(cardGeo, warmCardMat);
+  warmCard.position.set(-12, 4, -12);
+  warmCard.lookAt(0, 0, 0);
+  envScene.add(warmCard);
+
+  const zenithBounceMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.15, 1.45, 1.85),
+    side: THREE.DoubleSide,
+  });
+  const zenithBounce = new THREE.Mesh(cardGeo, zenithBounceMat);
+  zenithBounce.position.set(0, 18, 0);
+  zenithBounce.rotation.x = Math.PI / 2;
+  envScene.add(zenithBounce);
+  disposables.push(cardGeo, coolCardMat, warmCardMat, zenithBounceMat);
+
+  const envRT = pmrem.fromScene(envScene, 0.035);
+  for (const d of disposables) d.dispose();
+  pmrem.dispose();
+  return envRT;
+}
+
+/**
  * Builds Scheme A: "创界山 · 凛冬铁峰" (Winter Iron Peak) —
  * A monumental Game of Thrones–inspired 60-tile alpine mountain range rising across 5 altitude biomes
  * (黑松苔谷 -> 峭壁古堡 -> 黑曜熔隙 -> 寒霜冰脊 -> 凛冬雪巅) with snowstorm VFX & windblown spindrift.
  */
-export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number): SpireSceneHandle {
+export function buildSokaizanSpire(
+  scene: THREE.Scene,
+  initialDiceRoll: number,
+  initialSeason: SeasonClimateSpec = SEASON_SPECS.winter,
+  initialNightFactor = 0,
+): SpireSceneHandle {
   const textures: THREE.Texture[] = [];
   const trackTex = <T extends THREE.Texture>(tex: T): T => {
     textures.push(tex);
@@ -496,13 +587,6 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     bumpMap: stoneBump,
     bumpScale: 0.04,
   });
-  const snowMat = new THREE.MeshStandardMaterial({
-    color: 0xedf6ff,
-    roughness: 0.68,
-    metalness: 0.04,
-    emissive: 0x274059,
-    emissiveIntensity: 0.14,
-  });
   const iceCrystalMat = new THREE.MeshPhysicalMaterial({
     color: 0x9bdcff,
     emissive: 0x38bdf8,
@@ -529,9 +613,10 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   // ---------------------------------------------------------------------------
   // 1. Dynamic Four-Season & Climate Sky Dome (Spring/Summer/Autumn/Winter x Day/Night + Lightning)
   // ---------------------------------------------------------------------------
-  const initSeason = SEASON_SPECS.winter;
+  const initSeason = initialSeason;
+  const initNight = Math.max(0, Math.min(1, initialNightFactor));
   const skyUniforms = {
-    uNight: { value: 0 },
+    uNight: { value: initNight },
     uTime: { value: 0 },
     uLightning: { value: 0 },
     uDayZenith: { value: new THREE.Color(initSeason.skyZenith) },
@@ -565,11 +650,11 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
         void main() {
           float h = clamp(vDir.y, -1.0, 1.0);
 
-          vec3 dayValley = uDayZenith * 0.65;
-          vec3 nightZenith = vec3(0.02, 0.04, 0.09);
-          vec3 nightMid = vec3(0.05, 0.09, 0.18);
-          vec3 nightHorizon = vec3(0.11, 0.18, 0.29);
-          vec3 nightValley = vec3(0.015, 0.025, 0.05);
+          vec3 dayValley = uDayZenith * 0.78;
+          vec3 nightZenith = vec3(0.015, 0.028, 0.065);
+          vec3 nightMid = vec3(0.035, 0.065, 0.13);
+          vec3 nightHorizon = vec3(0.08, 0.13, 0.22);
+          vec3 nightValley = vec3(0.01, 0.018, 0.04);
 
           vec3 zenith = mix(uDayZenith, nightZenith, uNight);
           vec3 mid = mix(uDayMid, nightMid, uNight);
@@ -583,14 +668,14 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
           // Dramatic diagonal sky break behind the snow summit
           vec3 sunDir = normalize(vec3(-0.38, 0.42, -0.78));
           float sunDot = max(0.0, dot(vDir, sunDir));
-          float cloudBreak = pow(sunDot, 5.0) * 0.52 + pow(sunDot, 22.0) * 0.45;
-          vec3 breakNight = vec3(0.28, 0.46, 0.72);
-          col += mix(uDayBreak, breakNight, uNight) * cloudBreak * (1.0 - uNight * 0.45);
+          float cloudBreak = pow(sunDot, 4.2) * 0.58 + pow(sunDot, 20.0) * 0.52;
+          vec3 breakNight = vec3(0.24, 0.4, 0.65);
+          col += mix(uDayBreak, breakNight, uNight) * cloudBreak * (1.0 - uNight * 0.52);
 
           // Moving storm cloud wisps + summer lightning cloud illumination
           float band = sin(vDir.x * 7.5 + uTime * 0.045) * cos(vDir.z * 6.0 - uTime * 0.03);
           float cloudMask = smoothstep(-0.02, 0.28, h) * (1.0 - smoothstep(0.32, 0.78, h));
-          col += vec3(0.07, 0.09, 0.12) * band * cloudMask * (1.0 - uNight * 0.55);
+          col += vec3(0.08, 0.1, 0.13) * band * cloudMask * (1.0 - uNight * 0.6);
           col += vec3(0.75, 0.88, 1.0) * uLightning * smoothstep(-0.05, 0.55, h) * 0.45;
 
           gl_FragColor = vec4(col, 1.0);
@@ -618,7 +703,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     color: 0xdbeeff,
     map: starTex,
     transparent: true,
-    opacity: 0.25,
+    opacity: 0.12 + initNight * 0.82,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     fog: false,
@@ -834,12 +919,12 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
 
   const pineTrunkMat = new THREE.MeshStandardMaterial({ color: 0x2f241c, roughness: 0.92 });
   const pineLeafMat = new THREE.MeshStandardMaterial({
-    color: 0x1d342b,
+    color: new THREE.Color(initSeason.pineLeafHex),
     roughness: 0.88,
     flatShading: true,
   });
   const pineLeafTopMat = new THREE.MeshStandardMaterial({
-    color: 0x2b4a3e,
+    color: new THREE.Color(initSeason.pineTopHex),
     roughness: 0.85,
     flatShading: true,
   });
@@ -942,7 +1027,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   const magmaUniforms = {
     uMap: { value: magmaTex },
     uTime: { value: 0 },
-    uNight: { value: 0 },
+    uNight: { value: initNight },
   };
   const magmaMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -996,7 +1081,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     uniforms: {
       uMap: { value: waterfallTex },
       uOffsetY: { value: 0 },
-      uNight: { value: 0 },
+      uNight: { value: initNight },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -1065,75 +1150,171 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   scene.add(landmarksGroup);
 
   // ---------------------------------------------------------------------------
-  // 5. 60 Forged-Stone & Aged-Bronze Stepping Tiles + Support Corbels + Archways
+  // 5. 60 Forged-Stone & Aged-Bronze Stepping Tiles (InstancedMesh Batched) + Archways
   // ---------------------------------------------------------------------------
   const tileGroup = new THREE.Group();
-  const corbelMat = new THREE.MeshStandardMaterial({
-    color: 0x36414d,
-    roughness: 0.85,
-    metalness: 0.16,
-  });
+  const STEP_COUNT = BOARD_TILES.length - 1; // Tiles 0..58 (Step 1..59); Step 60 is the Summit Dais
+  const stepTiles = BOARD_TILES.slice(0, STEP_COUNT);
 
-  for (let i = 0; i < BOARD_TILES.length - 1; i++) {
-    const tile = BOARD_TILES[i];
-    const pose = tileWorldPose(i);
+  // Pack all 59 tile faces into 1 single 8x8 GPU atlas texture (instead of 59 separate textures & draw calls)
+  const ATLAS_COLS = 8;
+  const tileAtlasTex = trackTex(
+    createTileFaceAtlasTexture(
+      stepTiles.map((tile, i) => {
+        const pose = allTilePoses[i];
+        return {
+          stepNumber: tile.stepNumber,
+          type: tile.type,
+          faceHex: BOARD_PALETTE.faces[tile.type],
+          tierIndex: pose.tierIndex,
+        };
+      }),
+      ATLAS_COLS,
+    ),
+  );
+
+  // 5a. Batched 59 Rounded Stone Stepping Slabs (1 InstancedMesh draw call + exact instanceId raycasting!)
+  const slabBodyGeo = new RoundedBoxGeometry(0.9, 0.24, 0.9, 2, 0.048);
+  const slabBodyMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.52,
+    metalness: 0.26,
+  });
+  const slabInst = new THREE.InstancedMesh(slabBodyGeo, slabBodyMat, STEP_COUNT);
+  slabInst.castShadow = true;
+  slabInst.receiveShadow = true;
+  slabInst.userData = { instanceTiles: stepTiles };
+
+  // 5b. Batched 59 Stone Plinth / Corbel Brackets (1 InstancedMesh draw call)
+  const corbelInstGeo = new THREE.BoxGeometry(0.46, 0.46, 0.94);
+  const corbelInstMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.72,
+    metalness: 0.18,
+    bumpMap: stoneBump,
+    bumpScale: 0.04,
+  });
+  const corbelInst = new THREE.InstancedMesh(corbelInstGeo, corbelInstMat, STEP_COUNT);
+  corbelInst.castShadow = true;
+  corbelInst.receiveShadow = true;
+
+  // 5c. Batched 30 Outer Bollard Pillars on every 2nd step (1 InstancedMesh draw call)
+  const postTileIndices: number[] = [];
+  for (let i = 0; i < STEP_COUNT; i += 2) postTileIndices.push(i);
+  const postInstGeo = new THREE.CylinderGeometry(0.032, 0.046, 0.3, 6);
+  const postInstMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.44,
+    metalness: 0.56,
+  });
+  const postInst = new THREE.InstancedMesh(postInstGeo, postInstMat, postTileIndices.length);
+
+  // 5d. Batched 58 Connecting Bridge Rails / Ramps (1 InstancedMesh draw call)
+  const bridgeCount = Math.max(0, STEP_COUNT - 1);
+  const bridgeInstGeo = new THREE.BoxGeometry(0.28, 0.1, 1.0);
+  const bridgeInstMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.48,
+    metalness: 0.54,
+  });
+  const bridgeInst = new THREE.InstancedMesh(bridgeInstGeo, bridgeInstMat, bridgeCount);
+
+  // 5e. Single Batched Top-Face Quad Mesh (59 world-space quads sampling the 1x 8x8 tile atlas)
+  const facePositions = new Float32Array(STEP_COUNT * 4 * 3);
+  const faceNormals = new Float32Array(STEP_COUNT * 4 * 3);
+  const faceUvs = new Float32Array(STEP_COUNT * 4 * 2);
+  const faceColors = new Float32Array(STEP_COUNT * 4 * 3);
+  const faceIndices: number[] = [];
+
+  const slabBaseColors: THREE.Color[] = [];
+  const corbelBaseColors: THREE.Color[] = [];
+  const postBaseColors: THREE.Color[] = [];
+  const bridgeBaseColors: THREE.Color[] = [];
+
+  const stepDummy = new THREE.Object3D();
+  const faceCorner = new THREE.Vector3();
+  const faceHalf = 0.416;
+  const faceTopY = 0.1215;
+  const uvPad = 0.004;
+  let postIdx = 0;
+
+  for (let i = 0; i < STEP_COUNT; i++) {
+    const pose = allTilePoses[i];
     const s = pose.scale;
     const tierSpec = SPIRE_TIERS[pose.tierIndex];
 
-    const faceHex = BOARD_PALETTE.faces[tile.type];
-    const faceTex = trackTex(createTileFaceTexture(tile.stepNumber, tile.type, faceHex, pose.tierIndex));
-
-    const sideMat = new THREE.MeshStandardMaterial({
-      color: pose.tierIndex >= 4 ? 0xb4cbe0 : pose.tierIndex === 3 ? 0x627c94 : 0x38434f,
-      roughness: 0.62,
-      metalness: 0.24,
-    });
-    const topMat = new THREE.MeshStandardMaterial({
-      map: faceTex,
-      emissive: pose.tierIndex >= 3 ? 0x1e3347 : 0x171d26,
-      emissiveIntensity: 0.24,
-      roughness: pose.tierIndex >= 3 ? 0.3 : 0.4,
-      metalness: 0.16,
-    });
-
-    const slabW = 0.9 * s;
-    const slabH = 0.24 * s;
-    const slabD = 0.9 * s;
-    const slabGeo = new RoundedBoxGeometry(slabW, slabH, slabD, 2, 0.048 * s);
-    const slab = new THREE.Mesh(slabGeo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
-    slab.position.set(pose.x, pose.y, pose.z);
-    slab.rotation.y = pose.angle;
-    slab.castShadow = true;
-    slab.receiveShadow = true;
-    slab.userData = { tile };
-    tileGroup.add(slab);
-    tileHitMeshes.push(slab);
-
-    // Solid chiseled rock/iron corbel bracket anchoring the tile into the mountain cliff
-    const corbel = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46 * s, 0.46 * s, 0.94 * s),
-      pose.tierIndex >= 3 ? frostStoneMat : corbelMat,
+    // Slab matrix + biome color
+    stepDummy.position.set(pose.x, pose.y, pose.z);
+    stepDummy.rotation.set(0, pose.angle, 0);
+    stepDummy.scale.setScalar(s);
+    stepDummy.updateMatrix();
+    slabInst.setMatrixAt(i, stepDummy.matrix);
+    const slabCol = new THREE.Color(
+      pose.tierIndex >= 4 ? 0xb8cfe3 : pose.tierIndex === 3 ? 0x6b87a0 : 0x3f4c59,
     );
-    corbel.position.set(
+    slabBaseColors.push(slabCol);
+    slabInst.setColorAt(i, slabCol);
+
+    // Top-face quad transformed by slab matrix (normal strictly +Y, +Z outward plaque)
+    const col = i % ATLAS_COLS;
+    const row = Math.floor(i / ATLAS_COLS);
+    const u0 = (col + uvPad) / ATLAS_COLS;
+    const u1 = (col + 1 - uvPad) / ATLAS_COLS;
+    const v1 = 1 - (row + uvPad) / ATLAS_COLS;
+    const v0 = 1 - (row + 1 - uvPad) / ATLAS_COLS;
+    const localCorners: ReadonlyArray<readonly [number, number, number, number]> = [
+      [-faceHalf, -faceHalf, u0, v1], // back-left
+      [-faceHalf, faceHalf, u0, v0],  // front-left (+Z)
+      [faceHalf, faceHalf, u1, v0],   // front-right (+Z)
+      [faceHalf, -faceHalf, u1, v1],  // back-right
+    ];
+    const baseVert = i * 4;
+    for (let k = 0; k < 4; k++) {
+      const [lx, lz, u, v] = localCorners[k];
+      faceCorner.set(lx, faceTopY, lz).applyMatrix4(stepDummy.matrix);
+      const vi = baseVert + k;
+      facePositions[vi * 3] = faceCorner.x;
+      facePositions[vi * 3 + 1] = faceCorner.y;
+      facePositions[vi * 3 + 2] = faceCorner.z;
+      faceNormals[vi * 3] = 0;
+      faceNormals[vi * 3 + 1] = 1;
+      faceNormals[vi * 3 + 2] = 0;
+      faceUvs[vi * 2] = u;
+      faceUvs[vi * 2 + 1] = v;
+      faceColors[vi * 3] = 1;
+      faceColors[vi * 3 + 1] = 1;
+      faceColors[vi * 3 + 2] = 1;
+    }
+    faceIndices.push(baseVert, baseVert + 1, baseVert + 2, baseVert, baseVert + 2, baseVert + 3);
+
+    // Stone plinth / corbel bracket anchoring the tile into the mountain cliff
+    stepDummy.position.set(
       Math.sin(pose.angle) * (pose.radius - 0.24 * s),
       pose.y - 0.29 * s,
       Math.cos(pose.angle) * (pose.radius - 0.24 * s),
     );
-    corbel.rotation.y = pose.angle;
-    corbel.castShadow = true;
-    tileGroup.add(corbel);
+    stepDummy.rotation.set(0, pose.angle, 0);
+    stepDummy.scale.setScalar(s);
+    stepDummy.updateMatrix();
+    corbelInst.setMatrixAt(i, stepDummy.matrix);
+    const corbelCol = new THREE.Color(pose.tierIndex >= 3 ? 0xa6c4dc : 0x3b4855);
+    corbelBaseColors.push(corbelCol);
+    corbelInst.setColorAt(i, corbelCol);
 
-    // Forged-iron / snowy outer bollard & stone parapet posts on every 2nd step
+    // Forged-iron / snowy outer bollard posts on every 2nd step
     if (i % 2 === 0) {
       const postR = pose.radius + 0.42 * s;
-      const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.032 * s, 0.046 * s, 0.3 * s, 6),
-        pose.tierIndex >= 4 ? snowMat : forgedIronMat,
-      );
-      post.position.set(Math.sin(pose.angle) * postR, pose.y + 0.22 * s, Math.cos(pose.angle) * postR);
-      tileGroup.add(post);
+      stepDummy.position.set(Math.sin(pose.angle) * postR, pose.y + 0.22 * s, Math.cos(pose.angle) * postR);
+      stepDummy.rotation.set(0, 0, 0);
+      stepDummy.scale.setScalar(s);
+      stepDummy.updateMatrix();
+      postInst.setMatrixAt(postIdx, stepDummy.matrix);
+      const postCol = new THREE.Color(pose.tierIndex >= 4 ? 0xedf6ff : 0x2c3745);
+      postBaseColors.push(postCol);
+      postInst.setColorAt(postIdx, postCol);
+      postIdx += 1;
 
-      // Warm torch/brazier embers on milestone steps every 6 tiles (except snowstorm peak where frost lanterns glow)
+      // Warm torch/brazier embers on milestone steps every 6 tiles
       if (i % 6 === 3 && tierSpec.hasLanterns) {
         brazierDummy.position.set(
           Math.sin(pose.angle) * postR,
@@ -1147,19 +1328,21 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     }
 
     // Connecting forged-iron bridge rail / stone ramp to next step
-    if (i < BOARD_TILES.length - 2) {
-      const nextPose = tileWorldPose(i + 1);
+    if (i < bridgeCount) {
+      const nextPose = allTilePoses[i + 1];
       const midX = (pose.x + nextPose.x) * 0.5;
       const midY = (pose.y + nextPose.y) * 0.5 - 0.04;
       const midZ = (pose.z + nextPose.z) * 0.5;
       const dist = Math.hypot(nextPose.x - pose.x, nextPose.y - pose.y, nextPose.z - pose.z);
-      const bridge = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28 * s, 0.1 * s, Math.max(0.2, dist * 0.72)),
-        pose.tierIndex === 1 || pose.tierIndex === 2 ? forgedIronMat : corbelMat,
-      );
-      bridge.position.set(midX, midY, midZ);
-      bridge.lookAt(nextPose.x, nextPose.y - 0.04, nextPose.z);
-      tileGroup.add(bridge);
+      stepDummy.position.set(midX, midY, midZ);
+      stepDummy.rotation.set(0, 0, 0);
+      stepDummy.scale.set(s, s, Math.max(0.2, dist * 0.72));
+      stepDummy.lookAt(nextPose.x, nextPose.y - 0.04, nextPose.z);
+      stepDummy.updateMatrix();
+      bridgeInst.setMatrixAt(i, stepDummy.matrix);
+      const bridgeCol = new THREE.Color(pose.tierIndex === 1 || pose.tierIndex === 2 ? 0x2c3846 : 0x3c4957);
+      bridgeBaseColors.push(bridgeCol);
+      bridgeInst.setColorAt(i, bridgeCol);
     }
 
     // Biome transition & trailhead milestone archways
@@ -1176,6 +1359,47 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
       );
     }
   }
+
+  slabInst.instanceMatrix.needsUpdate = true;
+  if (slabInst.instanceColor) slabInst.instanceColor.needsUpdate = true;
+  slabInst.computeBoundingBox();
+  slabInst.computeBoundingSphere();
+
+  corbelInst.instanceMatrix.needsUpdate = true;
+  if (corbelInst.instanceColor) corbelInst.instanceColor.needsUpdate = true;
+  corbelInst.computeBoundingSphere();
+
+  postInst.instanceMatrix.needsUpdate = true;
+  if (postInst.instanceColor) postInst.instanceColor.needsUpdate = true;
+  postInst.computeBoundingSphere();
+
+  bridgeInst.instanceMatrix.needsUpdate = true;
+  if (bridgeInst.instanceColor) bridgeInst.instanceColor.needsUpdate = true;
+  bridgeInst.computeBoundingSphere();
+
+  const tileFaceGeo = new THREE.BufferGeometry();
+  tileFaceGeo.setAttribute('position', new THREE.BufferAttribute(facePositions, 3));
+  tileFaceGeo.setAttribute('normal', new THREE.BufferAttribute(faceNormals, 3));
+  tileFaceGeo.setAttribute('uv', new THREE.BufferAttribute(faceUvs, 2));
+  const faceColorAttr = new THREE.BufferAttribute(faceColors, 3);
+  tileFaceGeo.setAttribute('color', faceColorAttr);
+  tileFaceGeo.setIndex(faceIndices);
+  const tileFaceMat = new THREE.MeshStandardMaterial({
+    map: tileAtlasTex,
+    vertexColors: true,
+    emissive: 0x1a2636,
+    emissiveIntensity: 0.22,
+    roughness: 0.36,
+    metalness: 0.16,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const tileFaceMesh = new THREE.Mesh(tileFaceGeo, tileFaceMat);
+  tileFaceMesh.receiveShadow = true;
+
+  tileGroup.add(slabInst, tileFaceMesh, corbelInst, postInst, bridgeInst);
+  tileHitMeshes.push(slabInst);
   scene.add(tileGroup);
 
   // Instanced warm glowing fire braziers across all archways & milestones
@@ -1205,19 +1429,16 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   daisRing.receiveShadow = true;
   summitGroup.add(daisRing);
 
+  const summitSealMat = new THREE.MeshStandardMaterial({
+    map: summitSealTex,
+    roughness: 0.3,
+    metalness: 0.25,
+    emissive: 0x3b82b6,
+    emissiveIntensity: 0.18,
+  });
   const daisTop = new THREE.Mesh(
     new THREE.CylinderGeometry(SUMMIT_DAIS_RADIUS, SUMMIT_DAIS_RADIUS + 0.06, 0.16, 24),
-    [
-      agedBronzeMat,
-      new THREE.MeshStandardMaterial({
-        map: summitSealTex,
-        roughness: 0.3,
-        metalness: 0.25,
-        emissive: 0x3b82b6,
-        emissiveIntensity: 0.18,
-      }),
-      forgedIronMat,
-    ],
+    [agedBronzeMat, summitSealMat, forgedIronMat],
   );
   daisTop.position.y = SUMMIT_DAIS_Y;
   daisTop.receiveShadow = true;
@@ -1307,19 +1528,20 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   }> = [];
 
   // 28 drifting valley & cloud-belt puffs (subtle organic mist without obscuring the climbing trail!)
+  const initCloudCol = new THREE.Color(initSeason.cloudHex);
   for (let i = 0; i < 28; i++) {
     const isUpperBelt = i >= 16;
     const angle = (i / (isUpperBelt ? 12 : 16)) * Math.PI * 2 + seeded(i * 9.1) * 0.4;
     const radius = isUpperBelt ? 6.6 + seeded(i * 15.7) * 4.4 : 13.5 + seeded(i * 15.7) * 14.5;
     const baseY = isUpperBelt ? 8.3 + seeded(i * 21.3) * 1.5 : 0.35 + seeded(i * 21.3) * 1.6;
-    const dayCol = new THREE.Color(isUpperBelt ? '#d7e6f5' : '#9fb4c7');
+    const dayCol = initCloudCol.clone();
     const nightCol = new THREE.Color(isUpperBelt ? '#2c4161' : '#152236');
     const baseOpacity = isUpperBelt ? 0.24 + seeded(i * 33.1) * 0.12 : 0.22 + seeded(i * 33.1) * 0.14;
     const mat = new THREE.SpriteMaterial({
       map: cloudPuffTex,
-      color: dayCol.clone(),
+      color: dayCol.clone().lerp(nightCol, initNight),
       transparent: true,
-      opacity: baseOpacity,
+      opacity: baseOpacity * (1 - initNight * 0.16),
       depthWrite: false,
     });
     const sprite = new THREE.Sprite(mat);
@@ -1349,7 +1571,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   for (const rs of ribbonSpecs) {
     const mat = new THREE.MeshBasicMaterial({
       map: cloudRibbonTex,
-      color: 0xd9e8f5,
+      color: initCloudCol.clone().lerp(new THREE.Color(0x23344f), initNight),
       transparent: true,
       opacity: rs.op,
       depthWrite: false,
@@ -1403,7 +1625,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     color: 0xf0f8ff,
     map: snowTex,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.32 + initSeason.snowIntensity * 0.6,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -1413,8 +1635,8 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   const spindriftUniforms = {
     uMap: { value: spindriftTex },
     uTime: { value: 0 },
-    uNight: { value: 0 },
-    uOpacity: { value: 1 },
+    uNight: { value: initNight },
+    uOpacity: { value: initSeason.spindriftOpacity },
   };
   const spindriftMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -1543,7 +1765,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     color: 0xd0eefc,
     map: rainTex,
     transparent: true,
-    opacity: 0,
+    opacity: initSeason.rainIntensity * 0.62,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -1590,7 +1812,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     vertexColors: true,
     map: leafTex,
     transparent: true,
-    opacity: 0,
+    opacity: initSeason.leafIntensity * 0.92,
     depthWrite: false,
   });
   scene.add(new THREE.Points(leafGeo, leafPointMat));
@@ -1745,9 +1967,9 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   scene.add(bottleGroup);
 
   // Pre-allocated colors for zero-GC per-frame seasonal & diurnal interpolation
-  const ribbonDay = new THREE.Color(0xd9e8f5);
+  const ribbonDay = new THREE.Color(initSeason.cloudHex);
   const ribbonNight = new THREE.Color(0x23344f);
-  const rayDay = new THREE.Color(0xd2ecff);
+  const rayDay = new THREE.Color(initSeason.skyBreak);
   const rayNight = new THREE.Color(0x6da6f5);
   const targetSkyZenith = new THREE.Color(initSeason.skyZenith);
   const targetSkyMid = new THREE.Color(initSeason.skyMid);
@@ -1761,6 +1983,71 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
   let curSnow = initSeason.snowIntensity;
   let curSpindrift = initSeason.spindriftOpacity;
   let curLightningAmt = initSeason.lightningIntensity;
+
+  // Short-map goal dimming across all batched InstancedMeshes, tile face atlas vertices & summit dais
+  const lockedSlabCol = new THREE.Color(0x1f2b3a);
+  const lockedCorbelCol = new THREE.Color(0x18222e);
+  const lockedPostCol = new THREE.Color(0x1a2533);
+  const lockedBridgeCol = new THREE.Color(0x192330);
+  const summitSealBaseColor = summitSealMat.color.clone();
+  const summitSealBaseEmissive = summitSealMat.emissive.clone();
+  const summitSealBaseEmissiveInt = summitSealMat.emissiveIntensity;
+  let lastAppliedGoalIdx: number | null = null;
+
+  const setGoalTileIndex = (goalIdx: number): void => {
+    if (lastAppliedGoalIdx === goalIdx) return;
+    lastAppliedGoalIdx = goalIdx;
+    const isShort = goalIdx < SUMMIT_TILE_INDEX;
+
+    const cArr = faceColorAttr.array as Float32Array;
+    for (let i = 0; i < STEP_COUNT; i++) {
+      const locked = i > goalIdx;
+      slabInst.setColorAt(i, locked ? lockedSlabCol : slabBaseColors[i]);
+      corbelInst.setColorAt(i, locked ? lockedCorbelCol : corbelBaseColors[i]);
+
+      const r = locked ? 0.25 : 1.0;
+      const g = locked ? 0.33 : 1.0;
+      const b = locked ? 0.44 : 1.0;
+      const baseV = i * 4;
+      for (let k = 0; k < 4; k++) {
+        const vi = (baseV + k) * 3;
+        cArr[vi] = r;
+        cArr[vi + 1] = g;
+        cArr[vi + 2] = b;
+      }
+    }
+    if (slabInst.instanceColor) slabInst.instanceColor.needsUpdate = true;
+    if (corbelInst.instanceColor) corbelInst.instanceColor.needsUpdate = true;
+    faceColorAttr.needsUpdate = true;
+
+    for (let pi = 0; pi < postTileIndices.length; pi++) {
+      const locked = postTileIndices[pi] > goalIdx;
+      postInst.setColorAt(pi, locked ? lockedPostCol : postBaseColors[pi]);
+    }
+    if (postInst.instanceColor) postInst.instanceColor.needsUpdate = true;
+
+    for (let bi = 0; bi < bridgeCount; bi++) {
+      const locked = bi >= goalIdx;
+      bridgeInst.setColorAt(bi, locked ? lockedBridgeCol : bridgeBaseColors[bi]);
+    }
+    if (bridgeInst.instanceColor) bridgeInst.instanceColor.needsUpdate = true;
+
+    if (isShort) {
+      summitSealMat.transparent = true;
+      summitSealMat.opacity = 0.36;
+      summitSealMat.color.setHex(0x3a4a5e);
+      summitSealMat.emissive.setHex(0x09111e);
+      summitSealMat.emissiveIntensity = 0.04;
+    } else {
+      summitSealMat.transparent = false;
+      summitSealMat.opacity = 1;
+      summitSealMat.color.copy(summitSealBaseColor);
+      summitSealMat.emissive.copy(summitSealBaseEmissive);
+      summitSealMat.emissiveIntensity = summitSealBaseEmissiveInt;
+    }
+    summitSealMat.needsUpdate = true;
+    summitCore.visible = !isShort;
+  };
 
   const updateAmbient: SpireSceneHandle['updateAmbient'] = (
     t,
@@ -1860,7 +2147,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     godRayMat.opacity = (0.13 + Math.sin(t * 0.8) * 0.025) * topFade;
 
     // Flicker campfires, castle braziers, magma glow & night stars
-    starMat.opacity = 0.2 + nightFactor * 0.72 + Math.sin(t * 1.4) * 0.04;
+    starMat.opacity = 0.12 + nightFactor * 0.82 + Math.sin(t * 1.4) * 0.04;
     brazierFlameMat.emissiveIntensity = 1.9 + nightFactor * 1.4 + Math.sin(t * 7.5) * 0.35;
     windowMat.emissiveIntensity = 0.85 + nightFactor * 1.45 + Math.sin(t * 3.1) * 0.14;
     campFireMesh.scale.y = 1.35 + Math.sin(t * 9.2) * 0.2;
@@ -1974,6 +2261,7 @@ export function buildSokaizanSpire(scene: THREE.Scene, initialDiceRoll: number):
     diceMesh,
     diceNumEl,
     textures,
+    setGoalTileIndex,
     updateAmbient,
   };
 }

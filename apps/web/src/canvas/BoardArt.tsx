@@ -47,10 +47,12 @@ export const BoardArt = memo(function BoardArt({
   seasonSpec,
   hover,
   inspect,
+  onClear,
 }: {
   seasonSpec: SeasonClimateSpec;
   hover: (t: BoardTile | null) => void;
   inspect: (t: BoardTile) => void;
+  onClear?: () => void;
 }) {
   const pathPoints = BOARD_TILES.map((t) => {
     const pt = tilePoint(t.index);
@@ -65,6 +67,7 @@ export const BoardArt = memo(function BoardArt({
       viewBox="0 0 1600 900"
       preserveAspectRatio="xMidYMid slice"
       aria-label={`创界山凛冬铁峰 60 格史诗 2.5D 棋盘（${seasonSpec.badgeText}）`}
+      onClick={() => onClear?.()}
     >
       <defs>
         <radialGradient id="summitIcePulse" cx="50%" cy="50%" r="50%">
@@ -231,7 +234,10 @@ export const BoardArt = memo(function BoardArt({
               if (e.pointerType === 'mouse') hover(t);
             }}
             onPointerLeave={() => hover(null)}
-            onClick={() => inspect(t)}
+            onClick={(e) => {
+              e.stopPropagation();
+              inspect(t);
+            }}
           >
             {/* Soft contact shadow onto the painted cliff rock */}
             <ellipse cy={depth + 3} rx={rx * 1.04} ry={ry * 0.92} fill="#04070c" opacity="0.58" />
