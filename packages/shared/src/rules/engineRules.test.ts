@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOT_TABOO_KEYWORDS,
   buildFakeTruthDisclosure,
   buildFakeTruthWithCards,
   buildNextTruthDisclosure,
   canDiscardAllToDefend,
   computeTruthGoldReward,
-  detectTabooWhy,
+  countTabooKeywordChars,
+  detectTabooKeyword,
+  detectTabooKeywords,
   determineNextTimeOfDay,
   hasExhaustedAllTruthTiers,
   mapD20Result,
+  validateTabooKeyword,
 } from './engineRules.js';
 import { GameActionSchema, RoomConfigUpdateSchema } from '../types/protocol.js';
 import { createStarterDeck } from '../data/cards.js';
@@ -92,13 +96,34 @@ describe('engineRules (M2 full deck & mechanics)', () => {
     ).toBe(true);
   });
 
-  it('detects forbidden "为什么" and variants in chat messages', () => {
-    expect(detectTabooWhy('你为什么打我？')).toBe(true);
-    expect(detectTabooWhy('为 什 么 啊')).toBe(true);
-    expect(detectTabooWhy('凭什么我踩迷宫')).toBe(true);
-    expect(detectTabooWhy('why did you steal my gold')).toBe(true);
-    expect(detectTabooWhy('为啥又是我')).toBe(true);
-    expect(detectTabooWhy('这把稳了，冲创界山！')).toBe(false);
+  it('validates >=3-char custom taboo keywords and detects any global keyword in chat messages', () => {
+    expect(countTabooKeywordChars('为什么')).toBe(3);
+    expect(countTabooKeywordChars('哈 哈')).toBe(2);
+    expect(countTabooKeywordChars('别!!')).toBe(1);
+    expect(countTabooKeywordChars('abc')).toBe(3);
+
+    expect(validateTabooKeyword('')).toMatchObject({ ok: false });
+    expect(validateTabooKeyword('哈哈')).toMatchObject({ ok: false });
+    expect(validateTabooKeyword('哈 哈')).toMatchObject({ ok: false });
+    expect(validateTabooKeyword('啊！！')).toMatchObject({ ok: false });
+    expect(validateTabooKeyword('超过十六个字符的超长禁词是不允许被提交的')).toMatchObject({ ok: false });
+    expect(validateTabooKeyword('  不要打我  ')).toEqual({ ok: true, keyword: '不要打我' });
+    expect(validateTabooKeyword('abc')).toEqual({ ok: true, keyword: 'abc' });
+
+    expect(BOT_TABOO_KEYWORDS.every((kw) => validateTabooKeyword(kw).ok)).toBe(true);
+    expect(
+      GameActionSchema.safeParse({ type: 'SUBMIT_TABOO_KEYWORD', keyword: '不要打我' }).success,
+    ).toBe(true);
+
+    const pool = ['不要打我', 'HelloWorld', '秘密苹果'];
+    // Fixed "为什么" no longer triggers when not in active pool
+    expect(detectTabooKeywords('你为什么打我？', pool)).toEqual([]);
+    // Matches any player's keyword case-insensitively and ignoring spaces
+    expect(detectTabooKeyword('求你不要打我呀', pool)).toBe('不要打我');
+    expect(detectTabooKeyword('求你 不 要 打 我 呀', pool)).toBe('不要打我');
+    expect(detectTabooKeyword('say helloworld now', pool)).toBe('HelloWorld');
+    expect(detectTabooKeywords('秘密 苹果 和 不要打我', pool)).toEqual(['不要打我', '秘密苹果']);
+    expect(detectTabooKeywords('这把稳了，冲创界山！', pool)).toEqual([]);
   });
 
   it('requires at least 2 cards to discard-all defend', () => {

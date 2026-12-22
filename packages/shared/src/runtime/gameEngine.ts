@@ -18,21 +18,30 @@ import type { GameActionPayload, RoomConfigUpdatePayload } from '../types/protoc
 import { ALL_DARE_IDS, DARE_CONTRACTS, PARTY_TRUTH_QUESTIONS, type DareContractId } from '../data/dares.js';
 import { ALL_HIDDEN_ATTACK_IDS, HIDDEN_ATTACK_POOL, type HiddenAttackId } from '../data/hiddenAttacks.js';
 import { BOARD_TILES, DEFAULT_MAX_ROUNDS, SUMMIT_TILE_INDEX } from '../data/boardMap.js';
-import { createStarterDeck, shuffleArray, WHY_QTE_PROMPTS, ZHANBO_LINES } from '../data/cards.js';
+import {
+  createStarterDeck,
+  SAFE_QTE_FALLBACK_OPTIONS,
+  shuffleArray,
+  WHY_QTE_PROMPTS,
+  ZHANBO_LINES,
+} from '../data/cards.js';
 import {
   getMidwayQuestTileIndex,
   PLAYER_COLORS,
   ROLE_DEFINITIONS,
 } from '../data/roles.js';
 import {
+  BOT_TABOO_KEYWORDS,
   buildFakeTruthWithCards,
   buildNextTruthDisclosure,
   canDiscardAllToDefend,
   computeTruthGoldReward,
-  detectTabooWhy,
+  detectTabooKeywords,
   determineNextTimeOfDay,
   hasExhaustedAllTruthTiers,
   mapD20Result,
+  normalizeTabooText,
+  validateTabooKeyword,
 } from '../rules/engineRules.js';
 import type { ServerPlayerState, ServerRoomState } from './types.js';
 import { createFinaleSession } from './minigames/index.js';
@@ -228,6 +237,7 @@ export class GameRoomEngine {
       hasSummitMark: false,
       hasPact: false,
       usedElderAlarmImmunity: false,
+      tabooKeyword: null,
       roleExposedPublicly: false,
       colorHex: PLAYER_COLORS[colorIndex % PLAYER_COLORS.length],
       nightSubmission: null,
@@ -746,6 +756,7 @@ export class GameRoomEngine {
       p.hasSummitMark = false;
       p.hasPact = false;
       p.usedElderAlarmImmunity = false;
+      p.tabooKeyword = null;
       p.roleExposedPublicly = false;
       p.nightSubmission = null;
       p.hasSubmittedBribe = false;
@@ -790,15 +801,6 @@ export class GameRoomEngine {
       ensureCardInHand(humanPlayer, 'poker_strike');
     }
 
-    const introLine =
-      lesson === 1
-        ? '🎓【第一课·跑图与红警报】只需先掷 D20 跑图、再打混装手牌坑人，率先冲到第 20 格即开启【冰锐盲猜】终局！'
-        : lesson === 2
-          ? '🎓【第二课·黑夜与识人】第 2 轮将触发黑桃停电夜！记得用 2 元宝点击左侧头像指认身份合成【登顶印记】，冲向第 26 格！'
-          : lesson === 3
-            ? '🎓【第三课·契约与掀桌】6 人完全体混战！你已带满 5 元宝可体验大冒险，第 2 轮末将开启【贿赂与神鬼契约密室】，冲向第 30 格！'
-            : ZHANBO_LINES.gameStart;
-    this.addLog(introLine, 'gold', 'ZHANBO');
     const humans = this.state.players.filter((p) => !p.isBot).length;
     const bots = this.state.players.length - humans;
     this.logger.logOps?.('GAME:START', {
@@ -809,7 +811,82 @@ export class GameRoomEngine {
       sandbox: this.state.config.enableSandbox,
       party: this.state.config.enablePartyTruthDare,
     });
+
+    // AI bots secretly lock in their >=3-char taboo keywords immediately on match start
+    for (const p of this.state.players) {
+      if (p.isBot) {
+        p.tabooKeyword = this.pickBotTabooKeyword();
+      }
+    }
+
+    if (this.state.players.every((p) => p.tabooKeyword !== null)) {
+      this.finalizeTabooSetupAndBeginMatch();
+    } else {
+      this.state.phase = 'SETUP_DEAL';
+      this.state.phaseDeadlineMs = this.computeDeadline(Date.now());
+      this.addLog(
+        '🚨 开局禁词录入！请每位玩家暗中设定 1 个至少 3 个字的全局禁词，全员锁定后自动开启第 1 轮！',
+        'gold',
+        'ZHANBO',
+      );
+    }
+    return { ok: true };
+  }
+
+  private pickBotTabooKeyword(): string {
+    const used = new Set(
+      this.state.players
+        .map((p) => (p.tabooKeyword ? normalizeTabooText(p.tabooKeyword) : ''))
+        .filter(Boolean),
+    );
+    const available = BOT_TABOO_KEYWORDS.filter((kw) => !used.has(normalizeTabooText(kw)));
+    const pool = available.length > 0 ? available : BOT_TABOO_KEYWORDS;
+    return pool[Math.floor(this.rng() * pool.length)];
+  }
+
+  public getActiveTabooKeywords(): string[] {
+    return this.state.players
+      .map((p) => p.tabooKeyword)
+      .filter((kw): kw is string => typeof kw === 'string' && kw.trim().length > 0);
+  }
+
+  private finalizeTabooSetupAndBeginMatch(): void {
+    const lesson = this.state.config.tutorialLesson;
+    const introLine =
+      lesson === 1
+        ? '🎓【第一课·跑图与红警报】只需先掷 D20 跑图、再打混装手牌坑人，率先冲到第 20 格即开启【冰锐盲猜】终局！'
+        : lesson === 2
+          ? '🎓【第二课·黑夜与识人】第 2 轮将触发黑桃停电夜！记得用 2 元宝点击左侧头像指认身份合成【登顶印记】，冲向第 26 格！'
+          : lesson === 3
+            ? '🎓【第三课·契约与掀桌】6 人完全体混战！你已带满 5 元宝可体验大冒险，第 2 轮末将开启【贿赂与神鬼契约密室】，冲向第 30 格！'
+            : ZHANBO_LINES.gameStart;
+    this.addLog(introLine, 'gold', 'ZHANBO');
+    const totalKeywords = this.getActiveTabooKeywords().length;
+    this.addLog(
+      `🔒 全员 ${totalKeywords} 个隐藏全局禁词已生效！聊天室触发任意玩家的禁词都将拉响红警报并罚喝冰锐！`,
+      'alarm',
+      'SYSTEM',
+    );
     this.startNextRound();
+  }
+
+  private submitTabooKeyword(player: ServerPlayerState, rawKeyword: string): EngineActionResult {
+    if (this.state.phase !== 'SETUP_DEAL') {
+      return { ok: false, error: '当前不在开局禁词录入阶段' };
+    }
+    if (player.tabooKeyword !== null) {
+      return { ok: false, error: '你已锁定本局禁词，正在等待其他玩家提交' };
+    }
+    const validated = validateTabooKeyword(rawKeyword);
+    if (!validated.ok) {
+      return { ok: false, error: validated.error };
+    }
+    player.tabooKeyword = validated.keyword;
+    this.addLog(`🔒 ${player.name} 已暗中锁定本局全局禁词！`, 'info', 'SYSTEM');
+
+    if (this.state.players.every((p) => p.tabooKeyword !== null)) {
+      this.finalizeTabooSetupAndBeginMatch();
+    }
     return { ok: true };
   }
 
@@ -855,6 +932,7 @@ export class GameRoomEngine {
       p.chatMutedUntilRound = 0;
       p.hasSubmittedBribe = false;
       p.hasSubmittedPact = false;
+      p.tabooKeyword = null;
       p.totalGoldEarned = 0;
       p.whyTrapsTriggered = 0;
       p.thunderMisjudgeCount = 0;
@@ -1203,6 +1281,13 @@ export class GameRoomEngine {
       this.state.config.botSpeed = action.speed;
       this.lastBotStepMs = 0;
       return { ok: true };
+    }
+
+    if (this.state.phase === 'SETUP_DEAL') {
+      if (action.type === 'SUBMIT_TABOO_KEYWORD') {
+        return this.submitTabooKeyword(player, action.keyword);
+      }
+      return { ok: false, error: '当前正在开局禁词录入阶段，请先提交至少 3 个字的全局禁词' };
     }
 
     if (action.type === 'SANDBOX_CMD') {
@@ -2718,8 +2803,8 @@ export class GameRoomEngine {
           icon: '🚨',
           accentHex: '#d946ef',
           actionVerb: '发起拷问',
-          effectSummary: '触发禁词“为什么”QTE 陷阱！',
-          detailText: `若 ${target!.name} 手滑点中含“为什么”的选项，立刻拉响红警报并罚喝冰锐！`,
+          effectSummary: '触发全局禁词 QTE 陷阱！',
+          detailText: `若 ${target!.name} 手滑点中含本局禁词的选项，立刻拉响红警报并罚喝冰锐！`,
         });
         if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
@@ -2901,8 +2986,8 @@ export class GameRoomEngine {
           icon: '🚨',
           accentHex: '#ec4899',
           actionVerb: '连环逼问',
-          effectSummary: '发动高压“为什么”QTE 陷阱！',
-          detailText: `${target!.name} 必须谨慎作答，点中禁忌词将触发红警报并罚喝冰锐！`,
+          effectSummary: '发动高压禁词 QTE 陷阱！',
+          detailText: `${target!.name} 必须谨慎作答，点中含本局禁词的选项将触发红警报并罚喝冰锐！`,
         });
         if (this.state.activeInterrupt) this.state.activeInterrupt.beamId = beamId;
         break;
@@ -3695,11 +3780,20 @@ export class GameRoomEngine {
       this.lastBotStepMs = Math.max(this.lastBotStepMs, now);
     }
     const template = WHY_QTE_PROMPTS[Math.floor(this.rng() * WHY_QTE_PROMPTS.length)];
+    const activeKeywords = this.getActiveTabooKeywords();
+    // Use target's own locked taboo keyword so the QTE is fair for the target and NEVER leaks other players' secret words
+    const trapKeyword = target.tabooKeyword ?? activeKeywords[0] ?? '禁忌词';
+    const trapText = template.buildTrapText(trapKeyword);
+    const safePool = [...template.safeOptions, ...SAFE_QTE_FALLBACK_OPTIONS].filter(
+      (opt) => detectTabooKeywords(opt, [trapKeyword, ...activeKeywords]).length === 0,
+    );
+    const safe1 = safePool[0] ?? '……（保持沉默）';
+    const safe2 = safePool[1] ?? '👍（只比个赞）';
     const rawOptions = shuffleArray(
       [
-        { id: `qte_${randomHex(4)}`, text: template.trapText, isTrap: true },
-        { id: `qte_${randomHex(4)}`, text: template.safeOptions[0], isTrap: false },
-        { id: `qte_${randomHex(4)}`, text: template.safeOptions[1], isTrap: false },
+        { id: `qte_${randomHex(4)}`, text: trapText, isTrap: true },
+        { id: `qte_${randomHex(4)}`, text: safe1, isTrap: false },
+        { id: `qte_${randomHex(4)}`, text: safe2, isTrap: false },
       ],
       this.rng,
     );
@@ -3720,7 +3814,7 @@ export class GameRoomEngine {
     };
     this.state.phaseDeadlineMs = intrDeadline;
     this.addLog(
-      `${attacker.name} 对 ${target.name} 打出【灵魂拷问】！千万别手滑点到“为什么”！`,
+      `${attacker.name} 对 ${target.name} 打出【灵魂拷问】！千万别手滑点到含本局禁词的选项！`,
       'alarm',
       'ZHANBO',
     );
@@ -3741,10 +3835,10 @@ export class GameRoomEngine {
       restoredRemaining !== null ? now + restoredRemaining : this.computeDeadline(now);
 
     if (hitTrap) {
-      this.triggerWhyAlarm(player, '手滑点中灵魂拷问里的“为什么”');
+      this.triggerWhyAlarm(player, '手滑点中灵魂拷问里的禁词选项');
       this.attachBeamOutcome(
         intr.beamId,
-        `🚨 ${player.name} 中招触发“为什么”红警报，罚喝冰锐！`,
+        `🚨 ${player.name} 中招触发全局禁词红警报，罚喝冰锐！`,
         'alarm',
       );
     } else {
@@ -3759,10 +3853,13 @@ export class GameRoomEngine {
     const player = this.state.players.find((p) => p.id === playerId);
     if (!player) return { ok: false, error: '仅房间内玩家可发言' };
 
+    const isActiveMatch =
+      this.state.phase !== 'LOBBY' &&
+      this.state.phase !== 'SETUP_DEAL' &&
+      this.state.phase !== 'GAME_OVER';
     const isEmojiOnly = /^[\p{Emoji}\s]+$/u.test(text);
     if (
-      this.state.phase !== 'LOBBY' &&
-      this.state.phase !== 'GAME_OVER' &&
+      isActiveMatch &&
       player.isAlive &&
       player.roleId === 'kunlun_slave' &&
       !isEmojiOnly
@@ -3771,8 +3868,7 @@ export class GameRoomEngine {
     }
 
     if (
-      this.state.phase !== 'LOBBY' &&
-      this.state.phase !== 'GAME_OVER' &&
+      isActiveMatch &&
       player.isAlive &&
       player.chatMutedUntilRound >= this.state.round &&
       !isEmojiOnly
@@ -3780,11 +3876,11 @@ export class GameRoomEngine {
       return { ok: false, error: '👻 你踩中了幽灵鬼火的封口咒，1 轮内仅可发送表情符号！' };
     }
 
+    const activeKeywords = isActiveMatch ? this.getActiveTabooKeywords() : [];
     const hitTaboo =
-      this.state.phase !== 'LOBBY' &&
-      this.state.phase !== 'GAME_OVER' &&
+      isActiveMatch &&
       player.isAlive &&
-      detectTabooWhy(text);
+      detectTabooKeywords(text, activeKeywords).length > 0;
 
     this.state.chat.push({
       id: `chat_${Date.now()}_${Math.floor(this.rng() * 10000)}`,
@@ -3796,7 +3892,7 @@ export class GameRoomEngine {
     });
 
     if (hitTaboo) {
-      this.triggerWhyAlarm(player, `在聊天室脱口而出「${text}」`);
+      this.triggerWhyAlarm(player, `在聊天室发言「${text}」触发了全局暗设禁词`);
       this.checkVictory();
     }
 
@@ -3815,13 +3911,13 @@ export class GameRoomEngine {
     if (offender.roleId === 'immortal_elder' && !offender.usedElderAlarmImmunity) {
       offender.usedElderAlarmImmunity = true;
       this.addLog(
-        `🚨 警报响起！${offender.name} ${reason}，但凭借【神仙长老】道心免疫了首次冰锐扣血！`,
+        `🚨 红警报响起！${offender.name} ${reason}，但凭借【神仙长老】道心免疫了首次冰锐扣血！`,
         'alarm',
         'ZHANBO',
       );
     } else {
       offender.isTipsy = true;
-      this.applyDamage(offender, 1, '触发“为什么”红警报罚冰锐');
+      this.applyDamage(offender, 1, '触发全局禁词红警报罚冰锐');
       this.addLog(
         `🚨 ${ZHANBO_LINES.alarmWhy} ${offender.name} ${reason}，被迫灌下一瓶百加得冰锐（HP -1，下轮微醺）！`,
         'alarm',
@@ -4213,6 +4309,7 @@ export class GameRoomEngine {
     if (
       this.state.phase === 'GAME_OVER' ||
       this.state.phase === 'LOBBY' ||
+      this.state.phase === 'SETUP_DEAL' ||
       this.state.phase === 'FINALE_MINIGAME'
     ) {
       return false;
@@ -4286,6 +4383,43 @@ export class GameRoomEngine {
 
   public tick(now: number = Date.now()): boolean {
     if (this.state.phase === 'LOBBY' || this.state.phase === 'GAME_OVER') return false;
+
+    // -1. Opening Taboo Keyword Setup (auto-fill bots, disconnected players, or soft-timeout)
+    if (this.state.phase === 'SETUP_DEAL') {
+      let changed = false;
+      for (const p of this.state.players) {
+        if (p.tabooKeyword !== null) continue;
+        if (p.isBot || !p.isConnected) {
+          p.tabooKeyword = this.pickBotTabooKeyword();
+          this.addLog(
+            p.isBot
+              ? `🤖 ${p.name} 已暗中锁定本局全局禁词！`
+              : `🔒 ${p.name} 暂时离线，展博已代为暗中随机分配 1 个开局禁词！`,
+            'info',
+            'SYSTEM',
+          );
+          changed = true;
+        }
+      }
+      if (this.state.phaseDeadlineMs !== null && now >= this.state.phaseDeadlineMs) {
+        for (const p of this.state.players) {
+          if (p.tabooKeyword === null) {
+            p.tabooKeyword = this.pickBotTabooKeyword();
+            this.addLog(
+              `⏰ ${p.name} 开局设词超时，展博已代为暗中随机分配 1 个开局禁词！`,
+              'info',
+              'SYSTEM',
+            );
+            changed = true;
+          }
+        }
+      }
+      if (this.state.players.every((p) => p.tabooKeyword !== null)) {
+        this.finalizeTabooSetupAndBeginMatch();
+        return true;
+      }
+      return changed;
+    }
 
     // 0. Finale Minigame tick
     if (this.state.phase === 'FINALE_MINIGAME' && this.state.finale) {

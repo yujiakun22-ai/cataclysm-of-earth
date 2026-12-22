@@ -290,7 +290,7 @@ export function RuleGuideModal({ open, onClose, goalSteps: goalStepsProp }: Rule
               <div className="rounded-2xl border border-red-500/40 bg-red-950/35 p-3.5">
                 <div className="text-sm font-black text-red-300">🚨 2. 红警报灯 & 棋盘四大特色地形</div>
                 <p className="mt-1">
-                  聊天室发出<strong>「为什么 / 为啥 / 凭什么 / why」</strong>，或在【灵魂拷问】QTE 点错，立刻拉响红警报并灌冰锐（扣 1 血 + 下轮微醺），场上<strong>魔王自动回血摸牌</strong>！
+                  开局每位玩家（含 AI）暗中设定 1 个<strong>至少 3 个字</strong>的全局关键词（对他人保密）；聊天室发出包含<strong>全局任意禁词</strong>的消息，或在【灵魂拷问】QTE 点错，立刻拉响红警报并灌冰锐（扣 1 血 + 下轮微醺），场上<strong>魔王自动回血摸牌</strong>！终局黑幕将揭晓全员禁词！
                 </p>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] text-stone-200/95">
                   <li><strong>咽喉迷宫位（9 处）</strong>：踩中空迷宫槽免费获 <strong>1 张迷宫路障牌</strong>（手牌 ≥6 改为 +1 元宝）；在迷宫槽立墙会升级为 <strong>2 点耐久加固高墙</strong>，撞击 2 次才坍塌且每次额外收 <strong>-1 元宝</strong>过路费！</li>

@@ -229,7 +229,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       snapshot.alarmFlashUntilMs > Date.now() &&
       (!prev || snapshot.alarmFlashUntilMs !== prev.alarmFlashUntilMs)
     ) {
-      get().showToast('🚨 哔——哔——！有人触发了“为什么”红警报，百加得冰锐伺候！', 'alarm');
+      get().showToast('🚨 哔——哔——！有人触发了全局禁词红警报，百加得冰锐伺候！', 'alarm');
     }
     let nextNotes = get().playerNotes;
     if (snapshot.phase === 'LOBBY') {

@@ -20,6 +20,18 @@ function createSeededRng(seed = 42): () => number {
   };
 }
 
+function startMatch(engine: GameRoomEngine, hostId: string): void {
+  const res = engine.startGame(hostId);
+  expect(res.ok).toBe(true);
+  for (const p of engine.state.players) {
+    if (!p.isBot && p.tabooKeyword === null) {
+      expect(
+        engine.handleAction(p.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '开局禁词测' }).ok,
+      ).toBe(true);
+    }
+  }
+}
+
 describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
   it('runs a full 6-player match (including bribe & pact windows) to GAME_OVER without deadlock', () => {
     const engine = new GameRoomEngine('TEST01', '展博房主', 'sock_host', createSeededRng(2026));
@@ -30,6 +42,10 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
 
     const startRes = engine.startGame(hostId);
     expect(startRes.ok).toBe(true);
+    expect(engine.state.phase).toBe('SETUP_DEAL');
+    expect(
+      engine.handleAction(hostId, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '不要针对我' }).ok,
+    ).toBe(true);
     expect(engine.state.phase).toBe('DAY_TURN_MAIN');
 
     const hostView = projectRoomForViewer(engine.state, hostId, false);
@@ -65,7 +81,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const engine = new GameRoomEngine('BRIBE1', '子乔', 'sock_b', createSeededRng(101));
     const hostId = engine.state.players[0].id;
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const p0 = engine.state.players[0];
     const p1 = engine.state.players[1];
@@ -148,7 +164,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const engine = new GameRoomEngine('PACT01', '诺澜', 'sock_p', createSeededRng(77));
     const hostId = engine.state.players[0].id;
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const p0 = engine.state.players[0];
     const p1 = engine.state.players[1];
@@ -189,7 +205,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const engine = new GameRoomEngine('ELDER1', '长老', 'sock_e', createSeededRng(33));
     const hostId = engine.state.players[0].id;
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const elder = engine.state.players[0];
     const mage = engine.state.players[1];
@@ -217,7 +233,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const engine = new GameRoomEngine('FAKE01', '子乔', 'sock_f', createSeededRng(55));
     const hostId = engine.state.players[0].id;
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const attacker = engine.state.players[0];
     const defender = engine.state.players[1];
@@ -274,7 +290,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const engine = new GameRoomEngine('KUN001', '哑巴哥', 'sock_k', createSeededRng(88));
     const hostId = engine.state.players[0].id;
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const p0 = engine.state.players[0];
     const p1 = engine.state.players[1];
@@ -309,7 +325,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4, enableSandbox: false });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     // Sandbox commands MUST be rejected when enableSandbox === false
     expect(engine.handleAction(hostId, { type: 'SANDBOX_CMD', cmd: 'ADD_GOLD' }).ok).toBe(false);
@@ -343,7 +359,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const activeIdx = engine.state.activePlayerIndex;
     const victim = engine.state.players[activeIdx];
@@ -403,7 +419,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [elder, demon, p2, p3] = engine.state.players;
     elder.roleId = 'immortal_elder';
@@ -512,7 +528,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const l1Host = l1.state.players[0].id;
     l1.configureSoloLesson(1);
     l1.fillBots(l1Host);
-    l1.startGame(l1Host);
+    startMatch(l1, l1Host);
 
     expect(l1.state.config.goalTileIndex).toBe(19);
     expect(l1.state.players).toHaveLength(4);
@@ -548,7 +564,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const stdHost = std.state.players[0].id;
     std.updateConfig(stdHost, { maxPlayers: 4, progressivePacing: true });
     std.fillBots(stdHost);
-    std.startGame(stdHost);
+    startMatch(std, stdHost);
 
     const finishDayRound = (eng: GameRoomEngine) => {
       const startRound = eng.state.round;
@@ -596,7 +612,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const p2 = join2.player!;
     engine.toggleReady(p2.id);
     engine.fillBots(host.id);
-    engine.startGame(host.id);
+    startMatch(engine, host.id);
 
     // 1. Host disconnect migrates isHost to connected human p2
     engine.handleDisconnect('sock_h1');
@@ -668,7 +684,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const host = engine.state.players[0];
     engine.updateConfig(host.id, { maxPlayers: 4 });
     engine.fillBots(host.id);
-    engine.startGame(host.id);
+    startMatch(engine, host.id);
 
     engine.state.activePlayerIndex = 0;
     const target = engine.state.players[1];
@@ -842,7 +858,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const host = engine.state.players[0];
     engine.updateConfig(host.id, { maxPlayers: 4, enableSandbox: true });
     engine.fillBots(host.id);
-    engine.startGame(host.id);
+    startMatch(engine, host.id);
 
     const farFuture = Date.now() + 3_600_000;
     // Day turn: connected host stays active indefinitely
@@ -928,7 +944,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     // Unlimited room does NOT force finale when advancing past Round 22
     std.updateConfig(hostId, { maxPlayers: 4, progressivePacing: false });
     std.fillBots(hostId);
-    std.startGame(hostId);
+    startMatch(std, hostId);
     std.state.round = 22;
     std.state.timeOfDay = 'DAY';
     std.state.phase = 'DAY_TURN_MAIN';
@@ -945,7 +961,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const capHostId = capped.state.players[0].id;
     expect(capped.updateConfig(capHostId, { maxPlayers: 4, maxRounds: 10, progressivePacing: false }).ok).toBe(true);
     capped.fillBots(capHostId);
-    capped.startGame(capHostId);
+    startMatch(capped, capHostId);
     expect(projectRoomForViewer(capped.state, capHostId, false).maxRounds).toBe(10);
 
     // Advance from Round 9 -> Round 10 (logs final-round warning, stays in normal play)
@@ -973,7 +989,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const p0 = engine.state.players[0];
     const p1 = engine.state.players[1];
@@ -1006,7 +1022,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.configureSoloLesson(3);
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     expect(engine.state.config.tutorialLesson).toBe(3);
     expect(engine.state.config.goalTileIndex).toBe(29);
@@ -1050,7 +1066,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 5 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const mage = engine.state.players[1];
     const leader = engine.state.players[2];
@@ -1097,7 +1113,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const attacker = engine.state.players[0];
     const target = engine.state.players[1];
@@ -1115,15 +1131,26 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     });
     expect(engine.handleAction(attacker.id, { type: 'PLAY_CARD', cardUid: 'why_opaque', targetPlayerId: target.id }).ok).toBe(true);
     const qteView = projectRoomForViewer(engine.state, target.id, false);
+    const attackerQteView = projectRoomForViewer(engine.state, attacker.id, false);
     expect(qteView.activeInterrupt?.kind).toBe('WHY_QTE');
+    expect(attackerQteView.activeInterrupt?.kind).toBe('WHY_QTE');
+    if (attackerQteView.activeInterrupt?.kind === 'WHY_QTE') {
+      // Anti-cheat: non-target viewers must NEVER receive target's QTE options containing their secret keyword!
+      expect(attackerQteView.activeInterrupt.options).toEqual([]);
+    }
     if (qteView.activeInterrupt?.kind === 'WHY_QTE') {
       expect('trapOptionId' in qteView.activeInterrupt).toBe(false);
+      expect(qteView.activeInterrupt.options).toHaveLength(3);
       for (const opt of qteView.activeInterrupt.options) {
         expect(opt.id).not.toMatch(/trap|safe/i);
       }
+      // Exactly 1 option embeds target's own taboo keyword
+      expect(
+        qteView.activeInterrupt.options.filter((o) => o.text.includes(target.tabooKeyword!)),
+      ).toHaveLength(1);
       // Answer safely to close interrupt
       const safeOpt = qteView.activeInterrupt.options.find(
-        (o) => !o.text.includes('为什么'),
+        (o) => !o.text.includes(target.tabooKeyword!),
       )!;
       expect(engine.handleAction(target.id, { type: 'WHY_QTE_ANSWER', optionId: safeOpt.id }).ok).toBe(true);
     }
@@ -1176,7 +1203,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     expect(engine.updateConfig(hostId, { maxPlayers: 4, turnTimeoutSec: 45, progressivePacing: false }).ok).toBe(true);
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const p0 = engine.state.players[0];
     const p1 = engine.state.players[1];
@@ -1245,7 +1272,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [ranger, target, p2, p3] = engine.state.players;
     ranger.roleId = 'demon_ranger';
@@ -1326,7 +1353,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 8 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     // 8-player roleComposition exposes assassin x2
     const comp = projectRoomForViewer(engine.state, hostId, false).roleComposition;
@@ -1441,7 +1468,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [p0, p1, p2, p3] = engine.state.players;
     p0.roleId = 'mage';
@@ -1662,7 +1689,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const host = engine.state.players[0];
     engine.updateConfig(host.id, { maxPlayers: 4, enableSandbox: true, botSpeed: 'fast' });
     engine.fillBots(host.id);
-    engine.startGame(host.id);
+    startMatch(engine, host.id);
 
     const [p0, p1, p2, p3] = engine.state.players;
 
@@ -1753,7 +1780,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [p0, p1] = engine.state.players;
     // 1. Kunlun BOOST_SELF hitting a lethal Dark Rift must NOT draw a card and MUST advance the day turn!
@@ -1805,7 +1832,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [p0, p1, p2] = engine.state.players;
     // 1. No raceId in server state or client view
@@ -1901,7 +1928,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const p0 = engine.state.players[0];
     const hazardTile = BOARD_TILES.find((t) => t.type === 'hazard' && t.index >= 4 && t.index <= 45)!;
@@ -1964,7 +1991,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [p0, p1, p2, p3] = engine.state.players;
     engine.state.activePlayerIndex = 0;
@@ -2144,7 +2171,7 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4 });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     const [p0, p1, p2, p3] = engine.state.players;
     p0.roleId = 'immortal_elder';
@@ -2249,5 +2276,144 @@ describe('GameRoomEngine & Anti-Cheat Projector (M1 + M2)', () => {
       expect(a.statLabel.length).toBeGreaterThan(0);
       expect(a.roast.length).toBeGreaterThan(0);
     }
+  });
+
+  it('replaces fixed "为什么" with per-player >=3-char secret opening taboo keywords that globally trigger red alarm penalties in chat', () => {
+    const engine = new GameRoomEngine('TABOO1', '房主甲', 'sock_1', createSeededRng(2026));
+    const host = engine.state.players[0];
+    engine.updateConfig(host.id, { maxPlayers: 4 });
+    const p2Join = engine.joinPlayer('玩家乙', 'sock_2');
+    expect(p2Join.ok).toBe(true);
+    const p2 = p2Join.player!;
+    engine.toggleReady(p2.id);
+    engine.fillBots(host.id);
+
+    // Start match -> enters SETUP_DEAL; 2 bots auto-lock keywords, 2 humans pending
+    expect(engine.startGame(host.id).ok).toBe(true);
+    expect(engine.state.phase).toBe('SETUP_DEAL');
+    const [bot1, bot2] = engine.state.players.filter((p) => p.isBot);
+    expect(bot1.tabooKeyword).toBeTruthy();
+    expect(bot2.tabooKeyword).toBeTruthy();
+    expect(host.tabooKeyword).toBeNull();
+    expect(p2.tabooKeyword).toBeNull();
+
+    // Gameplay actions blocked during SETUP_DEAL
+    expect(engine.handleAction(host.id, { type: 'DAY_ROLL_D20' }).ok).toBe(false);
+
+    // Keywords shorter than 3 meaningful characters MUST be rejected
+    expect(engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '哈哈' }).ok).toBe(false);
+    expect(engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: 'a b' }).ok).toBe(false);
+    expect(engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '天！！' }).ok).toBe(false);
+
+    // Chat during SETUP_DEAL does not trigger premature alarms
+    expect(engine.handleChat(host.id, `提前聊聊 ${bot1.tabooKeyword}`).ok).toBe(true);
+    expect(engine.state.alarmFlashUntilMs).toBe(0);
+
+    // Host submits >=3-char keyword; still waiting on p2
+    expect(engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '芒果布丁' }).ok).toBe(true);
+    expect(engine.state.phase).toBe('SETUP_DEAL');
+    // Duplicate submission by same player rejected
+    expect(engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '另一个词' }).ok).toBe(false);
+
+    // Anti-cheat during SETUP_DEAL: p2 cannot see host's or bots' keywords (excluding the chat text sent above)
+    const p2SetupView = projectRoomForViewer(engine.state, p2.id, false);
+    const p2SetupWithoutChat = JSON.stringify({ ...p2SetupView, chat: [] });
+    expect(p2SetupView.me?.canSubmitTabooKeyword).toBe(true);
+    expect(p2SetupView.activeTabooKeywordCount).toBe(3);
+    expect(p2SetupWithoutChat).not.toContain('芒果布丁');
+    expect(p2SetupWithoutChat).not.toContain(bot1.tabooKeyword!);
+    expect(p2SetupWithoutChat).not.toContain(bot2.tabooKeyword!);
+
+    // Player 2 submits >=3-char keyword -> immediately enters Round 1 DAY_TURN_MAIN!
+    expect(engine.handleAction(p2.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '抹茶拿铁' }).ok).toBe(true);
+    expect(engine.state.phase).toBe('DAY_TURN_MAIN');
+    expect(engine.state.round).toBe(1);
+
+    // Assign deterministic non-elder, non-kunlun roles to test exact HP/Tipsy/DemonLord penalty
+    host.roleId = 'mage';
+    p2.roleId = 'assassin';
+    bot1.roleId = 'immortal_elder';
+    bot2.roleId = 'demon_lord';
+    bot2.hp = 3; // damaged so we can verify Demon Lord passive heals +1 HP & draws +1 card
+
+    // 1. Legacy fixed "为什么" does NOT trigger alarm when nobody submitted it!
+    expect(engine.handleChat(host.id, '为什么大家都不说话？why 为啥 凭什么？').ok).toBe(true);
+    expect(host.hp).toBe(5);
+    expect(host.isTipsy).toBe(false);
+    expect(host.whyTrapsTriggered).toBe(0);
+
+    // 2. Host triggers Player 2's keyword -> HP -1, isTipsy, alarmFlashUntilMs set, Demon Lord heals +1 & draws +1!
+    const lordHandBefore = bot2.hand.length;
+    expect(engine.handleChat(host.id, '今天想喝一杯抹茶拿铁').ok).toBe(true);
+    expect(host.hp).toBe(4);
+    expect(host.isTipsy).toBe(true);
+    expect(host.whyTrapsTriggered).toBe(1);
+    expect(engine.state.alarmFlashUntilMs).toBeGreaterThan(0);
+    expect(bot2.hp).toBe(4);
+    expect(bot2.hand.length).toBe(lordHandBefore + 1);
+    expect(engine.state.chat[engine.state.chat.length - 1].triggeredAlarm).toBe(true);
+
+    // 3. Player 2 triggers Host's keyword WITH SPACES -> triggers penalty!
+    expect(engine.handleChat(p2.id, '谁偷吃了我的 芒 果 布 丁').ok).toBe(true);
+    expect(p2.hp).toBe(4);
+    expect(p2.isTipsy).toBe(true);
+    expect(p2.whyTrapsTriggered).toBe(1);
+
+    // 4. Player 2 triggers THEIR OWN keyword -> also triggers global penalty!
+    expect(engine.handleChat(p2.id, '我自己说抹茶拿铁也算吗').ok).toBe(true);
+    expect(p2.hp).toBe(3);
+    expect(p2.whyTrapsTriggered).toBe(2);
+
+    // 5. Host triggers an AI Bot's keyword -> also triggers global penalty!
+    expect(engine.handleChat(host.id, `机器人说的${bot1.tabooKeyword}也会炸`).ok).toBe(true);
+    expect(host.hp).toBe(3);
+    expect(host.whyTrapsTriggered).toBe(2);
+
+    // 6. Immortal Elder still keeps first-time alarm immunity!
+    expect(engine.handleChat(bot1.id, '我也踩一下芒果布丁').ok).toBe(true);
+    expect(bot1.hp).toBe(5);
+    expect(bot1.usedElderAlarmImmunity).toBe(true);
+    expect(bot1.isTipsy).toBe(false);
+    expect(engine.handleChat(bot1.id, '再来一次芒果布丁').ok).toBe(true);
+    expect(bot1.hp).toBe(4);
+    expect(bot1.isTipsy).toBe(true);
+
+    // 7. At GAME_OVER, all secret taboo keywords are revealed in standings, public view, and debrief!
+    engine.state.phase = 'GAME_OVER';
+    engine.state.winnerIds = [host.id];
+    engine.state.winReason = '测试结束';
+    const overView = projectRoomForViewer(engine.state, host.id, false);
+    expect(overView.players.find((p) => p.id === p2.id)?.revealedTabooKeyword).toBe('抹茶拿铁');
+    expect(overView.gameOverStandings?.find((s) => s.playerId === p2.id)?.tabooKeyword).toBe('抹茶拿铁');
+    expect(overView.debrief.some((d) => d.category === 'taboo' && d.text.includes('抹茶拿铁'))).toBe(true);
+    expect(overView.debrief.some((d) => d.category === 'taboo' && d.text.includes('芒果布丁'))).toBe(true);
+
+    // 8. Restarting to lobby resets all taboo keywords cleanly
+    expect(engine.restartToLobby(host.id).ok).toBe(true);
+    expect(engine.state.players.every((p) => p.tabooKeyword === null)).toBe(true);
+  });
+
+  it('auto-assigns opening taboo keywords on disconnect or soft-timeout during SETUP_DEAL so rooms never deadlock', () => {
+    const engine = new GameRoomEngine('TABOO2', '房主', 'sock_h', createSeededRng(303));
+    const host = engine.state.players[0];
+    engine.updateConfig(host.id, { maxPlayers: 4, turnTimeoutSec: 45 });
+    const p2 = engine.joinPlayer('断线玩家', 'sock_p2').player!;
+    engine.toggleReady(p2.id);
+    engine.fillBots(host.id);
+
+    expect(engine.startGame(host.id).ok).toBe(true);
+    expect(engine.state.phase).toBe('SETUP_DEAL');
+    expect(engine.state.phaseDeadlineMs).not.toBeNull();
+
+    // Disconnected human gets auto-assigned on tick
+    engine.handleDisconnect('sock_p2');
+    expect(engine.tick(Date.now())).toBe(true);
+    expect(p2.tabooKeyword).toBeTruthy();
+    expect(engine.state.phase).toBe('SETUP_DEAL'); // still waiting on connected host
+
+    // Soft-timeout auto-assigns host and transitions straight into Round 1!
+    expect(engine.tick((engine.state.phaseDeadlineMs ?? Date.now()) + 1000)).toBe(true);
+    expect(host.tabooKeyword).toBeTruthy();
+    expect(engine.state.phase).toBe('DAY_TURN_MAIN');
   });
 });

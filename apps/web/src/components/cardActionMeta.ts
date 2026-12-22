@@ -202,7 +202,7 @@ export function getTargetPreviewHint(
         tone: target.isTipsy ? 'warn' : 'info',
       };
     case 'chaos_why_trap':
-      return { text: '发起禁词“为什么”QTE', tone: 'danger' };
+      return { text: '发起全局禁词 QTE', tone: 'danger' };
     default:
       return { text: card.shortDesc ?? card.description, tone: 'info' };
   }

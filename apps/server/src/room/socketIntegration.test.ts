@@ -95,11 +95,28 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     await emitAck(p2Sock, 'room:ready');
     await emitAck(hostSock, 'room:fill_bots');
 
-    const hostStartSnap = waitForSnapshot(hostSock, (v) => v.phase === 'DAY_TURN_MAIN');
-    const p2StartSnap = waitForSnapshot(p2Sock, (v) => v.phase === 'DAY_TURN_MAIN');
+    const hostSetupSnap = waitForSnapshot(hostSock, (v) => v.phase === 'SETUP_DEAL');
+    const p2SetupSnap = waitForSnapshot(p2Sock, (v) => v.phase === 'SETUP_DEAL');
 
     const startRes = await emitAck<{ ok: boolean }>(hostSock, 'room:start');
     expect(startRes.ok).toBe(true);
+    await Promise.all([hostSetupSnap, p2SetupSnap]);
+
+    // Both human players submit >=3-char taboo keywords during SETUP_DEAL
+    const hostStartSnap = waitForSnapshot(hostSock, (v) => v.phase === 'DAY_TURN_MAIN');
+    const p2StartSnap = waitForSnapshot(p2Sock, (v) => v.phase === 'DAY_TURN_MAIN');
+    expect(
+      (await emitAck<{ ok: boolean }>(hostSock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '展博专属词',
+      })).ok,
+    ).toBe(true);
+    expect(
+      (await emitAck<{ ok: boolean }>(p2Sock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '诺澜秘密词',
+      })).ok,
+    ).toBe(true);
 
     const [hView, p2View] = await Promise.all([hostStartSnap, p2StartSnap]);
     expect(hView.players).toHaveLength(6);
@@ -286,8 +303,17 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     expect(cfgRes.ok).toBe(true);
     await emitAck(hostSock, 'room:fill_bots');
 
-    const startSnapPromise = waitForSnapshot(hostSock, (v) => v.phase === 'DAY_TURN_MAIN');
+    const setupSnapPromise = waitForSnapshot(hostSock, (v) => v.phase === 'SETUP_DEAL');
     expect((await emitAck<{ ok: boolean }>(hostSock, 'room:start')).ok).toBe(true);
+    await setupSnapPromise;
+
+    const startSnapPromise = waitForSnapshot(hostSock, (v) => v.phase === 'DAY_TURN_MAIN');
+    expect(
+      (await emitAck<{ ok: boolean }>(hostSock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '沙盒禁词测试',
+      })).ok,
+    ).toBe(true);
     const startSnap = await startSnapPromise;
 
     expect(startSnap.config.turnTimeoutSec).toBe(60);
@@ -313,5 +339,138 @@ describe('Socket.IO Multiplayer & Reconnection Integration', () => {
     ).toBe(true);
     const switched = await roleSnapPromise;
     expect(switched.me?.roleId).toBe('demon_lord');
+  });
+
+  it('enforces >=3-char opening taboo keyword setup, hides keywords per viewer, and triggers alarm penalty on any player keyword in chat', async () => {
+    const { fastify } = await createAppServer();
+    await fastify.listen({ port: 0, host: '127.0.0.1' });
+    const addr = fastify.server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 3001;
+    const url = `http://127.0.0.1:${port}`;
+    cleanups.push(async () => {
+      await fastify.close();
+    });
+
+    const hostSock = ioClient(url, { transports: ['websocket'] });
+    const p2Sock = ioClient(url, { transports: ['websocket'] });
+    cleanups.push(async () => {
+      hostSock.disconnect();
+      p2Sock.disconnect();
+    });
+
+    await Promise.all([
+      new Promise<void>((r) => hostSock.once('connect', r)),
+      new Promise<void>((r) => p2Sock.once('connect', r)),
+    ]);
+
+    const created = await emitAck<{ ok: boolean; roomCode: string; playerId: string }>(
+      hostSock,
+      'room:create',
+      { playerName: '房主甲' },
+    );
+    expect(created.ok).toBe(true);
+    const joined = await emitAck<{ ok: boolean; playerId: string }>(p2Sock, 'room:join', {
+      roomCode: created.roomCode,
+      playerName: '玩家乙',
+    });
+    expect(joined.ok).toBe(true);
+    await emitAck(p2Sock, 'room:ready');
+    await emitAck(hostSock, 'room:config', { maxPlayers: 4 });
+    await emitAck(hostSock, 'room:fill_bots');
+
+    const setupWait = waitForSnapshot(hostSock, (v) => v.phase === 'SETUP_DEAL');
+    expect((await emitAck<{ ok: boolean }>(hostSock, 'room:start')).ok).toBe(true);
+    const setupView = await setupWait;
+    expect(setupView.me?.canSubmitTabooKeyword).toBe(true);
+    // 2 bots already submitted, 2 humans still pending
+    expect(setupView.activeTabooKeywordCount).toBe(2);
+
+    // Reject <3-char keywords (including space-padded and punctuation-padded)
+    expect(
+      (await emitAck<{ ok: boolean; error?: string }>(hostSock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '哈哈',
+      })).ok,
+    ).toBe(false);
+    expect(
+      (await emitAck<{ ok: boolean; error?: string }>(hostSock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: 'a b',
+      })).ok,
+    ).toBe(false);
+    expect(
+      (await emitAck<{ ok: boolean; error?: string }>(p2Sock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '哦！！',
+      })).ok,
+    ).toBe(false);
+
+    // Host submits first -> stays in SETUP_DEAL until Player 2 also submits
+    const hostSubmittedWait = waitForSnapshot(p2Sock, (v) => v.activeTabooKeywordCount === 3);
+    expect(
+      (await emitAck<{ ok: boolean }>(hostSock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '草莓奶昔',
+      })).ok,
+    ).toBe(true);
+    const p2MidView = await hostSubmittedWait;
+    expect(p2MidView.phase).toBe('SETUP_DEAL');
+    expect(JSON.stringify(p2MidView)).not.toContain('草莓奶昔');
+
+    // Player 2 submits -> transitions straight into DAY_TURN_MAIN
+    const hostMatchStart = waitForSnapshot(hostSock, (v) => v.phase === 'DAY_TURN_MAIN');
+    const p2MatchStart = waitForSnapshot(p2Sock, (v) => v.phase === 'DAY_TURN_MAIN');
+    expect(
+      (await emitAck<{ ok: boolean }>(p2Sock, 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '香蕉煎饼',
+      })).ok,
+    ).toBe(true);
+    const [hStart, p2Start] = await Promise.all([hostMatchStart, p2MatchStart]);
+    expect(hStart.activeTabooKeywordCount).toBe(4);
+    expect(hStart.me?.myTabooKeyword).toBe('草莓奶昔');
+    expect(p2Start.me?.myTabooKeyword).toBe('香蕉煎饼');
+    expect(JSON.stringify(hStart)).not.toContain('香蕉煎饼');
+    expect(JSON.stringify(p2Start)).not.toContain('草莓奶昔');
+
+    // Typing legacy "为什么" must NOT trigger alarm!
+    const safeChatWait = waitForSnapshot(hostSock, (v) => v.chat.some((c) => c.text.includes('为什么')));
+    expect((await emitAck<{ ok: boolean }>(hostSock, 'chat:send', { text: '为什么今天天气真好' })).ok).toBe(true);
+    const afterSafeChat = await safeChatWait;
+    const safeMsg = afterSafeChat.chat.find((c) => c.text.includes('为什么'))!;
+    expect(safeMsg.triggeredAlarm).toBe(false);
+    expect(afterSafeChat.alarmFlashUntilMs).toBe(0);
+
+    // Host typing Player 2's secret keyword triggers the red alarm penalty!
+    const alarmWait = waitForSnapshot(
+      hostSock,
+      (v) => v.alarmFlashUntilMs > 0 && v.chat.some((c) => c.text.includes('香蕉煎饼')),
+    );
+    expect(
+      (await emitAck<{ ok: boolean }>(hostSock, 'chat:send', { text: '中午想吃香蕉煎饼！' })).ok,
+    ).toBe(true);
+    const afterAlarm = await alarmWait;
+    const alarmMsg = afterAlarm.chat.find((c) => c.text.includes('香蕉煎饼'))!;
+    expect(alarmMsg.triggeredAlarm).toBe(true);
+    const hostPubAfter = afterAlarm.players.find((p) => p.id === created.playerId)!;
+    if (afterAlarm.me?.roleId !== 'immortal_elder') {
+      expect(hostPubAfter.hp).toBe(4);
+      expect(hostPubAfter.isTipsy).toBe(true);
+    }
+
+    // Player 2 typing Host's keyword with spaces also triggers alarm!
+    const p2AlarmWait = waitForSnapshot(
+      p2Sock,
+      (v) => v.chat.some((c) => c.text.includes('草 莓 奶 昔') && c.triggeredAlarm),
+    );
+    expect(
+      (await emitAck<{ ok: boolean }>(p2Sock, 'chat:send', { text: '来杯 草 莓 奶 昔 吧' })).ok,
+    ).toBe(true);
+    const afterP2Alarm = await p2AlarmWait;
+    const p2PubAfter = afterP2Alarm.players.find((p) => p.id === joined.playerId)!;
+    if (afterP2Alarm.me?.roleId !== 'immortal_elder') {
+      expect(p2PubAfter.hp).toBe(4);
+      expect(p2PubAfter.isTipsy).toBe(true);
+    }
   });
 });

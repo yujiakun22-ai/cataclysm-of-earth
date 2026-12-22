@@ -101,6 +101,10 @@ export const BribeDemandSchema = z.enum([
 
 export const GameActionSchema = z.discriminatedUnion('type', [
   z.object({
+    type: z.literal('SUBMIT_TABOO_KEYWORD'),
+    keyword: z.string().trim().min(1).max(16),
+  }),
+  z.object({
     type: z.literal('DAY_ROLL_D20'),
   }),
   z.object({

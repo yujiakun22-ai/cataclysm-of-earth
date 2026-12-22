@@ -200,7 +200,7 @@ export function createStarterDeck(rng: () => number = Math.random): CardInstance
       kind: 'chaos_why_trap',
       family: 'chaos',
       name: '灵魂拷问（警报陷阱）',
-      description: '对 1 名玩家发起反问 QTE！若对方手滑点到含“为什么”的选项，立刻响红警报并灌冰锐！',
+      description: '对 1 名玩家发起反问 QTE！若对方手滑点到含本局禁词的选项，立刻响红警报并灌冰锐！',
       requiresTarget: true,
       isAttack: false,
       actionTag: 'attack',
@@ -235,28 +235,52 @@ export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[
 
 export const WHY_QTE_PROMPTS: Array<{
   prompt: string;
-  trapText: string;
-  safeOptions: [string, string];
+  buildTrapText: (keyword: string) => string;
+  safeOptions: string[];
 }> = [
   {
     prompt: '“展博刚刚把迷宫墙直接砸你脸上了，你此刻最想脱口而出的一句话是——”',
-    trapText: '凭什么呀？为什么专门针对我！',
-    safeOptions: ['我接受命运的安排！', '展博老师规则真严谨！'],
+    buildTrapText: (keyword) => `这也太坑了吧，${keyword}！！`,
+    safeOptions: [
+      '我接受命运的安排！',
+      '展博老师规则真严谨！',
+      '淡定，我稳如泰山！',
+      '区区高墙难不倒我！',
+    ],
   },
   {
     prompt: '“有人半夜顺走了你的元宝还让你交房租，你脱口而出——”',
-    trapText: '这到底是为什么啊？！',
-    safeOptions: ['没事，格局打开！', '区区元宝身外之物！'],
+    buildTrapText: (keyword) => `气死我了！${keyword}啊？！`,
+    safeOptions: [
+      '没事，格局打开！',
+      '区区元宝身外之物！',
+      '恭喜发财，我下次再赚！',
+      '笑纳了，继续爬创界山！',
+    ],
   },
   {
     prompt: '“刚准备登顶创界山结果摇出了大失败 1 点，你大喊——”',
-    trapText: '为什么会摇出 1 点啊！',
-    safeOptions: ['这骰子绝对很公平！', '我自愿在原地欣赏风景！'],
+    buildTrapText: (keyword) => `天呐，${keyword}！`,
+    safeOptions: [
+      '这骰子绝对很公平！',
+      '我自愿在原地欣赏风景！',
+      '原地歇歇脚也不错！',
+      '下回合一定二十点暴击！',
+    ],
   },
 ];
 
+export const SAFE_QTE_FALLBACK_OPTIONS: readonly string[] = [
+  '保持冷静，沉默是金！',
+  '微笑面对一切！',
+  '继续前进，绝不嘴瓢！',
+  '嗯嗯，我都听展博的！',
+  '……（保持沉默）',
+  '👍（只比个赞）',
+];
+
 export const ZHANBO_LINES = {
-  gameStart: '欢迎来到我闭关七天七夜呕心沥血研发的《开天辟地之大地的裂变》！记住，全程绝对不准说“那三个字”！',
+  gameStart: '欢迎来到我闭关七天七夜呕心沥血研发的《开天辟地之大地的裂变》！全员暗设的全局禁词已生效，聊天室触发任意禁词立刻拉响红警报！',
   nightFall: '全楼停电！黑桃降临——天黑请闭眼，各职业按顺序悄悄执行你们的秘密任务！',
   dayBreak: '红桃降临，天亮了！请各位摸牌互坑或者掷出神圣的 20 面骰攀登创界山！',
   alarmWhy: '哔——哔——哔——！警报拉响！有人说出了禁忌词！快把百加得冰锐端上来！',

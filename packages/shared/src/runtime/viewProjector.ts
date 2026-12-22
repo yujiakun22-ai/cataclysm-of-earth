@@ -73,6 +73,7 @@ function projectPlayerPublic(
     isCursedDice: player.isCursedDice,
     ...(player.dicePenalty > 0 ? { dicePenalty: player.dicePenalty } : {}),
     ...(room.phase !== 'LOBBY' &&
+    room.phase !== 'SETUP_DEAL' &&
     room.phase !== 'GAME_OVER' &&
     player.isAlive &&
     player.chatMutedUntilRound >= room.round
@@ -88,6 +89,10 @@ function projectPlayerPublic(
     hiddenAttackCount: player.hiddenAttacks.length,
     hasSubmittedNight: player.nightSubmission !== null,
     hasSkippedWindow: player.hasSkippedWindow,
+    hasSubmittedTabooKeyword: player.tabooKeyword !== null,
+    ...(room.phase === 'GAME_OVER' && player.tabooKeyword
+      ? { revealedTabooKeyword: player.tabooKeyword }
+      : {}),
     revealedRoleId: showRole ? player.roleId : undefined,
     colorHex: player.colorHex,
   };
@@ -138,9 +143,10 @@ function projectInterrupt(
     };
   }
 
-  // WHY_QTE: NEVER leak trapOptionId to the client!
+  // WHY_QTE: NEVER leak trapOptionId, and only project options to the target so secret keywords never leak!
   const attacker = room.players.find((p) => p.id === intr.attackerId);
   const target = room.players.find((p) => p.id === intr.targetId);
+  const isTargetViewer = viewerPlayerId === intr.targetId;
   return {
     kind: 'WHY_QTE',
     attackerId: intr.attackerId,
@@ -148,7 +154,7 @@ function projectInterrupt(
     targetId: intr.targetId,
     targetName: target?.name ?? '玩家',
     prompt: intr.prompt,
-    options: intr.options.map((o) => ({ id: o.id, text: o.text })),
+    options: isTargetViewer ? intr.options.map((o) => ({ id: o.id, text: o.text })) : [],
     deadlineMs: intr.deadlineMs,
   };
 }
@@ -206,6 +212,7 @@ function buildGameOverStandings(room: ServerRoomState): GameOverStandingEntry[] 
       secretQuestTitle: `${roleDef.name}·秘密任务`,
       secretQuestDesc: formatRoleQuestDesc(p.roleId, goalIdx),
       secretQuestCompleted: p.questCompleted,
+      ...(p.tabooKeyword ? { tabooKeyword: p.tabooKeyword } : {}),
     };
   });
 }
@@ -261,7 +268,7 @@ function buildMatchAwards(room: ServerRoomState): MatchAwardEntry[] {
       player: alarm.player,
       statValue: alarm.value,
       statLabel: `触发警报 ${alarm.value} 次`,
-      roast: '展博刚说不准提那三个字，他偏要反复以身试法！',
+      roast: '满桌隐藏禁词雷区，偏偏他反复在聊天室精准踩雷！',
     });
   }
 
@@ -456,6 +463,7 @@ export function projectRoomForViewer(
       dicePenalty: selfPlayer.dicePenalty,
       isChatMuted:
         room.phase !== 'LOBBY' &&
+        room.phase !== 'SETUP_DEAL' &&
         room.phase !== 'GAME_OVER' &&
         selfPlayer.isAlive &&
         selfPlayer.chatMutedUntilRound >= room.round,
@@ -474,6 +482,7 @@ export function projectRoomForViewer(
         : null,
       isMutedByRole:
         room.phase !== 'LOBBY' &&
+        room.phase !== 'SETUP_DEAL' &&
         room.phase !== 'GAME_OVER' &&
         selfPlayer.isAlive &&
         selfPlayer.roleId === 'kunlun_slave',
@@ -492,6 +501,8 @@ export function projectRoomForViewer(
         !selfPlayer.isAlive &&
         selfPlayer.lastGhostPrankRound !== room.round,
       hasDeceiveCard: selfPlayer.hand.some((c) => c.kind === 'stratagem_deceive'),
+      myTabooKeyword: selfPlayer.tabooKeyword,
+      canSubmitTabooKeyword: room.phase === 'SETUP_DEAL' && selfPlayer.tabooKeyword === null,
       activePartyPrompt: selfPlayer.activePartyPrompt,
       recentHpEvents: selfPlayer.hpHistory.slice(-6),
       deathSummary: selfPlayer.deathSummary ? { ...selfPlayer.deathSummary } : null,
@@ -515,6 +526,13 @@ export function projectRoomForViewer(
           id: `quest_${p.id}`,
           category: 'quest',
           text: `🎯 ${p.name}（${ROLE_DEFINITIONS[p.roleId].name}）暗中完成了秘密任务：${formatRoleQuestDesc(p.roleId, room.config.goalTileIndex)}`,
+        });
+      }
+      if (p.tabooKeyword) {
+        debrief.push({
+          id: `taboo_${p.id}`,
+          category: 'taboo',
+          text: `🚨 禁词揭秘：${p.name} 开局暗设了全局禁词「${p.tabooKeyword}」`,
         });
       }
     }
@@ -582,6 +600,7 @@ export function projectRoomForViewer(
     pendingTileChoice: room.pendingTileChoice ? { ...room.pendingTileChoice } : null,
     finaleGhostWindowUntilMs: room.finaleGhostWindowUntilMs,
     alarmFlashUntilMs: room.alarmFlashUntilMs,
+    activeTabooKeywordCount: room.players.filter((p) => p.tabooKeyword !== null).length,
     lastDiceRoll: room.lastDiceRoll,
     lastActionBeam: room.lastActionBeam
       ? {

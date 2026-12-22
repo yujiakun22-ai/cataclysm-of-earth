@@ -70,7 +70,7 @@ const SOLO_LESSONS: Array<{
     badge: '第 1 课 · 新手必玩',
     title: '跑图互坑与红警报',
     duration: '约 3 分钟 · 20格短途',
-    summary: '仅开放掷 D20 跑图、混装手牌、真心话防御与“禁说为什么”陷阱，无黑夜与密室干扰',
+    summary: '仅开放掷 D20 跑图、混装手牌、真心话防御与“全局暗设禁词”陷阱，无黑夜与密室干扰',
     finale: '终局：🍾 百加得冰锐盲猜',
   },
   {
@@ -409,7 +409,7 @@ export function LobbyView() {
                 展博牌桌铁律提醒
               </div>
               <p className="mt-1 leading-relaxed">
-                游戏开始后，聊天室绝对禁止说出<strong>“为什么”</strong>三字！违者红警报响起并罚喝百加得冰锐（扣血+微醺）！
+                开局每位玩家暗中设定 1 个<strong>至少 3 个字</strong>的全局关键词（保密）！聊天室触发任意玩家的禁词立刻红警报响起并罚喝百加得冰锐（扣血+微醺）！
               </p>
             </div>
           </div>
@@ -936,7 +936,7 @@ export function LobbyView() {
             </div>
 
             <div className="mt-3 rounded-xl border border-rose-500/25 bg-rose-950/25 px-2.5 py-1.5 text-[10px] leading-relaxed text-rose-200/85">
-              🚨 <strong>牌桌铁律：</strong>开局后聊天室禁止说出「为什么」，违者响红警报并罚喝冰锐！
+              🚨 <strong>牌桌铁律：</strong>开局每人暗设 1 个 ≥3 字全局禁词，聊天室触发任意禁词即响红警报并罚喝冰锐！
             </div>
           </div>
         </div>

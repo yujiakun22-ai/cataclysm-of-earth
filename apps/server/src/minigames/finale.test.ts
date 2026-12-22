@@ -18,6 +18,18 @@ function createSeededRng(seed = 123): () => number {
   };
 }
 
+function startMatch(engine: GameRoomEngine, hostId: string): void {
+  const res = engine.startGame(hostId);
+  expect(res.ok).toBe(true);
+  for (const p of engine.state.players) {
+    if (!p.isBot && p.tabooKeyword === null) {
+      expect(
+        engine.handleAction(p.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: `禁词_${p.name.slice(0, 3)}` }).ok,
+      ).toBe(true);
+    }
+  }
+}
+
 describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
   it('evaluates poker hand ranks accurately', () => {
     const flush = evaluatePokerHand([
@@ -44,7 +56,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { preferredFinale: 'showdown' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     engine.state.players[0].position = SUMMIT_TILE_INDEX;
     engine.triggerChuangjieFinale(hostId, '测试登顶');
@@ -98,7 +110,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { preferredFinale: 'uno_bomb' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     engine.triggerChuangjieFinale(hostId, '测试UNO');
     expect(engine.state.finale?.id).toBe('uno_bomb');
@@ -178,7 +190,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { preferredFinale: 'bacardi_guess' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     engine.triggerChuangjieFinale(hostId, '测试冰锐盲猜');
     expect(engine.state.finale?.id).toBe('bacardi_guess');
@@ -230,7 +242,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { preferredFinale: 'showdown', botSpeed: 'normal' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
 
     engine.triggerChuangjieFinale(hostId, '测试节流');
     expect(engine.state.phase).toBe('FINALE_MINIGAME');
@@ -273,7 +285,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4, preferredFinale: 'showdown' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
     engine.state.players[0].gold = 6;
     engine.state.players[1].gold = 6;
     engine.triggerChuangjieFinale(hostId, '测试梭哈加注');
@@ -352,7 +364,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     // Use 8-player room so 4 ghosts have 2 GHOST_SHUFFLE_TWO holders (1 card each in Phase 2)
     engine.updateConfig(hostId, { maxPlayers: 8, preferredFinale: 'bacardi_guess' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
     // Keep gold low so baseline peek count is deterministic (leader=2, others=1)
     engine.state.players.forEach((p) => {
       p.gold = 0;
@@ -442,7 +454,7 @@ describe('Chuangjie Finale Minigames & Ghost Interference (M3)', () => {
     const hostId = engine.state.players[0].id;
     engine.updateConfig(hostId, { maxPlayers: 4, preferredFinale: 'uno_bomb' });
     engine.fillBots(hostId);
-    engine.startGame(hostId);
+    startMatch(engine, hostId);
     engine.triggerChuangjieFinale(hostId, '测试UNO重洗与变色');
 
     // Ghost chooses green explicitly
@@ -529,6 +541,7 @@ function makeMockPlayer(
     hasSummitMark: false,
     hasPact: false,
     usedElderAlarmImmunity: false,
+    tabooKeyword: null,
     roleExposedPublicly: false,
     colorHex: '#f59e0b',
     nightSubmission: null,
@@ -989,7 +1002,7 @@ describe('Finale Minigames Phase 2 (P1) — Advantage Stacking, Gold Conversion 
     const sdHost = sdEngine.state.players[0].id;
     sdEngine.updateConfig(sdHost, { maxPlayers: 4, preferredFinale: 'showdown' });
     sdEngine.fillBots(sdHost);
-    sdEngine.startGame(sdHost);
+    startMatch(sdEngine, sdHost);
     sdEngine.state.players[0].gold = 9;
     sdEngine.triggerChuangjieFinale(sdHost, '端到端梭哈窥牌');
     const [sf0, sf1] = sdEngine.state.finale!.finalistIds;
@@ -1006,7 +1019,7 @@ describe('Finale Minigames Phase 2 (P1) — Advantage Stacking, Gold Conversion 
     const unoHost = unoEngine.state.players[0].id;
     unoEngine.updateConfig(unoHost, { maxPlayers: 4, preferredFinale: 'uno_bomb' });
     unoEngine.fillBots(unoHost);
-    unoEngine.startGame(unoHost);
+    startMatch(unoEngine, unoHost);
     unoEngine.state.players[0].gold = 5;
     unoEngine.triggerChuangjieFinale(unoHost, '端到端UNO拆弹');
     const unoView = projectRoomForViewer(unoEngine.state, unoHost, false);
@@ -1025,7 +1038,7 @@ describe('Finale Minigames Phase 2 (P1) — Advantage Stacking, Gold Conversion 
     const bacHost = bacEngine.state.players[0].id;
     bacEngine.updateConfig(bacHost, { maxPlayers: 4, preferredFinale: 'bacardi_guess' });
     bacEngine.fillBots(bacHost);
-    bacEngine.startGame(bacHost);
+    startMatch(bacEngine, bacHost);
     bacEngine.state.players[0].gold = 5;
     bacEngine.triggerChuangjieFinale(bacHost, '端到端冰锐封条');
     expect(

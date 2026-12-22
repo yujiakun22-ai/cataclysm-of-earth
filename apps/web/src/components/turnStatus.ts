@@ -54,6 +54,38 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       ? `${view.phaseTimeoutSec}秒倒计时`
       : '不限时';
 
+  if (view.phase === 'SETUP_DEAL') {
+    const waiting = view.players.filter((p) => !p.hasSubmittedTabooKeyword);
+    const operatingIds = waiting.map((p) => p.id);
+    const operatingSet = new Set(operatingIds);
+    const isMine = Boolean(view.me?.canSubmitTabooKeyword);
+    const primaryOperator = isMine ? myPublic : waiting.length === 1 ? waiting[0] : null;
+    const headerTitle = isMine
+      ? '请输入你的开局禁词！'
+      : waiting.length === 1
+        ? `等待 ${waiting[0].name} 设定禁词`
+        : waiting.length > 1
+          ? `等待设词：${formatOperatorNames(view.players, operatingIds, meId)}`
+          : '全员禁词已锁定…';
+    const headerSub = isMine
+      ? `暗设 ≥3 字全局禁词 · ${timeoutLabel}`
+      : `剩 ${waiting.length} 人未提交 · 全员完成后开启第 1 轮`;
+    return {
+      operatingIds,
+      operatingSet,
+      primaryOperator,
+      isMyActionRequired: isMine,
+      isPausedAi: false,
+      tone: isMine ? 'me' : 'interrupt',
+      headerTitle,
+      headerSub,
+      headerChip: isMine ? myChipDefault : `剩 ${waiting.length} 人`,
+      seatBadge: (id) => (operatingSet.has(id) ? '设词中' : null),
+      accentHex: isMine ? '#fde047' : '#f87171',
+      transitionKey: `SETUP:${isMine ? 'me' : waiting.length}`,
+    };
+  }
+
   if (view.phase === 'DAY_TURN_MAIN') {
     const active = view.activePlayerId ? byId.get(view.activePlayerId) ?? null : null;
     const operator = active && active.isAlive ? active : null;
@@ -141,7 +173,7 @@ export function getTurnHighlight(view: ClientGameView): TurnHighlight {
       tone: isMine ? 'me' : 'interrupt',
       headerTitle: isMine ? '轮到你作答！' : `等待 ${intr.targetName} 作答`,
       headerSub: isMine
-        ? '别点含“为什么”的选项 · 不限时'
+        ? '别点含本局禁词的选项 · 不限时'
         : isPausedAi
           ? 'AI 调速已暂停（请在弹窗内恢复）'
           : target && !target.isConnected

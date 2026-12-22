@@ -10,12 +10,32 @@ function seededRng(seed = 2026): () => number {
 }
 
 describe('BrowserHostCoordinator (GitHub Pages Local + WebRTC P2P Host)', () => {
-  it('boots solo onboarding lessons immediately in-browser without any backend', () => {
+  it('boots solo onboarding lessons into opening taboo setup and enters Round 1 upon keyword submission', () => {
     const solo = BrowserHostCoordinator.createSolo('SOLO01', '展博新手', 1, seededRng(11));
+    const setupSnaps = solo.buildSnapshots();
+    expect(setupSnaps).toHaveLength(1);
+    expect(setupSnaps[0].targetConnId).toBe('HOST');
+    expect(setupSnaps[0].view.phase).toBe('SETUP_DEAL');
+    expect(setupSnaps[0].view.me?.canSubmitTabooKeyword).toBe(true);
+    // Reject <3 char keyword
+    expect(
+      solo.handlePeerRequest('HOST', 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '哈哈',
+      }).response?.ok,
+    ).toBe(false);
+    // Submit valid >=3 char keyword -> enters DAY_TURN_MAIN immediately
+    expect(
+      solo.handlePeerRequest('HOST', 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '不要打我',
+      }).response?.ok,
+    ).toBe(true);
+
     const snaps = solo.buildSnapshots();
-    expect(snaps).toHaveLength(1);
-    expect(snaps[0].targetConnId).toBe('HOST');
     expect(snaps[0].view.phase).toBe('DAY_TURN_MAIN');
+    expect(snaps[0].view.activeTabooKeywordCount).toBe(4);
+    expect(snaps[0].view.me?.myTabooKeyword).toBe('不要打我');
     expect(snaps[0].view.config.tutorialLesson).toBe(1);
     expect(snaps[0].view.config.goalTileIndex).toBe(19);
     expect(snaps[0].view.me?.hand).toHaveLength(4);
@@ -34,15 +54,38 @@ describe('BrowserHostCoordinator (GitHub Pages Local + WebRTC P2P Host)', () => 
     const guestId = joinRes.response?.playerId as string;
     const guestToken = joinRes.response?.reconnectToken as string;
 
-    // Guest readies up, Host fills bots & starts
+    // Guest readies up, Host fills bots & starts -> enters SETUP_DEAL for secret taboo keywords
     expect(coord.handlePeerRequest('conn_guest_1', 'room:ready').response?.ok).toBe(true);
     expect(coord.handlePeerRequest('HOST', 'room:fill_bots').response?.ok).toBe(true);
     expect(coord.handlePeerRequest('HOST', 'room:start').response?.ok).toBe(true);
+    expect(coord.engine.state.phase).toBe('SETUP_DEAL');
 
-    // Anti-cheat isolation across Host & Guest snapshots
+    // Host and Guest each secretly submit a >=3-char taboo keyword
+    expect(
+      coord.handlePeerRequest('HOST', 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '绝对别打我',
+      }).response?.ok,
+    ).toBe(true);
+    expect(coord.engine.state.phase).toBe('SETUP_DEAL');
+    expect(
+      coord.handlePeerRequest('conn_guest_1', 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '神秘香蕉皮',
+      }).response?.ok,
+    ).toBe(true);
+    expect(coord.engine.state.phase).toBe('DAY_TURN_MAIN');
+
+    // Anti-cheat isolation across Host & Guest snapshots (including secret taboo keywords!)
     const snaps = coord.buildSnapshots();
     const hostView = snaps.find((s) => s.targetConnId === 'HOST')!.view;
     const guestView = snaps.find((s) => s.targetConnId === 'conn_guest_1')!.view;
+
+    expect(hostView.me?.myTabooKeyword).toBe('绝对别打我');
+    expect(guestView.me?.myTabooKeyword).toBe('神秘香蕉皮');
+    expect(JSON.stringify(hostView)).not.toContain('神秘香蕉皮');
+    expect(JSON.stringify(guestView)).not.toContain('绝对别打我');
+    expect(hostView.activeTabooKeywordCount).toBe(6);
 
     expect(hostView.me?.playerId).toBe(coord.hostPlayerId);
     expect(guestView.me?.playerId).toBe(guestId);
@@ -116,6 +159,12 @@ describe('BrowserHostCoordinator (GitHub Pages Local + WebRTC P2P Host)', () => 
     ).toBe(true);
     expect(coord.handlePeerRequest('HOST', 'room:fill_bots').response?.ok).toBe(true);
     expect(coord.handlePeerRequest('HOST', 'room:start').response?.ok).toBe(true);
+    expect(
+      coord.handlePeerRequest('HOST', 'game:action', {
+        type: 'SUBMIT_TABOO_KEYWORD',
+        keyword: '沙盒测试词',
+      }).response?.ok,
+    ).toBe(true);
 
     const view = coord.buildSnapshots()[0].view;
     expect(view.config.turnTimeoutSec).toBe(45);

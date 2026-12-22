@@ -46,6 +46,7 @@ import { PawnPortraitSvg } from '../canvas/PawnAvatarSvg';
 import { InterruptModals } from './InterruptModals';
 import { BribePactModal } from './BribePactModal';
 import { FinaleArenaModal } from './FinaleArenaModal';
+import { TabooSetupModal } from './TabooSetupModal';
 import { HandCard } from './HandCard';
 import { CardActionShowcase } from './CardActionShowcase';
 import { CardDragGhost, CardTargetTray, type ActiveCardDrag } from './CardDragOverlay';
@@ -115,6 +116,7 @@ export function GameView({ view }: GameViewProps) {
   );
   const [sandboxJumpInput, setSandboxJumpInput] = useState('');
   const [showRolePoolPopover, setShowRolePoolPopover] = useState(false);
+  const [showTabooPopover, setShowTabooPopover] = useState(false);
   const [mobileDrawerTab, setMobileDrawerTab] = useState<'none' | 'role' | 'coach' | 'powers'>('none');
   const [discardMode, setDiscardMode] = useState(false);
   const [discardUids, setDiscardUids] = useState<string[]>([]);
@@ -204,6 +206,7 @@ export function GameView({ view }: GameViewProps) {
     const beam = view.lastActionBeam;
     const isModalBlockingPhase =
       view.phase === 'LOBBY' ||
+      view.phase === 'SETUP_DEAL' ||
       view.phase === 'NIGHT_ACTION' ||
       view.phase === 'NIGHT_RESOLVE' ||
       view.phase === 'BRIBE_AND_PACT_WINDOW' ||
@@ -903,6 +906,9 @@ export function GameView({ view }: GameViewProps) {
   // Context-aware Coach Hint
   const coachTip = (() => {
     if (view.isSpectator) return '👀 观战中：点击菜单中的玩法图鉴可随时熟悉规则。';
+    if (view.phase === 'SETUP_DEAL') {
+      return '🚨 开局设词阶段：请每位玩家暗中设定 1 个至少 3 字的全局禁词，全员锁定后自动进入第 1 轮！';
+    }
     if (view.phase === 'NIGHT_ACTION') {
       return '🌙 黑夜阶段：请在弹窗里发动你的职业夜间技能，完成后天亮自动白拿 +2 张混装手牌！';
     }
@@ -952,6 +958,7 @@ export function GameView({ view }: GameViewProps) {
       (myPublic && !myPublic.isAlive && me?.canPlaceGhostPrank),
   );
   const isBoardPaused =
+    view.phase === 'SETUP_DEAL' ||
     view.phase === 'NIGHT_ACTION' ||
     view.phase === 'BRIBE_AND_PACT_WINDOW' ||
     view.phase === 'FINALE_MINIGAME' ||
@@ -1060,17 +1067,23 @@ export function GameView({ view }: GameViewProps) {
             </div>
           )}
 
-          <div
-            className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+          <button
+            type="button"
+            onClick={() => setShowTabooPopover((v) => !v)}
+            className={`inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-black transition ${
               isAlarmFlashing
                 ? 'animate-pulse bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.9)]'
-                : 'border border-red-500/45 bg-red-950/60 text-red-200'
+                : 'border border-red-500/45 bg-red-950/60 text-red-200 hover:bg-red-900/60'
             }`}
-            title="游戏全程禁止说出“为什么”，违者红警报响起并罚喝冰锐！"
+            title={
+              me?.myTabooKeyword
+                ? `全局共 ${view.activeTabooKeywordCount} 个隐藏禁词（我设的禁词：「${me.myTabooKeyword}」）· 点击查看详情`
+                : `全局共 ${view.activeTabooKeywordCount} 个隐藏禁词 · 聊天室触发即响红警报并罚喝冰锐！`
+            }
           >
             <BellRing className="h-3 w-3 shrink-0" />
-            <span>{isAlarmFlashing ? '警报!' : '🚫为什么'}</span>
-          </div>
+            <span>{isAlarmFlashing ? '警报!' : `🔒禁词×${view.activeTabooKeywordCount}`}</span>
+          </button>
 
           <TableMenu
             view={view}
@@ -1336,17 +1349,23 @@ export function GameView({ view }: GameViewProps) {
             </div>
           )}
           <TableMenu view={view} />
-          <div
+          <button
+            type="button"
+            onClick={() => setShowTabooPopover((v) => !v)}
             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-black transition ${
               isAlarmFlashing
                 ? 'animate-pulse bg-red-600 text-white shadow-[0_0_20px_rgba(239,68,68,0.9)]'
-                : 'border border-red-500/40 bg-red-950/50 text-red-300'
+                : 'border border-red-500/40 bg-red-950/50 text-red-300 hover:bg-red-900/60'
             }`}
-            title="游戏全程禁止说出“为什么”，违者红警报响起并罚喝冰锐！"
+            title={
+              me?.myTabooKeyword
+                ? `全局共 ${view.activeTabooKeywordCount} 个隐藏禁词（我设的禁词：「${me.myTabooKeyword}」）· 点击查看详情`
+                : `全局共 ${view.activeTabooKeywordCount} 个隐藏禁词 · 聊天室触发即响红警报并罚喝冰锐！`
+            }
           >
             <BellRing className="h-3.5 w-3.5 shrink-0" />
-            <span>{isAlarmFlashing ? '警报拉响!!' : '禁“为什么”'}</span>
-          </div>
+            <span>{isAlarmFlashing ? '警报拉响!!' : `🔒 全局禁词×${view.activeTabooKeywordCount}`}</span>
+          </button>
 
           <button
             type="button"
@@ -2706,7 +2725,47 @@ export function GameView({ view }: GameViewProps) {
         />
       )}
 
-      {/* Bribe & Pact Window / Finale Arena / Interrupts / Night Modal / Game Over */}
+      {/* Personal Taboo Keyword Info Popover */}
+      {showTabooPopover && (
+        <div
+          className="fixed inset-0 z-[55] flex items-start justify-end bg-black/35 p-3 pt-14 lg:pt-16"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowTabooPopover(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label="全局隐藏禁词说明"
+            className="wood-panel w-full max-w-xs rounded-2xl border border-red-400/55 p-3.5 text-xs text-stone-200 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black text-red-300">
+                🚨 全局隐藏禁词（共 {view.activeTabooKeywordCount} 个）
+              </span>
+              <button
+                type="button"
+                aria-label="关闭禁词说明"
+                onClick={() => setShowTabooPopover(false)}
+                className="rounded-lg p-1 text-stone-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {!view.isSpectator && me?.myTabooKeyword && (
+              <div className="mt-2.5 rounded-xl border border-amber-400/40 bg-amber-950/35 px-3 py-2">
+                <div className="text-[10px] font-bold text-amber-300">🔒 我暗设的禁词（仅自己可见）</div>
+                <div className="mt-0.5 text-sm font-black text-amber-100">「{me.myTabooKeyword}」</div>
+              </div>
+            )}
+            <p className="mt-2 leading-relaxed text-[11px] text-stone-300">
+              本局每位玩家（含 AI）暗设的 ≥3 字关键词均已加入全局雷区，其他人的禁词全程保密。聊天框触发任意禁词立刻拉响红警报并罚喝百加得冰锐（HP -1 + 下轮微醺），场上魔王自动回血摸牌！
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Opening Taboo Keyword Setup / Bribe & Pact Window / Finale Arena / Interrupts / Night Modal / Game Over */}
+      <TabooSetupModal view={view} />
       <BribePactModal view={view} />
       <FinaleArenaModal view={view} />
       <InterruptModals view={view} activeFx={activeFx} />

@@ -625,9 +625,9 @@ function Archive({ view, close, initial }: ViewProps & { close: () => void; init
 }
 
 const LOG_TOKEN_RE =
-  /(【[^】]+】|「[^」]+」|红警报|为什么|扣\s*\d+\s*血|HP\s*-\d+|阵亡|暴击|重创|天雷诛杀|暗黑裂隙|微醺|定身|\+\d+\s*(?:颗)?(?:金)?元宝|登顶印记|法力护盾|护盾|摸\s*\d+\s*张?牌|前进\s*\d+\s*格|后退\s*\d+\s*格|第\s*\d+\s*格|互换|潜行)/g;
+  /(【[^】]+】|「[^」]+」|红警报|全局暗设禁词|全局禁词|暗设禁词|禁忌词|为什么|扣\s*\d+\s*血|HP\s*-\d+|阵亡|暴击|重创|天雷诛杀|暗黑裂隙|微醺|定身|\+\d+\s*(?:颗)?(?:金)?元宝|登顶印记|法力护盾|护盾|摸\s*\d+\s*张?牌|前进\s*\d+\s*格|后退\s*\d+\s*格|第\s*\d+\s*格|互换|潜行)/g;
 
-const LOG_DANGER_RE = /^(红警报|为什么|扣\s*\d+\s*血|HP\s*-\d+|阵亡|暴击|重创|天雷诛杀|暗黑裂隙|微醺|定身)$/;
+const LOG_DANGER_RE = /^(红警报|全局暗设禁词|全局禁词|暗设禁词|禁忌词|为什么|扣\s*\d+\s*血|HP\s*-\d+|阵亡|暴击|重创|天雷诛杀|暗黑裂隙|微醺|定身)$/;
 const LOG_REWARD_RE = /^(\+\d+\s*(?:颗)?(?:金)?元宝|登顶印记|法力护盾|护盾|摸\s*\d+\s*张?牌)$/;
 const LOG_MOVE_RE = /^(前进\s*\d+\s*格|后退\s*\d+\s*格|第\s*\d+\s*格|互换|潜行)$/;
 
@@ -809,7 +809,11 @@ export function Feed({ view }: ViewProps) {
             </div>
           </div>
           <div ref={chat} className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-2 leading-relaxed wrap-anywhere">
-            {!view.chat.length && <span className="text-[11px] text-stone-400">聊聊谁最可疑？（小心禁词！）</span>}
+            {!view.chat.length && (
+              <span className="text-[11px] text-stone-400">
+                聊聊谁最可疑？（小心全员暗设的 {view.activeTabooKeywordCount} 个全局禁词！）
+              </span>
+            )}
             {view.chat.map(c => <p key={c.id} className={c.triggeredAlarm ? 'text-rose-300' : ''}>
               <b style={{ color: view.players.find(p => p.id === c.senderId)?.colorHex }}>{c.senderName}　</b>{c.text}
             </p>)}
@@ -1017,7 +1021,9 @@ export function MobileFeedDrawer({ view, hidden = false }: ViewProps & { hidden?
                   className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2.5 leading-relaxed wrap-anywhere"
                 >
                   {!view.chat.length && (
-                    <p className="py-6 text-center text-stone-400">聊聊谁最可疑？（注意聊天室禁词“为什么”！）</p>
+                    <p className="py-6 text-center text-stone-400">
+                      聊聊谁最可疑？（小心全员暗设的 {view.activeTabooKeywordCount} 个全局禁词！）
+                    </p>
                   )}
                   {view.chat.map((c) => (
                     <p key={c.id} className={c.triggeredAlarm ? 'text-rose-300' : ''}>

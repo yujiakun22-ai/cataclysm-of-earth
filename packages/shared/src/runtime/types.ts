@@ -88,6 +88,8 @@ export interface ServerPlayerState {
   hasSummitMark: boolean;
   hasPact: boolean;
   usedElderAlarmImmunity: boolean;
+  /** Secret opening taboo keyword (>=3 chars) contributed by this player to the match's global pool */
+  tabooKeyword: string | null;
   roleExposedPublicly: boolean;
   colorHex: string;
   nightSubmission: NightSubmission | null;

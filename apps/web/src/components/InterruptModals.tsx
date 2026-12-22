@@ -90,6 +90,7 @@ interface ComputedStanding {
   secretQuestTitle: string;
   secretQuestDesc: string;
   secretQuestCompleted: boolean;
+  tabooKeyword?: string;
 }
 
 function buildGameOverStandings(view: ClientGameView): ComputedStanding[] {
@@ -122,6 +123,7 @@ function buildGameOverStandings(view: ClientGameView): ComputedStanding[] {
         secretQuestTitle: entry.secretQuestTitle,
         secretQuestDesc: entry.secretQuestDesc,
         secretQuestCompleted: entry.secretQuestCompleted,
+        tabooKeyword: entry.tabooKeyword ?? pub?.revealedTabooKeyword,
       };
     });
   }
@@ -183,6 +185,7 @@ function buildGameOverStandings(view: ClientGameView): ComputedStanding[] {
       secretQuestTitle: roleDef ? `${roleDef.name}·秘密任务` : '秘密任务',
       secretQuestDesc: roleId ? formatRoleQuestDesc(roleId, view.config.goalTileIndex) : '未知任务',
       secretQuestCompleted,
+      tabooKeyword: p.revealedTabooKeyword,
     };
   });
 }
@@ -220,7 +223,10 @@ function buildFallbackMatchAwards(
   for (const entry of view.logs) {
     if (entry.tone !== 'alarm') continue;
     for (const p of view.players) {
-      if (entry.text.includes(p.name) && (entry.text.includes('为什么') || entry.text.includes('红警报'))) {
+      if (
+        entry.text.includes(p.name) &&
+        (entry.text.includes('禁词') || entry.text.includes('红警报') || entry.text.includes('为什么'))
+      ) {
         alarmCounts.set(p.id, (alarmCounts.get(p.id) ?? 0) + 1);
       }
     }
@@ -627,7 +633,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/30 px-3 py-1 text-xs font-black text-red-200">
               <AlertTriangle className="h-4 w-4" aria-hidden="true" /> 🚨 灵魂拷问 QTE · 不限时
             </span>
-            <span className="text-xs text-red-300">千万别点含“为什么”的选项！</span>
+            <span className="text-xs text-red-300">
+              {isTarget && me?.myTabooKeyword
+                ? `千万别点含你本局禁词「${me.myTabooKeyword}」的选项！`
+                : '千万别点含本局禁词的选项！'}
+            </span>
           </div>
 
           <div
@@ -1278,7 +1288,7 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
             {/* Post-Game Black-Box Debrief: Full Role + Secret Quest Reveal & Bluffs/Bribes */}
             <div className="mt-4 rounded-2xl border border-purple-400/35 bg-purple-950/35 p-3.5 text-left">
               <h3 className="text-xs font-black text-purple-200">
-                🕵️ 本局黑幕大揭秘（全员职业任务 / 撒谎 / 暗拍）
+                🕵️ 本局黑幕大揭秘（全员职业任务 / 暗设禁词 / 撒谎 / 暗拍）
               </h3>
 
               {/* Every player's exact role + secret quest title, description & status */}
@@ -1299,6 +1309,11 @@ export function InterruptModals({ view, activeFx = null }: InterruptModalsProps)
                           >
                             {role?.name ?? '未知'}
                           </span>
+                          {entry.tabooKeyword && (
+                            <span className="rounded border border-red-400/40 bg-red-950/55 px-1.5 py-0.5 text-[10px] font-bold text-red-200">
+                              🔒 禁词：{entry.tabooKeyword}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-stone-300">
                           🎯 <strong className="text-purple-200">{entry.secretQuestTitle}：</strong>

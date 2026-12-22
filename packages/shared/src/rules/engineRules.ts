@@ -78,21 +78,93 @@ export function determineNextTimeOfDay(
   return rng() < 0.34 ? 'NIGHT' : 'DAY';
 }
 
-const TABOO_PATTERNS = [
-  /为\s*什\s*么/i,
-  /爲\s*什\s*麼/i,
-  /为\s*啥/i,
-  /凭\s*什\s*么/i,
-  /干\s*嘛/i,
-  /wei\s*shen\s*me/i,
-  /\bwhy\b/i,
-  /wsm/i,
+export const MIN_TABOO_KEYWORD_LENGTH = 3;
+export const MAX_TABOO_KEYWORD_LENGTH = 16;
+
+export const BOT_TABOO_KEYWORDS: readonly string[] = [
+  '凭什么',
+  '不是我',
+  '救命啊',
+  '太离谱',
+  '真无语',
+  '绝对不是',
+  '我是好人',
+  '别针对我',
+  '没元宝了',
+  '怎么回事',
+  '怀疑你',
+  '这不公平',
+  '谁是魔王',
+  '太惨了',
+  '放过我吧',
+  '有内鬼',
+  '好险啊',
+  '完蛋了',
+  '饶了我',
+  '太狠了',
 ];
 
-export function detectTabooWhy(message: string): boolean {
-  const normalized = message.trim();
-  if (!normalized) return false;
-  return TABOO_PATTERNS.some((re) => re.test(normalized));
+export function normalizeTabooText(text: string): string {
+  return text.replace(/\s+/g, '').toLowerCase();
+}
+
+/**
+ * Counts meaningful characters (letters, CJK ideographs, digits) in a taboo keyword,
+ * ignoring whitespace and punctuation so players cannot bypass the >=3-char rule with spaces or symbols.
+ */
+export function countTabooKeywordChars(raw: string): number {
+  const matches = raw.match(/[\p{L}\p{N}]/gu);
+  return matches ? matches.length : 0;
+}
+
+export function validateTabooKeyword(
+  raw: string,
+): { ok: true; keyword: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: `请输入至少 ${MIN_TABOO_KEYWORD_LENGTH} 个字的全局禁词` };
+  }
+  if (Array.from(trimmed).length > MAX_TABOO_KEYWORD_LENGTH) {
+    return { ok: false, error: `禁词长度不能超过 ${MAX_TABOO_KEYWORD_LENGTH} 个字` };
+  }
+  if (countTabooKeywordChars(trimmed) < MIN_TABOO_KEYWORD_LENGTH) {
+    return {
+      ok: false,
+      error: `禁词必须至少包含 ${MIN_TABOO_KEYWORD_LENGTH} 个有效字（汉字、字母或数字，不含空格与标点）`,
+    };
+  }
+  return { ok: true, keyword: trimmed };
+}
+
+/**
+ * Checks whether a chat message triggers any of the active global taboo keywords.
+ * Matching is case-insensitive and ignores whitespace between characters.
+ */
+export function detectTabooKeywords(message: string, keywords: readonly string[]): string[] {
+  const normalizedMessage = normalizeTabooText(message);
+  if (!normalizedMessage || keywords.length === 0) return [];
+  const matched: string[] = [];
+  const seen = new Set<string>();
+  for (const kw of keywords) {
+    const trimmed = kw.trim();
+    const normalizedKw = normalizeTabooText(trimmed);
+    if (
+      !normalizedKw ||
+      countTabooKeywordChars(trimmed) < MIN_TABOO_KEYWORD_LENGTH ||
+      seen.has(normalizedKw)
+    ) {
+      continue;
+    }
+    if (normalizedMessage.includes(normalizedKw)) {
+      seen.add(normalizedKw);
+      matched.push(trimmed);
+    }
+  }
+  return matched;
+}
+
+export function detectTabooKeyword(message: string, keywords: readonly string[]): string | null {
+  return detectTabooKeywords(message, keywords)[0] ?? null;
 }
 
 export function canDiscardAllToDefend(handCount: number): boolean {

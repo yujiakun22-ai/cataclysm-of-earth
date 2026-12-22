@@ -72,7 +72,7 @@ case-yjk/
 │       │   ├── types/              # RoomState, PlayerPublic, PlayerPrivate, Action 协议
 │       │   ├── data/               # roles.ts, cards.ts, boardMap.ts, hiddenAttacks.ts, dares.ts
 │       │   ├── rules/              # 纯函数校验（合法出牌、D20映射、克制判定）
-│       │   ├── taboo/              # “为什么”禁词与变体检测规则
+│       │   ├── rules/              # 确定性规则、开局 ≥3 字全局禁词校验与匹配检测
 │       │   └── runtime/            # 跨端单一真源核心引擎、ViewProjector、3 款终局小游戏与 BrowserHostCoordinator
 ├── apps/
 │   ├── server/
@@ -117,7 +117,7 @@ case-yjk/
 ```typescript
 type GamePhase =
   | 'LOBBY'                  // 大厅选配置、加机器人、准备
-  | 'SETUP_DEAL'             // 秘密发职业/手牌，展示身份
+  | 'SETUP_DEAL'             // 开局秘密发牌并收集全员 ≥3 字暗设全局禁词（AI 自动补齐，全员提交后进第 1 轮）
   | 'DAY_NIGHT_FLIP'         // AI展博翻判定牌（含防连黑/连白保底）
   | 'NIGHT_ACTION'           // 黑夜：不限时并行提交各自职业暗箱行动（全员提交后结算）
   | 'NIGHT_RESOLVE'          // 按固定优先级结算夜间行动并播报黎明战报
@@ -137,7 +137,7 @@ type GamePhase =
 | C → S | `room:avatar` | 玩家在大厅或局内实时上传/更换/重置自定义头像（服务端自动同步广播给全房） |
 | C → S | `room:config` | 房主配置：人数上限、可选回合上限（默认不限）、可选软超时 `turnTimeoutSec` (`0 \| 45 \| 60`，默认 `0` 不限时)、是否启用隐藏昆仑奴、是否开启【真人真心话整活词库】、沙盒开关、AI 速度与终局偏好 |
 | C → S | `game:action` | 统一 Zod 强校验动作入口：`DAY_ROLL_D20` / `DAY_DRAW_AND_PASS` / `PLAY_CARD`（【借刀杀人】支持可选 `proxyPlayerId` 指定第三方工具人） / `ACCUSE_ROLE` / `END_DAY_TURN` / `TILE_CHOICE` (`buy` \| `skip`) / `DISCARD_HAND_CARD` / `NIGHT_SKILL` / `DEFEND_CHOICE` (`DISCARD_ALL` \| `TRUTH` \| `FAKE_TRUTH`) / `WHY_QTE_ANSWER` / `TRIGGER_GOLD_DARE` / `BRIBE_BID` / `OPEN_PACT_ALTAR` / `SIGN_PACT_PICK` / `SKIP_WINDOW` / `PLAY_HIDDEN_ATTACK` / `KUNLUN_CASH_POWER` / `GHOST_PLACE_PRANK` / `FINALE_ACTION`（含 `SHOWDOWN_PEEK` / `UNO_GOLD_DEFUSE` / `BACARDI_SEAL_BOTTLE`）/ `GHOST_INTERFERE` / `SANDBOX_CMD` / `SANDBOX_JUMP_TILE` / `SANDBOX_SWITCH_ROLE` |
-| C → S | `chat:send` | 发送文字/快捷表情；服务端实时过 `TabooDetector`（昆仑奴与被幽灵鬼火封口 1 轮者禁发文字；命中“为什么”立刻向引擎注入红警报处罚！） |
+| C → S | `chat:send` | 发送文字/快捷表情；服务端实时过全局禁词检测 `detectTabooKeywords`（昆仑奴与被幽灵鬼火封口 1 轮者禁发文字；命中全局任意玩家暗设的 ≥3 字禁词立刻向引擎注入红警报处罚！） |
 | S → C | `state:snapshot` | 经 `ViewProjector` 按连接独立裁剪后的全量 `ClientGameView`（含 `roleComposition`、`dayFirstPlayerId`、`phaseDeadlineMs`、`phaseTimeoutSec`、`pendingTileChoice`、`finaleGhostWindowUntilMs`、`tiles[i].mazeWallDurability`、中断 `proxyPlayerId`/`proxyPlayerName`/`willDealRealDamage`，以及 `GAME_OVER` 专属 `gameOverStandings` / `matchAwards`） |
 | S → C | `state:events` | 增量动画事件流（如 `DICE_ROLLED`, `ALARM_FLASH`, `MAZE_DROPPED`, `ZHANBO_SPEAK`），前端按序播放动画避免画面瞬移 |
 

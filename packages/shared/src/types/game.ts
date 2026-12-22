@@ -95,7 +95,7 @@ export interface ActionBeamView {
 
 export interface DebriefItem {
   id: string;
-  category: 'bluff' | 'bribe' | 'quest';
+  category: 'bluff' | 'bribe' | 'quest' | 'taboo';
   text: string;
 }
 
@@ -133,6 +133,8 @@ export interface GameOverStandingEntry {
   secretQuestTitle: string;
   secretQuestDesc: string;
   secretQuestCompleted: boolean;
+  /** Revealed only at GAME_OVER */
+  tabooKeyword?: string;
 }
 
 export interface MatchAwardEntry {
@@ -305,6 +307,9 @@ export interface PlayerPublicView {
   hiddenAttackCount: number;
   hasSubmittedNight: boolean;
   hasSkippedWindow: boolean;
+  hasSubmittedTabooKeyword: boolean;
+  /** Revealed only at GAME_OVER (never leaked during active match) */
+  revealedTabooKeyword?: string;
   revealedRoleId?: RoleId;
   colorHex: string;
 }
@@ -344,6 +349,10 @@ export interface PlayerPrivateView {
   canSignPact: boolean;
   canPlaceGhostPrank: boolean;
   hasDeceiveCard: boolean;
+  /** The player's own secretly submitted opening taboo keyword */
+  myTabooKeyword: string | null;
+  /** True during SETUP_DEAL while this player still needs to submit a >=3-char taboo keyword */
+  canSubmitTabooKeyword: boolean;
   activePartyPrompt: string | null;
   recentHpEvents: PersonalHpEvent[];
   deathSummary: PersonalDeathSummary | null;
@@ -439,6 +448,8 @@ export interface ClientGameView {
   pendingTileChoice: TileChoicePromptView | null;
   finaleGhostWindowUntilMs: number | null;
   alarmFlashUntilMs: number;
+  /** Number of active global taboo keywords locked in for this match (never leaks other players' words) */
+  activeTabooKeywordCount: number;
   lastDiceRoll: LastDiceRoll | null;
   lastActionBeam: ActionBeamView | null;
   lastZhanboLine: string;

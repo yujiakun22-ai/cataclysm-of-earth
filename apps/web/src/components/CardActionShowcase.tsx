@@ -72,6 +72,7 @@ export function CardActionShowcase({
 
   const hiddenByModalPhase =
     view.phase === 'LOBBY' ||
+    view.phase === 'SETUP_DEAL' ||
     view.phase === 'NIGHT_ACTION' ||
     view.phase === 'NIGHT_RESOLVE' ||
     view.phase === 'BRIBE_AND_PACT_WINDOW' ||

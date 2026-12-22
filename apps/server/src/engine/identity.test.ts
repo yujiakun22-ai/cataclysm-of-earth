@@ -9,6 +9,7 @@ function setup() {
   engine.updateConfig(host.id, { maxPlayers: 7 });
   engine.fillBots(host.id);
   engine.startGame(host.id);
+  engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '不要针对我' });
   host.gold = 10;
   const [, target, other] = engine.state.players;
   const guess = (p = target, roleId: RoleId = p.roleId) =>
@@ -78,6 +79,7 @@ describe('隐藏职业与身份指认', () => {
     expect(host.questCompleted).toBe(false);
     engine.restartToLobby(host.id);
     engine.startGame(host.id);
+    engine.handleAction(host.id, { type: 'SUBMIT_TABOO_KEYWORD', keyword: '二局新禁词' });
     expect(host.hasSummitMark).toBe(false);
     expect(host.markFragments).toBe(0);
     expect(host.inspectedRoles).toEqual({});
